@@ -1,1 +1,217 @@
 # TaxII
+
+Backend de una plataforma de viajes compartidos desarrollada para el Trabajo Práctico
+Final Integrador de Programación IV. El proyecto está orientado a concurrencia, seguridad,
+arquitectura hexagonal y medición del rendimiento en Node.js.
+
+## Resumen
+
+- Un pasajero solicita un viaje y el sistema busca y asigna un chofer disponible.
+- El viaje tiene una máquina de estados, tarifa calculada en el servidor y seguimiento en tiempo real.
+- La variante del grupo es **viajes compartidos**: varios pasajeros pueden compartir un vehículo compatible.
+- La asignación debe ser consistente aun con aceptaciones, cancelaciones y solicitudes simultáneas.
+- La API se ejecuta con Node.js 22, Express, PostgreSQL y Docker Compose.
+
+## Identificación del trabajo
+
+| Dato | Valor |
+|---|---|
+| Materia | Programación IV |
+| Comisión | 1 — Plataforma de viajes |
+| Grupo | 3 |
+| Variante | C — Viajes compartidos |
+| Integrantes | Joaquin Ruben Valdez, Ian Gabriel Hakanson, Lucas Rabinovich |
+
+Al ser un grupo de tres integrantes, no aplica ninguna reducción de alcance. Se deben cumplir
+los requisitos comunes y todos los requisitos de la plataforma de viajes y de la variante asignada.
+
+## Inicio rápido
+
+### Requisitos previos
+
+- Node.js **22 LTS**.
+- Docker y Docker Compose.
+- Git.
+
+### Secuencia desde un clon limpio
+
+```bash
+git clone <URL_DEL_REPOSITORIO>
+cd TaxII
+cp .env.example .env
+npm ci
+docker compose up -d
+npm run setup
+npm test
+npm run dev
+```
+
+La secuencia anterior instala las dependencias, levanta PostgreSQL y los servicios auxiliares,
+crea el esquema, carga los datos de prueba, ejecuta todos los tests y arranca la API en modo
+desarrollo. Los valores de `.env` son únicamente locales: no se deben subir secretos reales.
+
+Para detener los servicios:
+
+```bash
+docker compose down
+```
+
+Para eliminar también los volúmenes locales de la base de datos:
+
+```bash
+docker compose down -v
+```
+
+## Comandos del proyecto
+
+| Comando | Propósito |
+|---|---|
+| `npm run dev` | Arranca el servidor en desarrollo. |
+| `npm run start` | Arranca el servidor para ejecución normal/producción. |
+| `npm run setup` | Crea el esquema y carga los datos de prueba. |
+| `npm run seed` | Recarga los datos de prueba sin reinstalar dependencias. |
+| `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. |
+| `npm run lint` | Ejecuta el linter. |
+
+Los comandos de carga y medición se documentan junto con sus resultados en
+[`docs/mediciones.md`](docs/mediciones.md).
+
+## Roles y usuarios de prueba
+
+La autorización se verifica siempre en el servidor, tanto por rol como por pertenencia al recurso.
+Los siguientes usuarios son datos de desarrollo y no son credenciales reales:
+
+| Rol | Usuario | Contraseña | Alcance principal |
+|---|---|---|---|
+| Administrador | `admin@taxii.test` | `Admin123!` | Configura tarifas, zonas, parámetros y habilita choferes. |
+| Operador | `operator@taxii.test` | `Operator123!` | Consulta viajes en curso y cancela con motivo. |
+| Pasajero 1 | `passenger1@taxii.test` | `Passenger123!` | Solicita, cancela, sigue y consulta sus viajes. |
+| Pasajero 2 | `passenger2@taxii.test` | `Passenger456!` | Prueba viajes compartidos con otro pasajero. |
+| Chofer 1 | `driver1@taxii.test` | `Driver123!` | Se habilita, se conecta, recibe ofertas y conduce viajes. |
+| Chofer 2 | `driver2@taxii.test` | `Driver456!` | Sirve para pruebas de competencia por asignación. |
+
+El campo `role` nunca reemplaza la verificación de pertenencia: cambiar un identificador en la
+URL o en el cuerpo de una petición no permite consultar ni modificar el recurso de otra persona.
+
+## Alcance funcional
+
+### Plataforma base
+
+1. Registro y autenticación de pasajeros y choferes.
+2. Perfil del chofer, vehículo y estado de habilitación otorgado por el administrador.
+3. Disponibilidad del chofer y recepción periódica de su ubicación.
+4. Solicitud de viaje con origen, destino y estimación de precio y tiempo.
+5. Búsqueda geográfica de choferes cercanos y oferta con tiempo límite de aceptación.
+6. Asignación de un viaje a un único chofer; un chofer no puede tener dos viajes activos.
+7. Máquina de estados: `solicitado`, `asignado`, `chofer_en_camino`, `en_curso`, `finalizado`,
+   `cancelado_por_pasajero`, `cancelado_por_chofer` y `sin_choferes_disponibles`.
+8. Seguimiento en tiempo real mediante WebSocket o Server-Sent Events, con recuperación del
+   estado después de una reconexión.
+9. Cálculo server-side de la tarifa final, cobro simulado e historial de viajes.
+10. Panel de operación para consultar viajes activos y cancelar con un motivo registrado.
+
+### Variante C — Viajes compartidos
+
+- Varios pasajeros pueden compartir un viaje cuando sus recorridos son compatibles.
+- La compatibilidad se define mediante una regla explícita de desvío máximo y demora máxima,
+  documentada en [`docs/modelo.md`](docs/modelo.md).
+- El vehículo tiene una capacidad máxima y el sistema nunca puede superar ese límite.
+- Cada pasajero ve su precio antes de confirmar y paga su parte según una regla documentada.
+- El test concurrente cubre dos pasajeros intentando tomar el último lugar al mismo tiempo y un
+  pasajero que intenta incorporarse mientras el vehículo ya está en camino.
+
+## Consistencia, concurrencia e idempotencia
+
+El sistema debe demostrar, con tests automatizados:
+
+- Al menos cincuenta choferes aceptando el mismo viaje simultáneamente: exactamente uno tiene
+  éxito y los demás reciben un rechazo claro.
+- Cancelación del pasajero concurrente con la aceptación del chofer: el resultado es uno de los
+  estados definidos por el dominio y nunca deja recursos ocupados sin viaje.
+- Un chofer con un viaje activo no puede aceptar otro.
+- La operación de viaje compartido no supera la capacidad del vehículo ni asigna dos veces el
+  último lugar.
+- Las operaciones que crean recursos o generan efectos externos aceptan `Idempotency-Key` y
+  repetir la misma petición produce un solo efecto.
+
+La estrategia elegida para resolver las carreras y el orden de los bloqueos se registra en un ADR.
+
+## Rendimiento y tarea pesada
+
+La tarea pesada obligatoria es simular al menos **500 choferes** enviando su ubicación cada dos
+segundos durante varios minutos, mientras se buscan candidatos para nuevas solicitudes.
+
+Se deben comparar una versión ingenua y la solución final, midiendo al menos:
+
+- latencia p50, p95 y p99 del endpoint de solicitud;
+- tiempo hasta la asignación;
+- pedidos por segundo;
+- lag máximo y p99 del event loop con `monitorEventLoopDelay`;
+- memoria utilizada.
+
+Cada escenario se ejecuta durante al menos treinta segundos y se repite tres veces. Las hipótesis,
+el entorno, los comandos reproducibles, las tablas y las conclusiones están en
+[`docs/mediciones.md`](docs/mediciones.md).
+
+## Seguridad y observabilidad
+
+- JWT para autenticación, con contraseñas protegidas mediante Argon2 o bcrypt.
+- Autorización por recurso y por rol comprobada en el backend.
+- Validación por esquema de cuerpos, parámetros, queries y encabezados; los campos desconocidos
+  se rechazan.
+- Tests contra prototype pollution, inyección SQL, acceso cruzado y límites de tasa.
+- Rate limiting en login y endpoints costosos, con respuesta `429` informativa.
+- Encabezados de seguridad y CORS restringido a orígenes configurados.
+- Consultas SQL parametrizadas y `npm audit` sin vulnerabilidades altas o críticas sin justificar.
+- Middleware único de errores, formato de error uniforme, correlation/request ID y sin stack traces
+  ni mensajes crudos de la base de datos en las respuestas.
+- Logs estructurados en JSON con el identificador propagado mediante `AsyncLocalStorage`.
+- `/health` informa que el proceso está vivo y `/ready` que puede atender pedidos.
+- Configuración validada al arrancar y apagado ordenado ante `SIGTERM`.
+
+## Arquitectura y tecnología
+
+- **Runtime:** Node.js 22 LTS.
+- **HTTP:** Express.
+- **Base de datos:** PostgreSQL.
+- **Acceso a datos:** SQL directo mediante `pg`, con consultas parametrizadas.
+- **Módulos:** ECMAScript Modules (ESM), configurado con `"type": "module"`.
+- **Contenedores:** Docker Compose.
+- **Arquitectura:** hexagonal, con dominio aislado de Express y PostgreSQL, puertos para
+  dependencias externas, adaptadores reales y adaptadores falsos/en memoria para tests, y un único
+  punto de composición.
+
+La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
+`src/infra/externos`, `src/infra/memoria`, `src/config` y `src/composicion.js`.
+
+## Documentación
+
+### Decisiones existentes
+
+- [ADR 1 — Adopción de ESM](<docs/ADR 1_ Adopción de ECMAScript Modules (ESM) como sistema de módulos.pdf>).
+- [ADR 2 — PostgreSQL y SQL directo](<docs/ADR 2_ Estrategia de persistencia y acceso a datos con SQL puro sobre PostgreSQL.pdf>).
+- [ADR 3 — JWT y autorización por recurso](<docs/ADR 3_ Estrategia de autenticación con JWT y verificación de autorización por recurso.pdf>).
+
+### Documentos requeridos por la cátedra
+
+- [`docs/adr/`](docs/adr/) — ADR 4, ADR 5 y las decisiones adicionales, con alternativas descartadas.
+- [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.
+- [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado y respuestas a hallazgos.
+- [`docs/modelo.md`](docs/modelo.md) — entidades, invariantes, estados y diagrama del dominio.
+- [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta y errores posibles.
+- [Enunciado del TP Final](<docs/TP Final ProgIV Requisitos y Modalidad de Entrega.pdf>).
+
+## Entrega y checklist
+
+Antes de entregar se debe verificar:
+
+- [ ] El proyecto funciona desde un clon limpio siguiendo esta README.
+- [ ] `npm test` ejecuta y aprueba todos los niveles de tests.
+- [ ] Existe `.env.example` con todas las variables y sin secretos reales.
+- [ ] Hay al menos seis ADR con alternativas, consecuencias y criterio de revisión.
+- [ ] La carrera principal y la idempotencia están demostradas con tests concurrentes.
+- [ ] La tarea pesada tiene versión ingenua, versión final y mediciones repetibles.
+- [ ] La API rechaza accesos a recursos ajenos, prototype pollution e inyección.
+- [ ] La bitácora de ataque cruzado y sus correcciones están documentadas.
+- [ ] La entrega está marcada con el tag `entrega-final`.
+- [ ] Todos los integrantes tienen commits distribuidos y revisiones mediante pull requests.
