@@ -51,7 +51,37 @@ La planificación completa, las fases y el backlog están en [`docs/plan.md`](do
 - Docker y Docker Compose.
 - Git.
 
-### Secuencia desde un clon limpio
+### Inicio rápido automatizado
+
+Desde un clon limpio, un solo comando prepara y arranca todo:
+
+```bash
+./scripts/iniciar.sh
+```
+
+El script:
+
+1. Verifica Node.js 22 y npm.
+2. Crea `.env` desde `.env.example` si falta.
+3. Detecta Docker (o Podman en su defecto) y levanta PostgreSQL.
+4. Espera a que la base acepte conexiones.
+5. Instala dependencias con `npm ci` si faltan.
+6. Aplica migraciones y siembra los datos de prueba la primera vez.
+7. Arranca la API con `npm run dev`.
+
+Opciones útiles:
+
+```bash
+./scripts/iniciar.sh --prepare   # prepara todo pero no arranca la API
+./scripts/iniciar.sh --reset     # borra la base y vuelve a sembrar
+./scripts/iniciar.sh --prod      # arranca con npm start
+MOTOR=podman ./scripts/iniciar.sh
+```
+
+También se puede ejecutar como `npm run start:local`. Al terminar, la base queda levantada;
+para detenerla use `docker compose down` o `podman stop taxii-db`.
+
+### Secuencia manual desde un clon limpio
 
 ```bash
 git clone <URL_DEL_REPOSITORIO>
