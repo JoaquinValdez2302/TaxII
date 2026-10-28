@@ -199,7 +199,12 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 - [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado y respuestas a hallazgos.
 - [`docs/modelo.md`](docs/modelo.md) — entidades, invariantes, estados y diagrama del dominio.
 - [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta y errores posibles.
-- [Enunciado del TP Final](<docs/TP Final ProgIV Requisitos y Modalidad de Entrega.pdf>).
+
+### Planificación y enunciados
+
+- [`docs/plan.md`](docs/plan.md) — reconciliación de enunciados, alcance, arquitectura, fases y backlog.
+- [Enunciado del TP Final](docs/requisitos1.pdf) — requisitos y modalidad de entrega.
+- [Enunciado del TP Integrador](docs/requisitos2.md) — módulos M1 a M9 y entregas incrementales.
 
 ## Entrega y checklist
 
