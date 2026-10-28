@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: taxii
+          POSTGRES_USER: taxii
+          POSTGRES_PASSWORD: taxii
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U taxii -d taxii"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PERSISTENCIA: postgres
+      DATABASE_URL: postgres://taxii:taxii@localhost:5432/taxii
+      JWT_SECRET: secreto-de-integracion-continua-con-mas-de-32-caracteres
+      JWT_EMISOR: taxii-ci
+      JWT_AUDIENCIA: taxii-ci
+      JWT_TTL_ACCESO_SEGUNDOS: 900
+      JWT_TTL_REFRESCO_SEGUNDOS: 2592000
+      BCRYPT_COSTO: 4
+      CORS_ORIGENES: http://localhost:3000
+      LOG_LEVEL: error
+      RATE_LIMIT_LOGIN_MAX: 100
+      RATE_LIMIT_LOGIN_VENTANA_MS: 60000
+      RECUPERACION_TTL_MS: 1800000
+      IDEMPOTENCIA_TTL_MS: 86400000
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run setup
+      - run: npm test
+      - run: npm audit --audit-level=high

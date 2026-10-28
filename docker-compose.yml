@@ -1,0 +1,20 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: taxii-db
+    environment:
+      POSTGRES_DB: taxii
+      POSTGRES_USER: taxii
+      POSTGRES_PASSWORD: taxii
+    ports:
+      - "5432:5432"
+    volumes:
+      - taxii-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taxii -d taxii"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  taxii-db-data:

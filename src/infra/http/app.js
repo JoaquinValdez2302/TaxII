@@ -1,0 +1,105 @@
+import express from 'express';
+import helmet from 'helmet';
+import cors from 'cors';
+import { ErrorDeAutorizacion } from '../../dominio/errores.js';
+import { manejarErrores, respuestaError } from './middlewares/errores.js';
+import { requestId } from './middlewares/requestId.js';
+import { crearRutasIdentidad } from './rutas/identidad.js';
+import { crearRutasSalud } from './rutas/salud.js';
+
+export function crearApp({
+  entorno,
+  casos,
+  autenticar,
+  limitadorLogin,
+  ejecutarIdempotente,
+  verificarListo,
+}) {
+  const app = express();
+
+  app.disable('x-powered-by');
+  if (entorno.CONFIAR_EN_PROXY) {
+    app.set('trust proxy', 1);
+  }
+
+  app.use(requestId);
+  app.use(helmet());
+  app.use(crearControlDeOrigenes(entorno.CORS_ORIGENES));
+  app.use(
+    cors({
+      origin: (origen, callback) => {
+        if (!origen || entorno.CORS_ORIGENES.includes(origen)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
+      methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+      allowedHeaders: [
+        'Authorization',
+        'Content-Type',
+        'Idempotency-Key',
+        'X-Request-Id',
+      ],
+      exposedHeaders: [
+        'x-request-id',
+        'idempotent-replayed',
+        'retry-after',
+        'x-ratelimit-limit',
+        'x-ratelimit-remaining',
+        'x-ratelimit-reset',
+      ],
+      optionsSuccessStatus: 204,
+    }),
+  );
+  app.use(express.json({ limit: '100kb', strict: true }));
+  app.use('/auth', (_req, res, next) => {
+    res.setHeader('cache-control', 'no-store');
+    next();
+  });
+
+  app.use(
+    crearRutasSalud({
+      verificarListo,
+    }),
+  );
+
+  app.use(
+    '/auth',
+    crearRutasIdentidad({
+      casos,
+      autenticar,
+      limitadorLogin,
+      ejecutarIdempotente,
+    }),
+  );
+
+  app.use((req, res) => {
+    return respuestaError(
+      res,
+      404,
+      'RUTA_NO_ENCONTRADA',
+      'La ruta solicitada no existe.',
+    );
+  });
+
+  app.use(manejarErrores);
+
+  return app;
+}
+
+function crearControlDeOrigenes(origenesPermitidos) {
+  return (req, _res, next) => {
+    const origen = req.get('origin');
+
+    if (origen && !origenesPermitidos.includes(origen)) {
+      return next(
+        new ErrorDeAutorizacion(
+          'ORIGEN_NO_PERMITIDO',
+          'El origen de la petición no está permitido.',
+        ),
+      );
+    }
+
+    next();
+  };
+}

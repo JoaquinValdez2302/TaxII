@@ -1,0 +1,549 @@
+openapi: 3.1.0
+info:
+  title: TaxII API — Identidad y acceso
+  version: 0.1.0
+  description: |
+    Contrato del módulo M1 (identidad, autenticación, roles, sesiones y recuperación).
+    Los demás módulos se incorporarán en incrementos posteriores.
+  license:
+    name: Uso académico
+    url: https://example.org/licencia-academica
+servers:
+  - url: http://localhost:3000
+    description: Desarrollo local
+tags:
+  - name: Salud
+    description: Estado del proceso y disponibilidad del servicio.
+  - name: Autenticación
+    description: Registro, login, refresh, logout y recuperación.
+  - name: Usuarios
+    description: Consulta de perfiles y administración de cuentas.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Clave única por intención para evitar efectos duplicados.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._:-]+$'
+    UsuarioId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    Rol:
+      type: string
+      enum: [pasajero, chofer, operador, administrador]
+    EstadoUsuario:
+      type: string
+      enum: [activo, bloqueado]
+    Usuario:
+      type: object
+      required: [id, email, nombre, rol, estado, creadoEn]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        nombre:
+          type: string
+        rol:
+          $ref: '#/components/schemas/Rol'
+        estado:
+          $ref: '#/components/schemas/EstadoUsuario'
+        creadoEn:
+          type: string
+          format: date-time
+    Tokens:
+      type: object
+      required: [tipo, acceso, refresco, expiraEnAcceso, expiraEnRefresco]
+      properties:
+        tipo:
+          type: string
+          const: Bearer
+        acceso:
+          type: string
+        refresco:
+          type: string
+        expiraEnAcceso:
+          type: string
+          format: date-time
+        expiraEnRefresco:
+          type: string
+          format: date-time
+    Sesion:
+      type: object
+      required: [usuario, tokens]
+      properties:
+        usuario:
+          $ref: '#/components/schemas/Usuario'
+        tokens:
+          $ref: '#/components/schemas/Tokens'
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [codigo, mensaje, requestId]
+          properties:
+            codigo:
+              type: string
+            mensaje:
+              type: string
+            detalles:
+              type: array
+              items:
+                type: object
+                properties:
+                  campo:
+                    type: string
+                  mensaje:
+                    type: string
+            requestId:
+              type: string
+    Registro:
+      type: object
+      additionalProperties: false
+      required: [email, nombre, contrasena, rol]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        nombre:
+          type: string
+          minLength: 2
+          maxLength: 100
+        contrasena:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: Debe incluir mayúscula, minúscula y número.
+        rol:
+          type: string
+          enum: [pasajero, chofer]
+    Login:
+      type: object
+      additionalProperties: false
+      required: [email, contrasena]
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        contrasena:
+          type: string
+          maxLength: 200
+    Refresco:
+      type: object
+      additionalProperties: false
+      required: [refresco]
+      properties:
+        refresco:
+          type: string
+          maxLength: 512
+    Recuperacion:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email:
+          type: string
+          maxLength: 254
+    ConfirmarRecuperacion:
+      type: object
+      additionalProperties: false
+      required: [token, nuevaContrasena]
+      properties:
+        token:
+          type: string
+          maxLength: 512
+        nuevaContrasena:
+          type: string
+          minLength: 8
+          maxLength: 72
+    Revocar:
+      type: object
+      additionalProperties: false
+      properties:
+        usuarioId:
+          type: string
+          format: uuid
+    CambioEstado:
+      type: object
+      additionalProperties: false
+      required: [estado]
+      properties:
+        estado:
+          $ref: '#/components/schemas/EstadoUsuario'
+  responses:
+    Error400:
+      description: Datos inválidos
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error401:
+      description: No autenticado o credenciales inválidas
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error403:
+      description: Sin permisos
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error404:
+      description: Recurso inexistente
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error409:
+      description: Conflicto de estado o de idempotencia
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error429:
+      description: Demasiados intentos
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+        X-RateLimit-Limit:
+          schema:
+            type: integer
+        X-RateLimit-Remaining:
+          schema:
+            type: integer
+        X-RateLimit-Reset:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+paths:
+  /health:
+    get:
+      operationId: obtenerSalud
+      tags: [Salud]
+      summary: Proceso vivo
+      security: []
+      responses:
+        '200':
+          description: Proceso vivo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [estado, uptimeSegundos]
+                properties:
+                  estado:
+                    type: string
+                    const: vivo
+                  uptimeSegundos:
+                    type: integer
+  /ready:
+    get:
+      operationId: obtenerDisponibilidad
+      tags: [Salud]
+      summary: Servicio listo para atender pedidos
+      security: []
+      responses:
+        '200':
+          description: Listo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  estado:
+                    type: string
+                    const: listo
+        '503':
+          description: Dependencias no disponibles o esquema sin migrar
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  estado:
+                    type: string
+                    const: no_listo
+  /auth/registro:
+    post:
+      operationId: registrarUsuario
+      tags: [Autenticación]
+      summary: Registrar pasajero o chofer
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Registro'
+      responses:
+        '201':
+          description: Cuenta creada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [usuario]
+                properties:
+                  usuario:
+                    $ref: '#/components/schemas/Usuario'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '409':
+          $ref: '#/components/responses/Error409'
+  /auth/login:
+    post:
+      operationId: iniciarSesion
+      tags: [Autenticación]
+      summary: Iniciar sesión
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+      responses:
+        '200':
+          description: Sesión iniciada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sesion'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '429':
+          $ref: '#/components/responses/Error429'
+  /auth/refresh:
+    post:
+      operationId: renovarSesion
+      tags: [Autenticación]
+      summary: Rotar el token de refresco
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Refresco'
+      responses:
+        '200':
+          description: Tokens renovados
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sesion'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+  /auth/logout:
+    post:
+      operationId: cerrarSesion
+      tags: [Autenticación]
+      summary: Cerrar la sesión actual
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '204':
+          description: Sesión revocada
+        '401':
+          $ref: '#/components/responses/Error401'
+  /auth/me:
+    get:
+      operationId: obtenerPerfil
+      tags: [Autenticación]
+      summary: Consultar el perfil propio
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Perfil propio
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [usuario]
+                properties:
+                  usuario:
+                    $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/Error401'
+  /auth/recuperacion:
+    post:
+      operationId: solicitarRecuperacion
+      tags: [Autenticación]
+      summary: Solicitar recuperación de contraseña
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Recuperacion'
+      responses:
+        '202':
+          description: Solicitud aceptada (no revela si la cuenta existe)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enviado:
+                    type: boolean
+                    const: true
+        '400':
+          $ref: '#/components/responses/Error400'
+        '429':
+          $ref: '#/components/responses/Error429'
+  /auth/recuperacion/confirmar:
+    post:
+      operationId: confirmarRecuperacion
+      tags: [Autenticación]
+      summary: Confirmar recuperación con token de un solo uso
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmarRecuperacion'
+      responses:
+        '200':
+          description: Contraseña restablecida
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  restablecida:
+                    type: boolean
+                    const: true
+        '400':
+          $ref: '#/components/responses/Error400'
+  /auth/revocar:
+    post:
+      operationId: revocarSesiones
+      tags: [Autenticación]
+      summary: Revocar sesiones propias o de otro usuario (administrador)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Revocar'
+      responses:
+        '200':
+          description: Sesiones revocadas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revocadas:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /auth/usuarios/{id}:
+    get:
+      operationId: obtenerUsuario
+      tags: [Usuarios]
+      summary: Consultar un usuario propio o cualquiera si es administrador
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UsuarioId'
+      responses:
+        '200':
+          description: Usuario
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [usuario]
+                properties:
+                  usuario:
+                    $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /auth/usuarios/{id}/estado:
+    patch:
+      operationId: cambiarEstadoUsuario
+      tags: [Usuarios]
+      summary: Bloquear o reactivar una cuenta (administrador)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UsuarioId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CambioEstado'
+      responses:
+        '200':
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [usuario]
+                properties:
+                  usuario:
+                    $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'

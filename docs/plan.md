@@ -2,6 +2,7 @@
 
 > Estado: borrador de planificación.
 > Última actualización: 28 de octubre de 2026.
+> Avance: Fase 0 en curso; M1 (identidad y acceso) implementado y cubierto por tests.
 > Responsables: Joaquín Rubén Valdez, Ian Gabriel Hakanson, Lucas Rabinovich.
 
 Este documento reconcilia los dos enunciados presentes en el repositorio y define el alcance, la

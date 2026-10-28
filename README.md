@@ -25,6 +25,24 @@ arquitectura hexagonal y medición del rendimiento en Node.js.
 Al ser un grupo de tres integrantes, no aplica ninguna reducción de alcance. Se deben cumplir
 los requisitos comunes y todos los requisitos de la plataforma de viajes y de la variante asignada.
 
+## Estado de implementación
+
+El repositorio se construye por incrementos. Estado actual:
+
+| Módulo | Estado | Notas |
+|---|---|---|
+| M1 — Identidad y acceso | **Implementado** | Registro, login, JWT, refresh rotativo, roles, bloqueo, revocación y recuperación. Contrato en [`openapi.yaml`](openapi.yaml) y [`docs/api.md`](docs/api.md). |
+| M2 — Clientes | Pendiente | — |
+| M3 — Conductores y vehículos | Pendiente | — |
+| M4 — Ubicación y disponibilidad | Pendiente | — |
+| M5 — Solicitud y despacho | Pendiente | Incluye la variante C. |
+| M6 — Viajes y ciclo de vida | Pendiente | — |
+| M7 — Tarifas y pagos | Pendiente | — |
+| M8 — Notificaciones y soporte | Pendiente | — |
+| M9 — Reservas | Pendiente | — |
+
+La planificación completa, las fases y el backlog están en [`docs/plan.md`](docs/plan.md).
+
 ## Inicio rápido
 
 ### Requisitos previos
@@ -70,11 +88,41 @@ docker compose down -v
 | `npm run start` | Arranca el servidor para ejecución normal/producción. |
 | `npm run setup` | Crea el esquema y carga los datos de prueba. |
 | `npm run seed` | Recarga los datos de prueba sin reinstalar dependencias. |
-| `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. |
+| `npm test` | Ejecuta tests de dominio, integración y seguridad. La suite de concurrencia se incorpora con M5/M6. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |
+| `npm run test:watch` | Ejecuta los tests en modo vigilancia. |
 | `npm run lint` | Ejecuta el linter. |
+
+Los tests de integración contra PostgreSQL requieren la base levantada y `npm run setup` aplicado.
+Para ejecutarlos explícitamente:
+
+```bash
+docker compose up -d
+npm run setup
+DATABASE_URL=postgres://taxii:taxii@localhost:5432/taxii npm test
+```
+
+Sin `DATABASE_URL`, esos tests se omiten y el resto de la suite corre con adaptadores en memoria.
 
 Los comandos de carga y medición se documentan junto con sus resultados en
 [`docs/mediciones.md`](docs/mediciones.md).
+
+### Probar la API
+
+```bash
+curl http://localhost:3000/health
+curl -X POST http://localhost:3000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"passenger1@taxii.test","contrasena":"Passenger123!"}'
+```
+
+El contrato OpenAPI se puede visualizar con cualquier herramienta compatible, por ejemplo:
+
+```bash
+npx @redocly/cli preview-docs openapi.yaml
+```
+
+La descripción de endpoints, códigos de error, idempotencia y permisos está en
+[`docs/api.md`](docs/api.md).
 
 ## Roles y usuarios de prueba
 
@@ -191,14 +239,16 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 - [ADR 1 — Adopción de ESM](<docs/ADR 1_ Adopción de ECMAScript Modules (ESM) como sistema de módulos.pdf>).
 - [ADR 2 — PostgreSQL y SQL directo](<docs/ADR 2_ Estrategia de persistencia y acceso a datos con SQL puro sobre PostgreSQL.pdf>).
 - [ADR 3 — JWT y autorización por recurso](<docs/ADR 3_ Estrategia de autenticación con JWT y verificación de autorización por recurso.pdf>).
+- [`docs/adr/`](docs/adr/) — índice y estado de los ADR pendientes (4 a 6).
 
 ### Documentos requeridos por la cátedra
 
+- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 del módulo M1.
+- [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta, errores, idempotencia y roles.
 - [`docs/adr/`](docs/adr/) — ADR 4, ADR 5 y las decisiones adicionales, con alternativas descartadas.
 - [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.
 - [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado y respuestas a hallazgos.
 - [`docs/modelo.md`](docs/modelo.md) — entidades, invariantes, estados y diagrama del dominio.
-- [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta y errores posibles.
 
 ### Planificación y enunciados
 
