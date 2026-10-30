@@ -1,8 +1,8 @@
-# API — Módulo M1: Identidad y acceso
+# API — Módulos M1 (Identidad) y M2 (Clientes)
 
 Base URL local: `http://localhost:3000`.
 Todas las respuestas son `application/json`, salvo `204 No Content`.
-El contrato completo de este módulo está en [`openapi.yaml`](../openapi.yaml).
+El contrato completo de estos módulos está en [`openapi.yaml`](../openapi.yaml).
 
 ## Autenticación
 
@@ -236,8 +236,183 @@ Al confirmar se revocan todas las sesiones del usuario.
 | `PATCH /auth/usuarios/:id/estado` | — | ❌ | ❌ | ❌ | ✅ |
 | Revocar sesiones ajenas | — | ❌ | ❌ | ❌ | ✅ |
 
-El rol `operador` no tiene permisos adicionales en M1; los tendrá en el panel de operación de M5 y
-M6.
+El rol `operador` no tiene permisos adicionales en M1; en M2 puede consultar perfiles de clientes.
+
+## Módulo M2: Clientes
+
+Un cliente es un usuario con rol `pasajero`. M2 es dueño del esquema `clientes` y compone la
+respuesta del perfil con los datos de identidad; no duplica el estado de bloqueo ni el email.
+
+### `GET /clientes/me`
+
+Requiere rol `pasajero`. Devuelve el perfil compuesto:
+
+```json
+{
+  "usuario": {
+    "id": "uuid",
+    "email": "pasajero@ejemplo.com",
+    "nombre": "Pasajero",
+    "rol": "pasajero",
+    "estado": "activo",
+    "creadoEn": "2026-01-01T10:00:00.000Z"
+  },
+  "perfil": {
+    "id": "uuid",
+    "usuarioId": "uuid",
+    "telefono": "+54 11 5555-1234",
+    "fechaNacimiento": "1990-01-02",
+    "creadoEn": "2026-01-01T10:00:00.000Z",
+    "actualizadoEn": "2026-01-01T10:00:00.000Z"
+  }
+}
+```
+
+| Código | Descripción |
+|---|---|
+| `200` | Perfil compuesto |
+| `403` | `ROL_INSUFICIENTE` |
+| `404` | `PERFIL_NO_ENCONTRADO` |
+
+### `PUT /clientes/me`
+
+Requiere rol `pasajero`. Crea o reemplaza el perfil. Acepta `Idempotency-Key`.
+
+```json
+{ "telefono": "+54 11 5555-1234", "fechaNacimiento": "1990-01-02" }
+```
+
+Los campos son opcionales. `fechaNacimiento` usa `YYYY-MM-DD` y no puede ser futura. Enviar un
+campo ausente lo deja en `null` (reemplazo completo).
+
+| Código | Descripción |
+|---|---|
+| `200` | Perfil creado o actualizado |
+| `400` | `TELEFONO_INVALIDO`, `FECHA_NACIMIENTO_INVALIDA`, `DATOS_INVALIDOS` |
+| `403` | `ROL_INSUFICIENTE`, `USUARIO_NO_ES_CLIENTE` |
+| `409` | `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
+
+### `GET /clientes/me/estado-cuenta`
+
+Requiere rol `pasajero`. Proyecta el estado desde identidad:
+
+```json
+{ "usuarioId": "uuid", "estado": "activo", "bloqueado": false, "perfilExiste": true }
+```
+
+### `GET /clientes/:usuarioId`
+
+Requiere rol `operador` o `administrador`. Devuelve el mismo formato que `GET /clientes/me` para
+el cliente indicado. Un pasajero no puede consultar el perfil de otro cliente.
+
+| Código | Descripción |
+|---|---|
+| `200` | Perfil compuesto |
+| `403` | `ROL_INSUFICIENTE` |
+| `404` | `CLIENTE_NO_ENCONTRADO`, `PERFIL_NO_ENCONTRADO` |
+
+### `GET /clientes/:usuarioId/estado-cuenta`
+
+Requiere rol `operador` o `administrador`. Devuelve el estado de cuenta del cliente indicado.
+
+### Direcciones frecuentes
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/clientes/me/direcciones` | Lista las direcciones propias |
+| `POST` | `/clientes/me/direcciones` | Crea una dirección; acepta `Idempotency-Key` |
+| `PATCH` | `/clientes/me/direcciones/:direccionId` | Actualiza parcialmente una dirección propia |
+| `DELETE` | `/clientes/me/direcciones/:direccionId` | Elimina una dirección propia |
+
+Cuerpo de creación:
+
+```json
+{
+  "etiqueta": "Casa",
+  "direccion": "Av. Siempre Viva 742",
+  "tipo": "ambos",
+  "latitud": -34.6,
+  "longitud": -58.4,
+  "favorita": true
+}
+```
+
+- `tipo`: `origen`, `destino` o `ambos` (por defecto `ambos`).
+- Latitud y longitud se envían juntas o ambas ausentes/null.
+- Máximo 20 direcciones por cliente.
+- La etiqueta es única por cliente sin distinguir mayúsculas/minúsculas.
+
+| Código | Descripción |
+|---|---|
+| `201` | Dirección creada |
+| `200` | Dirección actualizada |
+| `204` | Dirección eliminada |
+| `400` | `ETIQUETA_INVALIDA`, `DIRECCION_INVALIDA`, `TIPO_DIRECCION_INVALIDO`, `COORDENADAS_INVALIDAS` |
+| `404` | `PERFIL_NO_ENCONTRADO`, `DIRECCION_NO_ENCONTRADA` |
+| `409` | `DIRECCION_LIMITE_ALCANZADO`, `DIRECCION_ETIQUETA_DUPLICADA` |
+
+### Preferencias
+
+`GET /clientes/me/preferencias` devuelve las preferencias guardadas o los valores por defecto sin
+crear una fila. `PUT /clientes/me/preferencias` las actualiza:
+
+```json
+{
+  "tipoVehiculo": "auto",
+  "canalComunicacion": "push",
+  "requiereAccesibilidad": true,
+  "detalleAccesibilidad": "Silla de ruedas"
+}
+```
+
+- `tipoVehiculo`: `auto`, `moto` o `cualquiera`.
+- `canalComunicacion`: `email`, `push` o `sms`.
+- Si `requiereAccesibilidad` es `false`, `detalleAccesibilidad` se guarda como `null`.
+
+### `GET /clientes/me/viajes?limite=20&cursor=...`
+
+Requiere rol `pasajero`. Devuelve una página del historial resumido:
+
+```json
+{ "viajes": [ { "id": "uuid", "usuarioId": "uuid", "conductorId": "uuid", "estado": "finalizado" } ], "siguienteCursor": null }
+```
+
+`limite` está entre 1 y 50. Mientras M6 no esté integrado, el adaptador real responde
+`503 DEPENDENCIA_NO_DISPONIBLE`.
+
+### Calificaciones
+
+`POST /clientes/me/calificaciones` califica al conductor de un viaje finalizado propio. Acepta
+`Idempotency-Key`.
+
+```json
+{ "viajeId": "uuid", "puntaje": 5, "comentario": "Excelente" }
+```
+
+- `puntaje` es un entero de 1 a 5.
+- `conductorId` se obtiene del viaje; nunca se acepta desde el cuerpo.
+- Sólo se puede calificar una vez cada viaje.
+- `GET /clientes/me/calificaciones?limite=50` lista las calificaciones propias.
+
+| Código | Descripción |
+|---|---|
+| `201` | Calificación registrada |
+| `400` | `PUNTAJE_INVALIDO`, `COMENTARIO_INVALIDO`, `DATOS_INVALIDOS` |
+| `403` | `VIAJE_NO_PERTENECE_AL_CLIENTE` |
+| `404` | `VIAJE_NO_ENCONTRADO`, `PERFIL_NO_ENCONTRADO` |
+| `409` | `VIAJE_NO_FINALIZADO`, `CALIFICACION_DUPLICADA` |
+| `503` | `DEPENDENCIA_NO_DISPONIBLE` |
+
+### Roles y permisos de M2
+
+| Operación | Pasajero | Chofer | Operador | Administrador |
+|---|---:|---:|---:|---:|
+| `/clientes/me` y subrutas | ✅ | ❌ | ❌ | ❌ |
+| `GET /clientes/:usuarioId` | ❌ | ❌ | ✅ | ✅ |
+| `GET /clientes/:usuarioId/estado-cuenta` | ❌ | ❌ | ✅ | ✅ |
+| Modificar perfiles, direcciones o preferencias ajenas | ❌ | ❌ | ❌ | ❌ |
+
+Los roles `operador` y `administrador` tienen acceso de sólo lectura a perfiles de clientes en M2.
 
 ## Variables relevantes
 

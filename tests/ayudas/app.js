@@ -1,13 +1,14 @@
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { validarEntorno } from '../../src/config/entorno.js';import { crearAplicacion, crearRepositoriosMemoria } from '../../src/composicion.js';
+import { validarEntorno } from '../../src/config/entorno.js';
+import { crearAplicacion, crearRepositoriosMemoria } from '../../src/composicion.js';
 import { crearHasherBcrypt } from '../../src/infra/seguridad/hasherBcrypt.js';
 import { crearNotificadorMemoria } from '../../src/infra/memoria/notificadorMemoria.js';
 import { Usuario } from '../../src/dominio/identidad/Usuario.js';
 
 process.env.LOG_LEVEL = 'error';
 
-export async function crearAppDePrueba(overrides = {}) {
+export async function crearAppDePrueba(overrides = {}, dependenciasExtra = {}) {
   const entorno = validarEntorno({
     NODE_ENV: 'test',
     PORT: '3000',
@@ -34,7 +35,7 @@ export async function crearAppDePrueba(overrides = {}) {
 
   const aplicacion = await crearAplicacion({
     entorno,
-    dependencias: { repositorios, hasher, notificador },
+    dependencias: { repositorios, hasher, notificador, ...dependenciasExtra },
   });
 
   const servidor = aplicacion.app.listen(0);

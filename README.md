@@ -32,7 +32,7 @@ El repositorio se construye por incrementos. Estado actual:
 | Módulo | Estado | Notas |
 |---|---|---|
 | M1 — Identidad y acceso | **Implementado** | Registro, login, JWT, refresh rotativo, roles, bloqueo, revocación y recuperación. Contrato en [`openapi.yaml`](openapi.yaml) y [`docs/api.md`](docs/api.md). |
-| M2 — Clientes | Pendiente | — |
+| M2 — Clientes | **Implementado** | Perfil, estado de cuenta, direcciones frecuentes, preferencias, historial y calificaciones. Historial/calificaciones usan el puerto `ServicioViajes`; el adaptador real responde `503` hasta integrar M6. |
 | M3 — Conductores y vehículos | Pendiente | — |
 | M4 — Ubicación y disponibilidad | Pendiente | — |
 | M5 — Solicitud y despacho | Pendiente | Incluye la variante C. |
@@ -273,7 +273,7 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 
 ### Documentos requeridos por la cátedra
 
-- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 del módulo M1.
+- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 y M2.
 - [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta, errores, idempotencia y roles.
 - [`docs/adr/`](docs/adr/) — ADR 4, ADR 5 y las decisiones adicionales, con alternativas descartadas.
 - [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.

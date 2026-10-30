@@ -1,9 +1,10 @@
 openapi: 3.1.0
 info:
-  title: TaxII API — Identidad y acceso
-  version: 0.1.0
+  title: TaxII API — Identidad, acceso y clientes
+  version: 0.2.0
   description: |
-    Contrato del módulo M1 (identidad, autenticación, roles, sesiones y recuperación).
+    Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
+    y M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones).
     Los demás módulos se incorporarán en incrementos posteriores.
   license:
     name: Uso académico
@@ -18,6 +19,8 @@ tags:
     description: Registro, login, refresh, logout y recuperación.
   - name: Usuarios
     description: Consulta de perfiles y administración de cuentas.
+  - name: Clientes
+    description: Perfil, direcciones frecuentes, preferencias, historial y calificaciones.
 components:
   securitySchemes:
     bearerAuth:
@@ -37,6 +40,20 @@ components:
         pattern: '^[A-Za-z0-9._:-]+$'
     UsuarioId:
       name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UsuarioIdCliente:
+      name: usuarioId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    DireccionId:
+      name: direccionId
       in: path
       required: true
       schema:
@@ -190,6 +207,252 @@ components:
       properties:
         estado:
           $ref: '#/components/schemas/EstadoUsuario'
+    PerfilCliente:
+      type: object
+      required:
+        [id, usuarioId, telefono, fechaNacimiento, creadoEn, actualizadoEn]
+      properties:
+        id:
+          type: string
+          format: uuid
+        usuarioId:
+          type: string
+          format: uuid
+        telefono:
+          type: [string, 'null']
+          maxLength: 20
+        fechaNacimiento:
+          type: [string, 'null']
+          format: date
+        creadoEn:
+          type: string
+          format: date-time
+        actualizadoEn:
+          type: string
+          format: date-time
+    PerfilClienteRespuesta:
+      type: object
+      required: [usuario, perfil]
+      properties:
+        usuario:
+          $ref: '#/components/schemas/Usuario'
+        perfil:
+          $ref: '#/components/schemas/PerfilCliente'
+    PerfilClienteActualizar:
+      type: object
+      additionalProperties: false
+      properties:
+        telefono:
+          type: [string, 'null']
+          maxLength: 20
+        fechaNacimiento:
+          type: [string, 'null']
+          maxLength: 10
+          description: Formato YYYY-MM-DD; no puede ser futuro.
+    EstadoCuentaCliente:
+      type: object
+      required: [usuarioId, estado, bloqueado, perfilExiste]
+      properties:
+        usuarioId:
+          type: string
+          format: uuid
+        estado:
+          $ref: '#/components/schemas/EstadoUsuario'
+        bloqueado:
+          type: boolean
+        perfilExiste:
+          type: boolean
+    DireccionFrecuente:
+      type: object
+      required:
+        [id, clienteId, etiqueta, direccion, tipo, latitud, longitud, favorita,
+         ultimoUsoEn, creadoEn, actualizadoEn]
+      properties:
+        id:
+          type: string
+          format: uuid
+        clienteId:
+          type: string
+          format: uuid
+        etiqueta:
+          type: string
+          maxLength: 50
+        direccion:
+          type: string
+          maxLength: 200
+        tipo:
+          type: string
+          enum: [origen, destino, ambos]
+        latitud:
+          type: [number, 'null']
+          minimum: -90
+          maximum: 90
+        longitud:
+          type: [number, 'null']
+          minimum: -180
+          maximum: 180
+        favorita:
+          type: boolean
+        ultimoUsoEn:
+          type: [string, 'null']
+          format: date-time
+        creadoEn:
+          type: string
+          format: date-time
+        actualizadoEn:
+          type: string
+          format: date-time
+    DireccionCrear:
+      type: object
+      additionalProperties: false
+      required: [etiqueta, direccion]
+      properties:
+        etiqueta:
+          type: string
+          minLength: 1
+          maxLength: 50
+        direccion:
+          type: string
+          minLength: 1
+          maxLength: 200
+        tipo:
+          type: string
+          enum: [origen, destino, ambos]
+        latitud:
+          type: [number, 'null']
+        longitud:
+          type: [number, 'null']
+        favorita:
+          type: boolean
+    DireccionActualizar:
+      type: object
+      additionalProperties: false
+      properties:
+        etiqueta:
+          type: string
+          minLength: 1
+          maxLength: 50
+        direccion:
+          type: string
+          minLength: 1
+          maxLength: 200
+        tipo:
+          type: string
+          enum: [origen, destino, ambos]
+        latitud:
+          type: [number, 'null']
+        longitud:
+          type: [number, 'null']
+        favorita:
+          type: boolean
+    PreferenciasCliente:
+      type: object
+      required:
+        [clienteId, tipoVehiculo, canalComunicacion, requiereAccesibilidad,
+         detalleAccesibilidad, actualizadoEn]
+      properties:
+        clienteId:
+          type: string
+          format: uuid
+        tipoVehiculo:
+          type: string
+          enum: [auto, moto, cualquiera]
+        canalComunicacion:
+          type: string
+          enum: [email, push, sms]
+        requiereAccesibilidad:
+          type: boolean
+        detalleAccesibilidad:
+          type: [string, 'null']
+          maxLength: 200
+        actualizadoEn:
+          type: [string, 'null']
+          format: date-time
+    PreferenciasActualizar:
+      type: object
+      additionalProperties: false
+      properties:
+        tipoVehiculo:
+          type: string
+          enum: [auto, moto, cualquiera]
+        canalComunicacion:
+          type: string
+          enum: [email, push, sms]
+        requiereAccesibilidad:
+          type: boolean
+        detalleAccesibilidad:
+          type: [string, 'null']
+          maxLength: 200
+    CalificacionConductor:
+      type: object
+      required:
+        [id, clienteId, viajeId, conductorId, puntaje, comentario, creadoEn]
+      properties:
+        id:
+          type: string
+          format: uuid
+        clienteId:
+          type: string
+          format: uuid
+        viajeId:
+          type: string
+          format: uuid
+        conductorId:
+          type: string
+          format: uuid
+        puntaje:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comentario:
+          type: [string, 'null']
+          maxLength: 500
+        creadoEn:
+          type: string
+          format: date-time
+    CalificacionCrear:
+      type: object
+      additionalProperties: false
+      required: [viajeId, puntaje]
+      properties:
+        viajeId:
+          type: string
+          format: uuid
+        puntaje:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comentario:
+          type: string
+          maxLength: 500
+    ViajeResumen:
+      type: object
+      required: [id, usuarioId, conductorId, estado]
+      properties:
+        id:
+          type: string
+          format: uuid
+        usuarioId:
+          type: string
+          format: uuid
+        conductorId:
+          type: string
+          format: uuid
+        estado:
+          type: string
+        finalizadoEn:
+          type: string
+          format: date-time
+    HistorialViajes:
+      type: object
+      required: [viajes, siguienteCursor]
+      properties:
+        viajes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ViajeResumen'
+        siguienteCursor:
+          type: [string, 'null']
   responses:
     Error400:
       description: Datos inválidos
@@ -236,6 +499,12 @@ components:
         X-RateLimit-Reset:
           schema:
             type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error503:
+      description: Dependencia no disponible
       content:
         application/json:
           schema:
@@ -547,3 +816,396 @@ paths:
           $ref: '#/components/responses/Error404'
         '409':
           $ref: '#/components/responses/Error409'
+  /clientes/me:
+    get:
+      operationId: obtenerPerfilCliente
+      tags: [Clientes]
+      summary: Consultar el perfil del cliente autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Perfil compuesto con los datos de identidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerfilClienteRespuesta'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+    put:
+      operationId: crearOActualizarPerfilCliente
+      tags: [Clientes]
+      summary: Crear o reemplazar el perfil del cliente autenticado
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PerfilClienteActualizar'
+      responses:
+        '200':
+          description: Perfil creado o actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerfilClienteRespuesta'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+  /clientes/me/estado-cuenta:
+    get:
+      operationId: obtenerEstadoCuentaCliente
+      tags: [Clientes]
+      summary: Consultar el estado de cuenta del cliente autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Estado de cuenta proyectado desde identidad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoCuentaCliente'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /clientes/me/direcciones:
+    get:
+      operationId: listarDireccionesFrecuentes
+      tags: [Clientes]
+      summary: Listar direcciones frecuentes del cliente autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Direcciones frecuentes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [direcciones]
+                properties:
+                  direcciones:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DireccionFrecuente'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+    post:
+      operationId: crearDireccionFrecuente
+      tags: [Clientes]
+      summary: Crear una dirección frecuente
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DireccionCrear'
+      responses:
+        '201':
+          description: Dirección creada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [direccion]
+                properties:
+                  direccion:
+                    $ref: '#/components/schemas/DireccionFrecuente'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+  /clientes/me/direcciones/{direccionId}:
+    patch:
+      operationId: actualizarDireccionFrecuente
+      tags: [Clientes]
+      summary: Actualizar una dirección frecuente propia
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DireccionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DireccionActualizar'
+      responses:
+        '200':
+          description: Dirección actualizada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [direccion]
+                properties:
+                  direccion:
+                    $ref: '#/components/schemas/DireccionFrecuente'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+    delete:
+      operationId: eliminarDireccionFrecuente
+      tags: [Clientes]
+      summary: Eliminar una dirección frecuente propia
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DireccionId'
+      responses:
+        '204':
+          description: Dirección eliminada
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /clientes/me/preferencias:
+    get:
+      operationId: obtenerPreferenciasCliente
+      tags: [Clientes]
+      summary: Consultar preferencias del cliente autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Preferencias actuales o valores por defecto
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [preferencias]
+                properties:
+                  preferencias:
+                    $ref: '#/components/schemas/PreferenciasCliente'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+    put:
+      operationId: actualizarPreferenciasCliente
+      tags: [Clientes]
+      summary: Actualizar preferencias del cliente autenticado
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreferenciasActualizar'
+      responses:
+        '200':
+          description: Preferencias actualizadas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [preferencias]
+                properties:
+                  preferencias:
+                    $ref: '#/components/schemas/PreferenciasCliente'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /clientes/me/viajes:
+    get:
+      operationId: listarHistorialViajesCliente
+      tags: [Clientes]
+      summary: Listar el historial resumido de viajes del cliente autenticado
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limite
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        '200':
+          description: Página de historial
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistorialViajes'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /clientes/me/calificaciones:
+    get:
+      operationId: listarCalificacionesCliente
+      tags: [Clientes]
+      summary: Listar las calificaciones realizadas por el cliente autenticado
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limite
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Calificaciones del cliente
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [calificaciones]
+                properties:
+                  calificaciones:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CalificacionConductor'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+    post:
+      operationId: calificarConductor
+      tags: [Clientes]
+      summary: Calificar al conductor de un viaje finalizado propio
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalificacionCrear'
+      responses:
+        '201':
+          description: Calificación registrada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [calificacion]
+                properties:
+                  calificacion:
+                    $ref: '#/components/schemas/CalificacionConductor'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /clientes/{usuarioId}:
+    get:
+      operationId: obtenerPerfilClientePorUsuario
+      tags: [Clientes]
+      summary: Consultar el perfil de un cliente (operador o administrador)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UsuarioIdCliente'
+      responses:
+        '200':
+          description: Perfil del cliente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerfilClienteRespuesta'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /clientes/{usuarioId}/estado-cuenta:
+    get:
+      operationId: obtenerEstadoCuentaClientePorUsuario
+      tags: [Clientes]
+      summary: Consultar el estado de cuenta de un cliente (operador o administrador)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UsuarioIdCliente'
+      responses:
+        '200':
+          description: Estado de cuenta del cliente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstadoCuentaCliente'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'

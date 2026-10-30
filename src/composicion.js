@@ -7,11 +7,21 @@ import { crearRepositorioUsuariosPg } from './infra/db/identidad/repositorioUsua
 import { crearRepositorioSesionesPg } from './infra/db/identidad/repositorioSesionesPg.js';
 import { crearRepositorioRecuperacionPg } from './infra/db/identidad/repositorioRecuperacionPg.js';
 import { crearRepositorioIdempotenciaPg } from './infra/db/idempotencia/repositorioIdempotenciaPg.js';
+import { crearRepositorioClientesPg } from './infra/db/clientes/repositorioClientesPg.js';
+import { crearRepositorioDireccionesPg } from './infra/db/clientes/repositorioDireccionesPg.js';
+import { crearRepositorioPreferenciasPg } from './infra/db/clientes/repositorioPreferenciasPg.js';
+import { crearRepositorioCalificacionesPg } from './infra/db/clientes/repositorioCalificacionesPg.js';
 import { crearRepositorioUsuariosMemoria } from './infra/memoria/identidad/repositorioUsuariosMemoria.js';
 import { crearRepositorioSesionesMemoria } from './infra/memoria/identidad/repositorioSesionesMemoria.js';
 import { crearRepositorioRecuperacionMemoria } from './infra/memoria/identidad/repositorioRecuperacionMemoria.js';
 import { crearRepositorioIdempotenciaMemoria } from './infra/memoria/idempotencia/repositorioIdempotenciaMemoria.js';
+import { crearRepositorioClientesMemoria } from './infra/memoria/clientes/repositorioClientesMemoria.js';
+import { crearRepositorioDireccionesMemoria } from './infra/memoria/clientes/repositorioDireccionesMemoria.js';
+import { crearRepositorioPreferenciasMemoria } from './infra/memoria/clientes/repositorioPreferenciasMemoria.js';
+import { crearRepositorioCalificacionesMemoria } from './infra/memoria/clientes/repositorioCalificacionesMemoria.js';
 import { crearNotificadorLog, crearNotificadorMemoria } from './infra/memoria/notificadorMemoria.js';
+import { crearServicioIdentidad } from './infra/clientes/servicioIdentidad.js';
+import { crearServicioViajesNoDisponible } from './infra/clientes/servicioViajesNoDisponible.js';
 import { relojSistema } from './infra/relojSistema.js';
 import { crearHasherBcrypt } from './infra/seguridad/hasherBcrypt.js';
 import { crearServicioTokens } from './infra/seguridad/tokensJose.js';
@@ -32,6 +42,26 @@ import {
   crearConfirmarRecuperacion,
   crearSolicitarRecuperacion,
 } from './dominio/identidad/casos-uso/recuperacion.js';
+import {
+  crearOActualizarPerfil,
+  crearObtenerEstadoCuenta,
+  crearObtenerPerfil,
+} from './dominio/clientes/casos-uso/perfil.js';
+import {
+  crearActualizarDireccion,
+  crearDireccion,
+  crearEliminarDireccion,
+  crearListarDirecciones,
+} from './dominio/clientes/casos-uso/direcciones.js';
+import {
+  crearActualizarPreferencias,
+  crearObtenerPreferencias,
+} from './dominio/clientes/casos-uso/preferencias.js';
+import { crearListarHistorialViajes } from './dominio/clientes/casos-uso/historial.js';
+import {
+  crearCalificarConductor,
+  crearListarCalificaciones,
+} from './dominio/clientes/casos-uso/calificaciones.js';
 
 export function crearRepositoriosMemoria() {
   return {
@@ -39,6 +69,12 @@ export function crearRepositoriosMemoria() {
     sesiones: crearRepositorioSesionesMemoria(),
     recuperacion: crearRepositorioRecuperacionMemoria(),
     idempotencia: crearRepositorioIdempotenciaMemoria(),
+    clientes: {
+      perfiles: crearRepositorioClientesMemoria(),
+      direcciones: crearRepositorioDireccionesMemoria(),
+      preferencias: crearRepositorioPreferenciasMemoria(),
+      calificaciones: crearRepositorioCalificacionesMemoria(),
+    },
   };
 }
 
@@ -48,6 +84,12 @@ export function crearRepositoriosPg(pool) {
     sesiones: crearRepositorioSesionesPg(pool),
     recuperacion: crearRepositorioRecuperacionPg(pool),
     idempotencia: crearRepositorioIdempotenciaPg(pool),
+    clientes: {
+      perfiles: crearRepositorioClientesPg(pool),
+      direcciones: crearRepositorioDireccionesPg(pool),
+      preferencias: crearRepositorioPreferenciasPg(pool),
+      calificaciones: crearRepositorioCalificacionesPg(pool),
+    },
   };
 }
 
@@ -80,6 +122,12 @@ export async function crearAplicacion({
   const notificador =
     dependencias.notificador ??
     (entorno.NODE_ENV === 'test' ? crearNotificadorMemoria() : crearNotificadorLog());
+
+  const servicioIdentidad =
+    dependencias.servicioIdentidad ??
+    crearServicioIdentidad({ repositorioUsuarios: repositorios.usuarios });
+  const servicioViajes =
+    dependencias.servicioViajes ?? crearServicioViajesNoDisponible();
 
   const ttlAccesoMs = entorno.JWT_TTL_ACCESO_SEGUNDOS * 1000;
   const ttlRefrescoMs = entorno.JWT_TTL_REFRESCO_SEGUNDOS * 1000;
@@ -149,6 +197,60 @@ export async function crearAplicacion({
     }),
   };
 
+  const casosClientes = {
+    crearOActualizarPerfil: crearOActualizarPerfil({
+      repositorioClientes: repositorios.clientes.perfiles,
+      servicioIdentidad,
+      reloj: relojSistema,
+    }),
+    obtenerPerfil: crearObtenerPerfil({
+      repositorioClientes: repositorios.clientes.perfiles,
+      servicioIdentidad,
+    }),
+    obtenerEstadoCuenta: crearObtenerEstadoCuenta({
+      repositorioClientes: repositorios.clientes.perfiles,
+      servicioIdentidad,
+    }),
+    listarDirecciones: crearListarDirecciones({
+      repositorioClientes: repositorios.clientes.perfiles,
+      repositorioDirecciones: repositorios.clientes.direcciones,
+    }),
+    crearDireccion: crearDireccion({
+      repositorioClientes: repositorios.clientes.perfiles,
+      repositorioDirecciones: repositorios.clientes.direcciones,
+      reloj: relojSistema,
+    }),
+    actualizarDireccion: crearActualizarDireccion({
+      repositorioClientes: repositorios.clientes.perfiles,
+      repositorioDirecciones: repositorios.clientes.direcciones,
+      reloj: relojSistema,
+    }),
+    eliminarDireccion: crearEliminarDireccion({
+      repositorioClientes: repositorios.clientes.perfiles,
+      repositorioDirecciones: repositorios.clientes.direcciones,
+    }),
+    obtenerPreferencias: crearObtenerPreferencias({
+      repositorioClientes: repositorios.clientes.perfiles,
+      repositorioPreferencias: repositorios.clientes.preferencias,
+    }),
+    actualizarPreferencias: crearActualizarPreferencias({
+      repositorioClientes: repositorios.clientes.perfiles,
+      repositorioPreferencias: repositorios.clientes.preferencias,
+      reloj: relojSistema,
+    }),
+    listarHistorialViajes: crearListarHistorialViajes({ servicioViajes }),
+    calificarConductor: crearCalificarConductor({
+      repositorioClientes: repositorios.clientes.perfiles,
+      repositorioCalificaciones: repositorios.clientes.calificaciones,
+      servicioViajes,
+      reloj: relojSistema,
+    }),
+    listarCalificaciones: crearListarCalificaciones({
+      repositorioClientes: repositorios.clientes.perfiles,
+      repositorioCalificaciones: repositorios.clientes.calificaciones,
+    }),
+  };
+
   const autenticar = crearAutenticar({
     servicioTokens,
     repositorioSesiones: repositorios.sesiones,
@@ -166,14 +268,15 @@ export async function crearAplicacion({
       return true;
     }
     const { rows } = await pool.query(
-      "SELECT to_regclass('identidad.usuarios') AS tabla",
+      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes",
     );
-    return Boolean(rows[0]?.tabla);
+    return Boolean(rows[0]?.identidad && rows[0]?.clientes);
   };
 
   const app = crearApp({
     entorno,
     casos,
+    casosClientes,
     autenticar,
     limitadorLogin,
     ejecutarIdempotente,
@@ -183,9 +286,12 @@ export async function crearAplicacion({
   return {
     app,
     casos,
+    casosClientes,
     repositorios,
     notificador,
     servicioTokens,
+    servicioIdentidad,
+    servicioViajes,
     hasher,
     verificarListo,
     cerrar: async () => {

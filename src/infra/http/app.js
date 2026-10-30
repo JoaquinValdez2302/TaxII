@@ -4,12 +4,14 @@ import cors from 'cors';
 import { ErrorDeAutorizacion } from '../../dominio/errores.js';
 import { manejarErrores, respuestaError } from './middlewares/errores.js';
 import { requestId } from './middlewares/requestId.js';
+import { crearRutasClientes } from './rutas/clientes.js';
 import { crearRutasIdentidad } from './rutas/identidad.js';
 import { crearRutasSalud } from './rutas/salud.js';
 
 export function crearApp({
   entorno,
   casos,
+  casosClientes,
   autenticar,
   limitadorLogin,
   ejecutarIdempotente,
@@ -33,7 +35,7 @@ export function crearApp({
         }
         return callback(null, false);
       },
-      methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: [
         'Authorization',
         'Content-Type',
@@ -69,6 +71,15 @@ export function crearApp({
       casos,
       autenticar,
       limitadorLogin,
+      ejecutarIdempotente,
+    }),
+  );
+
+  app.use(
+    '/clientes',
+    crearRutasClientes({
+      casos: casosClientes,
+      autenticar,
       ejecutarIdempotente,
     }),
   );

@@ -1,0 +1,46 @@
+/**
+ * Puertos del módulo de clientes. El dominio sólo conoce estas operaciones;
+ * las implementaciones concretas viven en src/infra.
+ *
+ * @typedef {Object} RepositorioClientes
+ * @property {(usuarioId: string) => Promise<import('./Cliente.js').Cliente|null>} buscarPorUsuarioId
+ * @property {(id: string) => Promise<import('./Cliente.js').Cliente|null>} buscarPorId
+ * @property {(cliente: import('./Cliente.js').Cliente) => Promise<import('./Cliente.js').Cliente>} guardar
+ *
+ * @typedef {Object} RepositorioDirecciones
+ * @property {(clienteId: string) => Promise<import('./DireccionFrecuente.js').DireccionFrecuente[]>} listarPorCliente
+ * @property {(id: string) => Promise<import('./DireccionFrecuente.js').DireccionFrecuente|null>} buscarPorId
+ * @property {(clienteId: string, etiqueta: string) => Promise<import('./DireccionFrecuente.js').DireccionFrecuente|null>} buscarPorEtiqueta
+ * @property {(clienteId: string) => Promise<number>} contarPorCliente
+ * @property {(direccion: import('./DireccionFrecuente.js').DireccionFrecuente) => Promise<void>} guardar
+ * @property {(direccion: import('./DireccionFrecuente.js').DireccionFrecuente) => Promise<void>} actualizar
+ * @property {(id: string) => Promise<boolean>} eliminar
+ *
+ * @typedef {Object} RepositorioPreferencias
+ * @property {(clienteId: string) => Promise<import('./PreferenciasCliente.js').PreferenciasCliente|null>} buscarPorCliente
+ * @property {(preferencias: import('./PreferenciasCliente.js').PreferenciasCliente) => Promise<void>} guardar
+ *
+ * @typedef {Object} RepositorioCalificaciones
+ * @property {(clienteId: string, viajeId: string) => Promise<import('./CalificacionConductor.js').CalificacionConductor|null>} buscarPorClienteYViaje
+ * @property {(clienteId: string, limite?: number) => Promise<import('./CalificacionConductor.js').CalificacionConductor[]>} listarPorCliente
+ * @property {(calificacion: import('./CalificacionConductor.js').CalificacionConductor) => Promise<void>} guardar
+ *
+ * @typedef {Object} ServicioIdentidad
+ * @property {(usuarioId: string) => Promise<{id: string, email: string, nombre: string, rol: string, estado: string, creadoEn: Date}|null>} obtenerUsuario
+ *
+ * @typedef {Object} Viaje
+ * @property {string} id
+ * @property {string} usuarioId
+ * @property {string} conductorId
+ * @property {string} estado
+ * @property {Date} [finalizadoEn]
+ *
+ * @typedef {Object} ServicioViajes
+ * @property {(datos: {usuarioId: string, limite: number, cursor?: string}) => Promise<{viajes: Viaje[], siguienteCursor: string|null}>} listarHistorialCliente
+ * @property {(datos: {viajeId: string}) => Promise<Viaje|null>} obtenerViajeParaCalificar
+ *
+ * @typedef {Object} Reloj
+ * @property {() => Date} ahora
+ */
+
+export {};
