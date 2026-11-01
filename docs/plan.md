@@ -1,8 +1,8 @@
 # Plan del proyecto TaxII
 
 > Estado: borrador de planificación.
-> Última actualización: 28 de octubre de 2026.
-> Avance: Fase 0 en curso; M1 (identidad y acceso) implementado y cubierto por tests.
+> Última actualización: 1 de noviembre de 2026.
+> Avance: M1, M2 y M3 implementados; M3 tiene calificaciones preparadas para M6. M4–M9 y variante C pendientes.
 > Responsables: Joaquín Rubén Valdez, Ian Gabriel Hakanson, Lucas Rabinovich.
 
 Este documento reconcilia los dos enunciados presentes en el repositorio y define el alcance, la
@@ -13,9 +13,9 @@ cuando la cátedra confirme los puntos abiertos de la sección 11.
 
 ## 1. Propósito
 
-El repositorio contiene hoy únicamente documentación: `README.md`, tres ADR en PDF y dos enunciados.
-No existe código, configuración, contenedores ni tests. El objetivo es construir el backend de una
-plataforma de viajes compartidos, cumpliendo a la vez:
+El repositorio ya contiene un backend Node.js ejecutable, migraciones, contenedor,
+contratos API y tests para M1, M2 y M3. El objetivo restante es construir los
+otros módulos y la variante de viajes compartidos, cumpliendo a la vez:
 
 - La profundidad técnica del enunciado original (`docs/requisitos1.pdf`): concurrencia, seguridad,
   tarea pesada, mediciones, ataque cruzado y defensa oral.
