@@ -1,4 +1,4 @@
-# API — Módulos M1 (Identidad) y M2 (Clientes)
+# API — Módulos M1 (Identidad), M2 (Clientes) y M3 (Conductores)
 
 Base URL local: `http://localhost:3000`.
 Todas las respuestas son `application/json`, salvo `204 No Content`.
@@ -413,6 +413,133 @@ Requiere rol `pasajero`. Devuelve una página del historial resumido:
 | Modificar perfiles, direcciones o preferencias ajenas | ❌ | ❌ | ❌ | ❌ |
 
 Los roles `operador` y `administrador` tienen acceso de sólo lectura a perfiles de clientes en M2.
+
+## Módulo M3: Conductores y vehículos
+
+Todas las rutas requieren JWT. La identidad es propiedad de M1; M3 sólo acepta
+usuarios con rol `chofer` para editar su perfil. No se permite seleccionar
+arbitrariamente un `conductorId` ni cambiar habilitaciones desde rutas personales.
+
+### Perfil
+
+| Método y ruta | Rol | Resultado |
+|---|---|---|
+| `PUT /conductores/me` | Chofer | Crea/actualiza `telefono` y `biografia`; no modifica habilitación. |
+| `GET /conductores/me` | Chofer | Devuelve usuario y perfil. |
+| `GET /conductores/{usuarioId}` | Titular, operador, administrador | Lectura con control de propiedad. |
+
+Ejemplo de perfil:
+
+```json
+{ "telefono": "+54 11 4444-3333", "biografia": "Conducción responsable" }
+```
+
+El perfil se crea en estado `pendiente` y `desconectado`.
+
+### Vehículos
+
+| Método y ruta | Rol | Resultado |
+|---|---|---|
+| `POST /conductores/me/vehiculos` | Chofer | Registra un vehículo `pendiente`. |
+| `GET /conductores/me/vehiculos` | Chofer | Lista vehículos propios. |
+| `PATCH /conductores/me/vehiculos/{vehiculoId}` | Chofer titular | Edita y exige nueva aprobación. |
+| `GET /conductores/{usuarioId}/vehiculos` | Titular, operador, administrador | Lista para administración. |
+
+```json
+{
+  "tipo": "auto", "patente": "AB123CD", "marca": "Toyota",
+  "modelo": "Etios", "anio": 2020, "capacidadPasajeros": 4,
+  "accesible": false
+}
+```
+
+- Una patente se puede registrar una sola vez, entre todos los conductores.
+- `moto`: exactamente un pasajero. `auto`: entre uno y seis pasajeros.
+- La capacidad indica pasajeros, no incluye al conductor. En viajes compartidos
+  M6 controla el número de asientos ocupados; M3 publica el máximo.
+- No se puede cambiar el vehículo activo durante una reserva o viaje.
+
+### Documentos
+
+| Método y ruta | Descripción |
+|---|---|
+| `PUT /conductores/me/documentos/licencia` | Licencia del conductor. |
+| `PUT /conductores/me/vehiculos/{vehiculoId}/documentos/{tipo}` | `tipo` es `seguro` o `cedula`. |
+| `GET /conductores/me/documentos` | Documentos propios. |
+| `GET /conductores/{usuarioId}/documentos` | Documentos propios o para operador autorizado. |
+
+```json
+{ "referencia": "identificador-de-archivo-externo", "venceEn": "2028-12-31" }
+```
+
+Se guarda únicamente referencia externa y vencimiento. Un documento no demuestra
+por sí solo autenticidad: el administrador verifica sus evidencias antes de aprobar.
+Actualizar la licencia devuelve el conductor a `pendiente`; actualizar seguro o
+cédula devuelve **ese vehículo** a `pendiente`. Si estaba disponible, se lo retira
+de la búsqueda. No se modifican documentos durante una reserva o viaje activo.
+
+### Habilitación administrativa
+
+| Método y ruta | Rol |
+|---|---|
+| `PATCH /conductores/{usuarioId}/habilitacion` | Administrador |
+| `PATCH /conductores/vehiculos/{vehiculoId}/habilitacion` | Administrador |
+| `GET /conductores/me/revisiones` | Titular |
+| `GET /conductores/{usuarioId}/revisiones` | Titular, operador, administrador |
+
+```json
+{ "estado": "habilitado", "motivo": "Documentación revisada" }
+```
+
+Estados: `pendiente`, `observado`, `habilitado`, `suspendido`, `rechazado`.
+Sólo se habilita un conductor con licencia vigente, y un vehículo con licencia,
+seguro y cédula vigentes. Toda decisión registra `estadoAnterior`, `estadoNuevo`,
+`actorId`, `motivo` y `creadoEn`, sin endpoint de borrado.
+
+### Disponibilidad operativa
+
+`PUT /conductores/me/disponibilidad`, rol `chofer`:
+
+```json
+{ "conectado": true, "disponible": true, "vehiculoId": "uuid-del-vehiculo" }
+```
+
+Estados operativos: `desconectado`, `no_disponible`, `disponible`, `reservado`,
+`ocupado`. Sólo se permite `disponible` si identidad, perfil, vehículo y
+documentación son aptos. Una reserva o viaje impide al chofer desconectarse
+manualmente. M5 reclama la disponibilidad usando el puerto interno atómico;
+M6 lo libera a `no_disponible` para evitar disponibilidades obsoletas.
+
+M4 debe verificar además que la posición esté vigente (TTL), requisito que
+no pertenece a M3. El puerto se documenta en `src/dominio/conductores/puertos.js`.
+
+### Calificaciones de clientes
+
+`POST /conductores/me/calificaciones`, rol `chofer`:
+
+```json
+{ "viajeId": "uuid-del-viaje", "clienteUsuarioId": "uuid-del-cliente", "puntaje": 5 }
+```
+
+Debe existir un viaje `finalizado`, con el conductor autenticado y el cliente
+indicado como participantes. La unicidad es por conductor, viaje y pasajero,
+por lo que un viaje compartido puede tener varias calificaciones.
+`GET /conductores/me/calificaciones` devuelve las últimas 100.
+**Hasta integrar M6, el adaptador real devuelve `503 DEPENDENCIA_NO_DISPONIBLE`.**
+
+### Errores relevantes de M3
+
+| Estado | Ejemplos |
+|---|---|
+| `400` | `DATOS_INVALIDOS`, `DATO_CONDUCTOR_INVALIDO` |
+| `401` | `NO_AUTENTICADO` |
+| `403` | `ROL_INSUFICIENTE`, `CONDUCTOR_AJENO`, `VIAJE_AJENO` |
+| `404` | `CONDUCTOR_NO_ENCONTRADO`, `VEHICULO_NO_ENCONTRADO`, `VIAJE_NO_ENCONTRADO` |
+| `409` | `PATENTE_DUPLICADA`, `LICENCIA_NO_VIGENTE`, `DOCUMENTACION_NO_VIGENTE`, `TRANSICION_OPERATIVA_INVALIDA`, `CALIFICACION_DUPLICADA` |
+| `503` | `DEPENDENCIA_NO_DISPONIBLE` (M6 aún no integrado) |
+
+Las mutaciones admiten `Idempotency-Key` como encabezado opcional. Se rechazan
+campos desconocidos mediante Zod. Los errores mantienen el formato de M1/M2.
 
 ## Variables relevantes
 

@@ -17,5 +17,8 @@ export function crearServicioViajesNoDisponible() {
     async obtenerViajeParaCalificar() {
       noDisponible();
     },
+    async obtenerParticipantesViaje() {
+      noDisponible();
+    },
   };
 }

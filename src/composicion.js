@@ -11,6 +11,7 @@ import { crearRepositorioClientesPg } from './infra/db/clientes/repositorioClien
 import { crearRepositorioDireccionesPg } from './infra/db/clientes/repositorioDireccionesPg.js';
 import { crearRepositorioPreferenciasPg } from './infra/db/clientes/repositorioPreferenciasPg.js';
 import { crearRepositorioCalificacionesPg } from './infra/db/clientes/repositorioCalificacionesPg.js';
+import { crearRepositorioConductoresPg } from './infra/db/conductores/repositorioConductoresPg.js';
 import { crearRepositorioUsuariosMemoria } from './infra/memoria/identidad/repositorioUsuariosMemoria.js';
 import { crearRepositorioSesionesMemoria } from './infra/memoria/identidad/repositorioSesionesMemoria.js';
 import { crearRepositorioRecuperacionMemoria } from './infra/memoria/identidad/repositorioRecuperacionMemoria.js';
@@ -19,6 +20,7 @@ import { crearRepositorioClientesMemoria } from './infra/memoria/clientes/reposi
 import { crearRepositorioDireccionesMemoria } from './infra/memoria/clientes/repositorioDireccionesMemoria.js';
 import { crearRepositorioPreferenciasMemoria } from './infra/memoria/clientes/repositorioPreferenciasMemoria.js';
 import { crearRepositorioCalificacionesMemoria } from './infra/memoria/clientes/repositorioCalificacionesMemoria.js';
+import { crearRepositorioConductoresMemoria } from './infra/memoria/conductores/repositorioConductoresMemoria.js';
 import { crearNotificadorLog, crearNotificadorMemoria } from './infra/memoria/notificadorMemoria.js';
 import { crearServicioIdentidad } from './infra/clientes/servicioIdentidad.js';
 import { crearServicioViajesNoDisponible } from './infra/clientes/servicioViajesNoDisponible.js';
@@ -62,6 +64,7 @@ import {
   crearCalificarConductor,
   crearListarCalificaciones,
 } from './dominio/clientes/casos-uso/calificaciones.js';
+import { crearCasosConductores } from './dominio/conductores/servicio.js';
 
 export function crearRepositoriosMemoria() {
   return {
@@ -75,6 +78,7 @@ export function crearRepositoriosMemoria() {
       preferencias: crearRepositorioPreferenciasMemoria(),
       calificaciones: crearRepositorioCalificacionesMemoria(),
     },
+    conductores: crearRepositorioConductoresMemoria(),
   };
 }
 
@@ -90,6 +94,7 @@ export function crearRepositoriosPg(pool) {
       preferencias: crearRepositorioPreferenciasPg(pool),
       calificaciones: crearRepositorioCalificacionesPg(pool),
     },
+    conductores: crearRepositorioConductoresPg(pool),
   };
 }
 
@@ -251,6 +256,13 @@ export async function crearAplicacion({
     }),
   };
 
+  const casosConductores = crearCasosConductores({
+    repositorio: repositorios.conductores,
+    servicioIdentidad,
+    servicioViajes,
+    reloj: relojSistema,
+  });
+
   const autenticar = crearAutenticar({
     servicioTokens,
     repositorioSesiones: repositorios.sesiones,
@@ -268,15 +280,16 @@ export async function crearAplicacion({
       return true;
     }
     const { rows } = await pool.query(
-      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes",
+      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores",
     );
-    return Boolean(rows[0]?.identidad && rows[0]?.clientes);
+    return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores);
   };
 
   const app = crearApp({
     entorno,
     casos,
     casosClientes,
+    casosConductores,
     autenticar,
     limitadorLogin,
     ejecutarIdempotente,
@@ -287,6 +300,7 @@ export async function crearAplicacion({
     app,
     casos,
     casosClientes,
+    casosConductores,
     repositorios,
     notificador,
     servicioTokens,

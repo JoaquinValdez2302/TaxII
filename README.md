@@ -33,7 +33,7 @@ El repositorio se construye por incrementos. Estado actual:
 |---|---|---|
 | M1 — Identidad y acceso | **Implementado** | Registro, login, JWT, refresh rotativo, roles, bloqueo, revocación y recuperación. Contrato en [`openapi.yaml`](openapi.yaml) y [`docs/api.md`](docs/api.md). |
 | M2 — Clientes | **Implementado** | Perfil, estado de cuenta, direcciones frecuentes, preferencias, historial y calificaciones. Historial/calificaciones usan el puerto `ServicioViajes`; el adaptador real responde `503` hasta integrar M6. |
-| M3 — Conductores y vehículos | Pendiente | — |
+| M3 — Conductores y vehículos | **Implementado (integración con M6 pendiente)** | Perfil, autos/motos, documentos con vencimientos, habilitaciones auditadas, disponibilidad, reserva/ocupación atómicas y calificaciones de clientes. La calificación real responde `503` hasta integrar M6. |
 | M4 — Ubicación y disponibilidad | Pendiente | — |
 | M5 — Solicitud y despacho | Pendiente | Incluye la variante C. |
 | M6 — Viajes y ciclo de vida | Pendiente | — |
@@ -73,7 +73,7 @@ Opciones útiles:
 
 ```bash
 ./scripts/iniciar.sh --prepare   # prepara todo pero no arranca la API
-./scripts/iniciar.sh --reset     # borra la base y vuelve a sembrar
+  ./scripts/iniciar.sh --reset     # borra la base y vuelve a sembrar
 ./scripts/iniciar.sh --prod      # arranca con npm start
 MOTOR=podman ./scripts/iniciar.sh
 ```
@@ -153,6 +153,24 @@ npx @redocly/cli preview-docs openapi.yaml
 
 La descripción de endpoints, códigos de error, idempotencia y permisos está en
 [`docs/api.md`](docs/api.md).
+
+### Módulo M3: conductor y vehículo
+
+1. Registrar un usuario con rol `chofer` y obtener su token.
+2. `PUT /conductores/me` para crear el perfil.
+3. `POST /conductores/me/vehiculos` para dar de alta un auto o moto.
+4. Registrar licencia, seguro y cédula con fecha de vencimiento (solo metadatos).
+5. El administrador habilita al conductor y al vehículo por separado, con motivo auditable.
+6. `PUT /conductores/me/disponibilidad` permite declararse disponible con el vehículo aprobado.
+
+M4 comprobará la frescura de la posición y M5 utilizará el puerto interno
+`casosConductores.evaluarCandidato/reservar/ocupar/liberar` para prevenir que un
+conductor acepte dos viajes. Al liberar, queda `no_disponible` hasta anunciar de nuevo
+una posición válida y su disponibilidad. M6 deberá aportar los participantes de
+un viaje finalizado para habilitar las calificaciones de clientes.
+
+Los endpoints, ejemplos y requisitos RF-3.1 a RF-3.7 están documentados en
+[`docs/api.md`](docs/api.md) y [`docs/trazabilidad.md`](docs/trazabilidad.md).
 
 ## Roles y usuarios de prueba
 
@@ -273,7 +291,7 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 
 ### Documentos requeridos por la cátedra
 
-- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 y M2.
+- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1, M2 y M3.
 - [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta, errores, idempotencia y roles.
 - [`docs/adr/`](docs/adr/) — ADR 4, ADR 5 y las decisiones adicionales, con alternativas descartadas.
 - [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.

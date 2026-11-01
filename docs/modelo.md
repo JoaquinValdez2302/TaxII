@@ -1,7 +1,7 @@
 # Modelo de dominio
 
 Este documento describe las entidades e invariantes implementadas. Se amplía en cada incremento.
-Estado actual: **M1 — Identidad y acceso** y **M2 — Clientes**.
+Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes** y **M3 — Conductores y vehículos**.
 
 ## Principios
 
@@ -157,6 +157,64 @@ Invariantes:
 - Un cliente no puede calificar dos veces el mismo viaje.
 - El historial y las calificaciones dependen del puerto `ServicioViajes`; hasta integrar M6, el
   adaptador real responde `503 DEPENDENCIA_NO_DISPONIBLE`.
+
+## Entidades de M3
+
+El módulo `conductores` es dueño de un esquema PostgreSQL separado, sin claves foráneas
+ni consultas directas a las tablas de identidad o viajes. El rol y el bloqueo de usuario
+se obtienen a través del puerto `ServicioIdentidad`.
+
+### Perfil de conductor
+
+- `id` UUID y `usuarioId` UUID lógico de M1; un solo perfil por usuario `chofer`.
+- `telefono`, `biografia`, marcas de creación y actualización.
+- `estadoHabilitacion`: `pendiente`, `observado`, `habilitado`, `suspendido` o `rechazado`.
+- `estadoOperativo`: `desconectado`, `no_disponible`, `disponible`, `reservado` u `ocupado`.
+- `vehiculoActivoId`: vehículo seleccionado al publicar disponibilidad.
+
+El conductor jamás puede aprobarse a sí mismo. La habilitación exige licencia vigente;
+un administrador registra cada decisión con motivo y actor en un historial inmutable
+desde la API. Una suspensión impide nuevas reservas, pero no borra el registro de un
+viaje ya reservado u ocupado; su cierre debe coordinarse con M5/M6.
+
+### Vehículo
+
+Cada vehículo pertenece a un conductor, con patente única, marca, modelo, año,
+tipo `auto`/`moto`, accesibilidad y capacidad máxima de pasajeros.
+
+- Moto: exactamente un pasajero y sin atributo de accesibilidad especial.
+- Auto: entre uno y seis pasajeros (capacidad explícita, no calculada a partir de butacas).
+- Al registrarse o editarse queda `pendiente`; sólo un administrador lo habilita.
+- El vehículo necesita licencia vigente del conductor, seguro y cédula vigentes.
+- Editar datos o documentación revoca una aprobación previa y retira la disponibilidad.
+
+### Documento
+
+Sólo se guardan metadatos (`tipo`, `referencia`, `venceEn`); no imágenes ni documentos
+identificatorios. `licencia` pertenece al perfil; `seguro` y `cedula` a un vehículo.
+La vigencia se verifica en cada alta de disponibilidad y reserva, no sólo cuando
+el administrador aprobó el registro. El documento es válido durante todo su día de vencimiento (UTC).
+
+### Revisión y calificación
+
+- Cada decisión administrativa registra el estado anterior, el nuevo, el actor,
+  el motivo y una marca temporal. No existen endpoints de edición ni eliminación.
+- La calificación del cliente se asocia a `(conductorId, viajeId, clienteUsuarioId)`;
+  un conductor puede valorar a cada pasajero de un viaje compartido una sola vez,
+  sólo tras la finalización confirmada por M6.
+
+### Contrato con M4/M5/M6
+
+- M4 es dueño de las ubicaciones con TTL y de la proximidad; consulta la elegibilidad
+  de M3 y no modifica directamente sus tablas.
+- M5 llama `reservar` (actualización atómica `disponible → reservado`) y luego
+  `ocupar` (`reservado → ocupado`) al consolidar la asignación.
+- M6 llama `liberar` (`ocupado/reservado → no_disponible`) al terminar o cancelar.
+- M5 debe implementar la asignación atómica de su solicitud junto con una estrategia
+  de compensación/reconciliación de la reserva de M3; la reserva de M3 por sí sola no
+  hace transaccionales dos módulos diferentes.
+- Para viajes compartidos, M6 es dueño de la ocupación de plazas y de sus carreras
+  de último asiento. M3 sólo publica la capacidad del vehículo.
 
 ## Estados
 

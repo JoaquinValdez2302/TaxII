@@ -30,6 +30,17 @@ export function crearServicioViajesMemoria(viajes = []) {
       return viaje ? { ...viaje } : null;
     },
 
+    async obtenerParticipantesViaje({ viajeId }) {
+      const viaje = registrados.find((registrado) => registrado.id === viajeId);
+      if (!viaje) return null;
+      return {
+        estado: viaje.estado,
+        conductorId: viaje.conductorId,
+        clienteUsuarioIds: viaje.clienteUsuarioIds ??
+          (viaje.usuarioId ? [viaje.usuarioId] : []),
+      };
+    },
+
     agregarViaje(viaje) {
       registrados.push(viaje);
     },
