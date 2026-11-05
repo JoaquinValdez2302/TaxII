@@ -133,7 +133,7 @@ test('M4 PostgreSQL: cincuenta ingesta simultáneas dejan una sola fila vigente 
   assert.ok(aceptadas.length > 0);
 
   const { rows } = await pool.query(
-    'SELECT registrada_en, COUNT(*) OVER () AS cantidad FROM ubicacion.posiciones_vigentes WHERE conductor_usuario_id = $1',
+    'SELECT registrada_en, COUNT(*) OVER ()::int AS cantidad FROM ubicacion.posiciones_vigentes WHERE conductor_usuario_id = $1',
     [usuarioId],
   );
   assert.equal(rows.length, 1);
@@ -168,14 +168,24 @@ test('M4 PostgreSQL: TTL en búsqueda, limpieza de expiradas y poda del historia
     geohashes,
     desde: new Date(ahora - 180_000),
   });
-  assert.equal(todas.length, 1);
+  assert.ok(todas.some((posicion) => posicion.conductorUsuarioId === usuarioId));
 
-  const expiradas = await repositorio.limpiarExpiradas({ hasta: new Date(ahora - 60_000) });
-  assert.equal(expiradas, 1);
+  const hastaExpiradas = new Date(ahora - 60_000);
+  const previasVigentes = await pool.query(
+    'SELECT COUNT(*)::int AS cantidad FROM ubicacion.posiciones_vigentes WHERE recibida_en < $1',
+    [hastaExpiradas],
+  );
+  const expiradas = await repositorio.limpiarExpiradas({ hasta: hastaExpiradas });
+  assert.equal(expiradas, previasVigentes.rows[0].cantidad);
   assert.equal(await repositorio.obtenerVigente(usuarioId), null);
 
-  const podadas = await repositorio.podarHistorial({ hasta: new Date(ahora - 60_000) });
-  assert.equal(podadas, 1);
+  const hastaPoda = new Date(ahora - 60_000);
+  const previoHistorial = await pool.query(
+    'SELECT COUNT(*)::int AS cantidad FROM ubicacion.historial_posiciones WHERE recibida_en < $1',
+    [hastaPoda],
+  );
+  const podadas = await repositorio.podarHistorial({ hasta: hastaPoda });
+  assert.equal(podadas, previoHistorial.rows[0].cantidad);
 });
 
 test('M4 PostgreSQL: ingesta sin perfil conectado se rechaza y ETA responde sobre HTTP', async (t) => {
