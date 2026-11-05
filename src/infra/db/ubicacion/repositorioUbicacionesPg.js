@@ -80,7 +80,7 @@ export function crearRepositorioUbicacionesPg(pool) {
         `SELECT ${CAMPOS} FROM ubicacion.posiciones_vigentes WHERE conductor_usuario_id = $1`,
         [usuarioId],
       );
-      return mapear(rows[0]);
+      return rows[0] ? mapear(rows[0]) : null;
     },
 
     async buscarVigentesEnCeldas({ geohashes, desde }) {
