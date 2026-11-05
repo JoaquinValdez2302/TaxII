@@ -1,4 +1,4 @@
-# API — Módulos M1 (Identidad), M2 (Clientes) y M3 (Conductores)
+# API — Módulos M1 (Identidad), M2 (Clientes), M3 (Conductores) y M4 (Ubicación)
 
 Base URL local: `http://localhost:3000`.
 Todas las respuestas son `application/json`, salvo `204 No Content`.
@@ -541,6 +541,95 @@ por lo que un viaje compartido puede tener varias calificaciones.
 Las mutaciones admiten `Idempotency-Key` como encabezado opcional. Se rechazan
 campos desconocidos mediante Zod. Los errores mantienen el formato de M1/M2.
 
+## Módulo M4: Ubicación
+
+M4 es dueño del esquema `ubicacion` y no consulta tablas de otros módulos: el estado de
+conexión y la elegibilidad se verifican mediante puertos de M3. La posición exacta sólo se
+expone al conductor propio y al operador/administrador; la búsqueda de cercanos es una
+operación interna de M5 y no filtra coordenadas (RF-4.7).
+
+### Ingesta de posición
+
+`PUT /ubicaciones/conductores/me`, rol `chofer`:
+
+```json
+{ "latitud": -34.6037, "longitud": -58.3816, "exactitudMetros": 5, "rumbo": 90, "registradaEn": "2026-11-05T12:00:00.000Z" }
+```
+
+- Requiere que el conductor esté conectado en M3; si no, `409 CONDUCTOR_NO_CONECTADO`.
+- La ingesta es un upsert idempotente por naturaleza: **no requiere** `Idempotency-Key` y no
+  tiene rate limit (es el endpoint más frecuente del sistema).
+- Una posición con `registradaEn` anterior a la vigente se rechaza con `409 POSICION_ANTIGUA`.
+- Una marca temporal futura más allá de 60 segundos devuelve `400 MARCA_TEMPORAL_INVALIDA`.
+
+Respuesta `200`: `{ "posicion": { "conductorUsuarioId", "latitud", "longitud", "exactitudMetros",
+"rumbo", "registradaEn", "recibidaEn" } }`. El `geohash` es interno y nunca se expone.
+
+| Código | Descripción |
+|---|---|
+| `200` | Posición aceptada como vigente |
+| `400` | `COORDENADAS_INVALIDAS`, `EXACTITUD_INVALIDA`, `RUMBO_INVALIDO`, `MARCA_TEMPORAL_INVALIDA`, `DATOS_INVALIDOS` |
+| `401` | Token inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE`, `USUARIO_NO_ES_CONDUCTOR` |
+| `409` | `CONDUCTOR_NO_CONECTADO`, `POSICION_ANTIGUA` |
+
+### Consulta de posición vigente
+
+| Método y ruta | Rol | Resultado |
+|---|---|---|
+| `GET /ubicaciones/conductores/me` | Chofer | Posición propia; `404 POSICION_NO_REGISTRADA` si no hay vigente. |
+| `GET /ubicaciones/conductores/{usuarioId}` | Operador, administrador | Posición del conductor indicado. |
+
+Un pasajero u otro conductor recibe `403` (`ROL_INSUFICIENTE`), nunca la posición ajena. Cuando
+M6 esté integrado, los participantes de un viaje podrán consultar la posición del conductor
+asignado mediante un puerto interno.
+
+### Conductores cercanos (interno de M5)
+
+`GET /ubicaciones/cercanos?latitud=-34.6037&longitud=-58.3816&radio=3000&tipoVehiculo=auto&plazas=1&accesible=false`
+
+- Por HTTP sólo responden `operador` y `administrador`; M5 lo consumirá como puerto interno.
+- Filtra por geohash + Haversine, TTL de frescura (`UBICACION_TTL_MS`) y elegibilidad de M3
+  (habilitación, disponibilidad, tipo de vehículo, plazas y accesibilidad).
+- La respuesta `{ "origen", "radio", "candidatos": [{ "conductorUsuarioId", "vehiculoId", "tipo",
+  "plazas", "accesible", "distanciaMetros", "etaSegundos" }] }` **no contiene coordenadas**.
+
+| Código | Descripción |
+|---|---|
+| `200` | Candidatos ordenados por distancia |
+| `400` | `ORIGEN_INVALIDO`, `DATOS_INVALIDOS` |
+| `401` / `403` | Sin autenticación o sin rol permitido |
+
+### ETA y distancia
+
+`GET /ubicaciones/eta?origenLatitud=-34.6037&origenLongitud=-58.3816&destinoLatitud=-34.6137&destinoLongitud=-58.3816`
+
+Responde `200 { "origen", "destino", "distanciaMetros", "duracionSegundos" }`. La estimación se
+calcula con Haversine y la velocidad media `ETA_VELOCIDAD_PROMEDIO_KMH` detrás del puerto
+`ServicioMapas`; con distancia cero, `duracionSegundos` es 1. Disponible para cualquier usuario
+autenticado; la misma función servirá a M5 (despacho), M7 (tarifa) y M9 (reservas).
+
+### Geocodificación
+
+`POST /ubicaciones/geocodificar`, cualquier usuario autenticado:
+
+```json
+{ "direccion": "Av. Siempre Viva 742" }
+```
+
+Respuesta `200 { "direccionNormalizada", "latitud", "longitud" }`. El proveedor es simulado y
+determinista: la misma dirección resuelve siempre a las mismas coordenadas. Una dirección vacía
+devuelve `400`; un proveedor real se sustituirá detrás del mismo puerto en TP2.
+
+### Roles y permisos de M4
+
+| Operación | Pasajero | Chofer | Operador | Administrador |
+|---|---:|---:|---:|---:|
+| `PUT/GET /ubicaciones/conductores/me` | ❌ | ✅ | ❌ | ❌ |
+| `GET /ubicaciones/conductores/{usuarioId}` | ❌ | ❌ | ✅ | ✅ |
+| `GET /ubicaciones/cercanos` (HTTP) | ❌ | ❌ | ✅ | ✅ |
+| `GET /ubicaciones/eta`, `POST /ubicaciones/geocodificar` | ✅ | ✅ | ✅ | ✅ |
+
 ## Variables relevantes
 
 | Variable | Uso |
@@ -552,3 +641,9 @@ campos desconocidos mediante Zod. Los errores mantienen el formato de M1/M2.
 | `RATE_LIMIT_LOGIN_VENTANA_MS` | Ventana del límite (por defecto 60000) |
 | `RECUPERACION_TTL_MS` | Vigencia del token de recuperación (por defecto 1800000) |
 | `IDEMPOTENCIA_TTL_MS` | Vigencia de las claves de idempotencia (por defecto 86400000) |
+| `UBICACION_TTL_MS` | Vigencia de la posición para búsqueda de cercanos (por defecto 30000) |
+| `UBICACION_RADIO_BUSQUEDA_M` | Radio por defecto de la búsqueda (por defecto 3000) |
+| `UBICACION_RETENCION_DIAS` | Retención del historial de posiciones (por defecto 7) |
+| `GEOHASH_PRECISION` | Precisión de la celda geohash (por defecto 6) |
+| `ETA_VELOCIDAD_PROMEDIO_KMH` | Velocidad media para estimar ETA (por defecto 25) |
+| `MAPAS_ADAPTADOR` | Proveedor de mapas: `haversine` o `falso` (por defecto `haversine`) |

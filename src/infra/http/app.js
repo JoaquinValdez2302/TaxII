@@ -8,12 +8,14 @@ import { crearRutasClientes } from './rutas/clientes.js';
 import { crearRutasConductores } from './rutas/conductores.js';
 import { crearRutasIdentidad } from './rutas/identidad.js';
 import { crearRutasSalud } from './rutas/salud.js';
+import { crearRutasUbicacion } from './rutas/ubicacion.js';
 
 export function crearApp({
   entorno,
   casos,
   casosClientes,
   casosConductores,
+  casosUbicacion,
   autenticar,
   limitadorLogin,
   ejecutarIdempotente,
@@ -92,6 +94,14 @@ export function crearApp({
       casos: casosConductores,
       autenticar,
       ejecutarIdempotente,
+    }),
+  );
+
+  app.use(
+    '/ubicaciones',
+    crearRutasUbicacion({
+      casos: casosUbicacion,
+      autenticar,
     }),
   );
 

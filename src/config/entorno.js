@@ -22,6 +22,12 @@ const esquemaEntorno = z
     RATE_LIMIT_LOGIN_VENTANA_MS: z.coerce.number().int().positive().default(60_000),
     RECUPERACION_TTL_MS: z.coerce.number().int().positive().default(1_800_000),
     IDEMPOTENCIA_TTL_MS: z.coerce.number().int().positive().default(86_400_000),
+    UBICACION_TTL_MS: z.coerce.number().int().positive().default(30_000),
+    UBICACION_RADIO_BUSQUEDA_M: z.coerce.number().positive().default(3_000),
+    UBICACION_RETENCION_DIAS: z.coerce.number().int().positive().default(7),
+    GEOHASH_PRECISION: z.coerce.number().int().min(3).max(8).default(6),
+    ETA_VELOCIDAD_PROMEDIO_KMH: z.coerce.number().positive().default(25),
+    MAPAS_ADAPTADOR: z.enum(['haversine', 'falso']).default('haversine'),
     CONFIAR_EN_PROXY: booleanTexto.default('false'),
   })
   .superRefine((valor, ctx) => {

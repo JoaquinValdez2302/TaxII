@@ -19,6 +19,8 @@ const servidor = aplicacion.app.listen(entorno.PORT, () => {
   });
 });
 
+aplicacion.limpiezaUbicacion.iniciar();
+
 let apagando = false;
 
 async function apagar(motivo) {

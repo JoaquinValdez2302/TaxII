@@ -34,7 +34,7 @@ El repositorio se construye por incrementos. Estado actual:
 | M1 — Identidad y acceso | **Implementado** | Registro, login, JWT, refresh rotativo, roles, bloqueo, revocación y recuperación. Contrato en [`openapi.yaml`](openapi.yaml) y [`docs/api.md`](docs/api.md). |
 | M2 — Clientes | **Implementado** | Perfil, estado de cuenta, direcciones frecuentes, preferencias, historial y calificaciones. Historial/calificaciones usan el puerto `ServicioViajes`; el adaptador real responde `503` hasta integrar M6. |
 | M3 — Conductores y vehículos | **Implementado (integración con M6 pendiente)** | Perfil, autos/motos, documentos con vencimientos, habilitaciones auditadas, disponibilidad, reserva/ocupación atómicas y calificaciones de clientes. La calificación real responde `503` hasta integrar M6. |
-| M4 — Ubicación y disponibilidad | Pendiente | — |
+| M4 — Ubicación y disponibilidad | **Implementado** | Ingesta de posiciones (geohash + TTL), conductores cercanos como puerto interno de M5, ETA y geocodificación simulada, privacidad de coordenadas y retención del historial. Decisión en el ADR 5. |
 | M5 — Solicitud y despacho | Pendiente | Incluye la variante C. |
 | M6 — Viajes y ciclo de vida | Pendiente | — |
 | M7 — Tarifas y pagos | Pendiente | — |
@@ -163,7 +163,7 @@ La descripción de endpoints, códigos de error, idempotencia y permisos está e
 5. El administrador habilita al conductor y al vehículo por separado, con motivo auditable.
 6. `PUT /conductores/me/disponibilidad` permite declararse disponible con el vehículo aprobado.
 
-M4 comprobará la frescura de la posición y M5 utilizará el puerto interno
+M4 comprueba la frescura de la posición (TTL) y M5 utilizará el puerto interno
 `casosConductores.evaluarCandidato/reservar/ocupar/liberar` para prevenir que un
 conductor acepte dos viajes. Al liberar, queda `no_disponible` hasta anunciar de nuevo
 una posición válida y su disponibilidad. M6 deberá aportar los participantes de
@@ -171,6 +171,22 @@ un viaje finalizado para habilitar las calificaciones de clientes.
 
 Los endpoints, ejemplos y requisitos RF-3.1 a RF-3.7 están documentados en
 [`docs/api.md`](docs/api.md) y [`docs/trazabilidad.md`](docs/trazabilidad.md).
+
+### Módulo M4: ubicación y disponibilidad
+
+1. El conductor se conecta y se declara disponible (`PUT /conductores/me/disponibilidad`).
+2. Reporta su posición con `PUT /ubicaciones/conductores/me`; se rechaza si está desconectado,
+   si la posición es más antigua que la vigente o si la marca temporal es futura.
+3. `GET /ubicaciones/conductores/me` devuelve la posición vigente; operadores y administradores
+   pueden consultar la de cualquier conductor con `GET /ubicaciones/conductores/{usuarioId}`.
+4. `GET /ubicaciones/cercanos` (sólo operadores por HTTP) devuelve candidatos cercanos por
+   geohash + Haversine, filtrados por TTL y elegibilidad de M3, **sin coordenadas**.
+5. `GET /ubicaciones/eta` estima distancia y duración; `POST /ubicaciones/geocodificar`
+   resuelve direcciones con el proveedor simulado determinista.
+
+La búsqueda geográfica, la política de retención y la estrategia de la tarea pesada están
+documentadas en [`docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md`](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>)
+y los requisitos RF-4.1 a RF-4.7 en [`docs/trazabilidad.md`](docs/trazabilidad.md).
 
 ## Roles y usuarios de prueba
 
@@ -287,13 +303,17 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 - [ADR 1 — Adopción de ESM](<docs/ADR 1_ Adopción de ECMAScript Modules (ESM) como sistema de módulos.pdf>).
 - [ADR 2 — PostgreSQL y SQL directo](<docs/ADR 2_ Estrategia de persistencia y acceso a datos con SQL puro sobre PostgreSQL.pdf>).
 - [ADR 3 — JWT y autorización por recurso](<docs/ADR 3_ Estrategia de autenticación con JWT y verificación de autorización por recurso.pdf>).
-- [`docs/adr/`](docs/adr/) — índice y estado de los ADR pendientes (4 a 6).
+- [ADR 5 — Búsqueda geográfica, retención y tarea pesada](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>).
+- [ADR 6 — Arquitectura distribuida y operación](<docs/adr/ADR 6_ Arquitectura distribuida del sistema.md>).
+- [ADR 7 — Sesiones revocables y refresh rotativo](<docs/adr/ADR 7_ Sesiones revocables y refresh rotativo.md>).
+- [`docs/adr/`](docs/adr/) — índice y estado de los ADR pendientes.
 
 ### Documentos requeridos por la cátedra
 
-- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1, M2 y M3.
+- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 a M4.
 - [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta, errores, idempotencia y roles.
-- [`docs/adr/`](docs/adr/) — ADR 4, ADR 5 y las decisiones adicionales, con alternativas descartadas.
+- [`docs/trazabilidad.md`](docs/trazabilidad.md) — requisito → operación → regla → prueba.
+- [`docs/adr/`](docs/adr/) — ADR 4 y las decisiones adicionales, con alternativas descartadas.
 - [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.
 - [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado y respuestas a hallazgos.
 - [`docs/modelo.md`](docs/modelo.md) — entidades, invariantes, estados y diagrama del dominio.

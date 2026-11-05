@@ -276,6 +276,16 @@ export function crearCasosConductores({ repositorio, servicioIdentidad, servicio
       return repositorio.ocupar({ usuarioId, ahora: ahora() });
     },
 
+    async consultarEstadoOperativo({ usuarioId }) {
+      const perfil = await repositorio.buscarPerfilPorUsuario(usuarioId);
+      if (!perfil) return null;
+      return {
+        usuarioId,
+        estadoOperativo: perfil.estadoOperativo,
+        vehiculoActivoId: perfil.vehiculoActivoId,
+      };
+    },
+
     async liberar({ usuarioId }) {
       return repositorio.liberar({ usuarioId, ahora: ahora() });
     },
