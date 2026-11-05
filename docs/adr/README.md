@@ -14,9 +14,9 @@ Los ADR 1 a 3 están aceptados y se conservan en PDF en `docs/`:
 | 2 | Persistencia: PostgreSQL + SQL puro | Aceptado |
 | 3 | Autenticación JWT y autorización por recurso | Aceptado |
 | 4 | Resolución de la carrera de asignación | Pendiente (M5/M6) |
-| 5 | Estrategia de la tarea pesada | Pendiente (M4) |
-| 6 | Monolito modular y propiedad de datos | Pendiente |
+| 5 | [Búsqueda geográfica, retención y tarea pesada](<ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>) | Aceptado |
+| 6 | [Arquitectura distribuida, monolito modular y operación](<../ADR 6_ Arquitectura distribuida del sistema.pdf>) | Aceptado |
 | 7 | [Sesiones revocables y refresh rotativo](<ADR 7_ Sesiones revocables y refresh rotativo.md>) | Aceptado |
 
-Los ADR 4 a 6 se escriben antes de implementar las decisiones que documentan, según lo acordado en
+El ADR 4 se escribe antes de implementar la decisión que documenta, según lo acordado en
 [`docs/plan.md`](../plan.md).

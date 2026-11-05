@@ -1,12 +1,15 @@
 openapi: 3.1.0
 info:
-  title: TaxII API — Identidad, clientes y conductores
-  version: 0.3.0
+  title: TaxII API — Identidad, clientes, conductores y ubicación
+  version: 0.4.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
-    y M3 (conductores, vehículos, habilitaciones, documentación y disponibilidad).
+    M3 (conductores, vehículos, habilitaciones, documentación y disponibilidad)
+    y M4 (posiciones de conductores, cercanía, ETA y geocodificación).
     M3 ofrece puertos internos para M4/M5/M6; la validación de calificaciones requiere M6.
+    La búsqueda de conductores cercanos es una operación interna de M5; por HTTP sólo la
+    consultan operadores y administradores (privacidad RF-4.7).
   license:
     name: Uso académico
     url: https://example.org/licencia-academica
@@ -26,6 +29,8 @@ tags:
     description: Perfil, vehículos, documentos, disponibilidad y calificaciones de clientes.
   - name: Habilitaciones
     description: Revisión administrativa, suspensiones y auditoría de conductores y vehículos.
+  - name: Ubicación
+    description: Posiciones de conductores, cercanía, ETA y geocodificación (M4).
 components:
   securitySchemes:
     bearerAuth:
@@ -654,6 +659,89 @@ components:
         calificaciones:
           type: array
           items: {$ref: '#/components/schemas/CalificacionCliente'}
+    RegistroPosicion:
+      type: object
+      additionalProperties: false
+      required: [latitud, longitud]
+      properties:
+        latitud: {type: number, minimum: -90, maximum: 90, example: -34.6037}
+        longitud: {type: number, minimum: -180, maximum: 180, example: -58.3816}
+        exactitudMetros: {type: [number, 'null'], minimum: 0, example: 5}
+        rumbo: {type: [number, 'null'], minimum: 0, exclusiveMaximum: 360, example: 90}
+        registradaEn: {type: string, format: date-time, example: '2026-11-05T12:00:00.000Z'}
+    Posicion:
+      type: object
+      required: [conductorUsuarioId, latitud, longitud, registradaEn, recibidaEn]
+      properties:
+        conductorUsuarioId: {type: string, format: uuid}
+        latitud: {type: number}
+        longitud: {type: number}
+        exactitudMetros: {type: [number, 'null']}
+        rumbo: {type: [number, 'null']}
+        registradaEn: {type: string, format: date-time}
+        recibidaEn: {type: string, format: date-time}
+    RespuestaPosicion:
+      type: object
+      required: [posicion]
+      properties:
+        posicion: {$ref: '#/components/schemas/Posicion'}
+    ConductorCercano:
+      type: object
+      required: [conductorUsuarioId, vehiculoId, tipo, plazas, accesible, distanciaMetros, etaSegundos]
+      description: Candidato cercano sin coordenadas, conforme a la privacidad RF-4.7.
+      properties:
+        conductorUsuarioId: {type: string, format: uuid}
+        vehiculoId: {type: string, format: uuid}
+        tipo: {type: string, enum: [auto, moto]}
+        plazas: {type: integer}
+        accesible: {type: boolean}
+        distanciaMetros: {type: integer}
+        etaSegundos: {type: integer}
+    RespuestaCercanos:
+      type: object
+      required: [origen, radio, candidatos]
+      properties:
+        origen:
+          type: object
+          required: [latitud, longitud]
+          properties:
+            latitud: {type: number}
+            longitud: {type: number}
+        radio: {type: integer}
+        candidatos:
+          type: array
+          items: {$ref: '#/components/schemas/ConductorCercano'}
+    RespuestaEta:
+      type: object
+      required: [origen, destino, distanciaMetros, duracionSegundos]
+      properties:
+        origen:
+          type: object
+          required: [latitud, longitud]
+          properties:
+            latitud: {type: number}
+            longitud: {type: number}
+        destino:
+          type: object
+          required: [latitud, longitud]
+          properties:
+            latitud: {type: number}
+            longitud: {type: number}
+        distanciaMetros: {type: integer}
+        duracionSegundos: {type: integer}
+    GeocodificacionEntrada:
+      type: object
+      additionalProperties: false
+      required: [direccion]
+      properties:
+        direccion: {type: string, minLength: 1, maxLength: 200, example: 'Av. Siempre Viva 742'}
+    RespuestaGeocodificacion:
+      type: object
+      required: [direccionNormalizada, latitud, longitud]
+      properties:
+        direccionNormalizada: {type: string}
+        latitud: {type: number}
+        longitud: {type: number}
   responses:
     Conductor200:
       description: Perfil e identidad del conductor
@@ -682,6 +770,18 @@ components:
     CalificacionCliente201:
       description: Calificación del cliente creada
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCalificacionCliente'}}}
+    Posicion200:
+      description: Posición vigente registrada o consultada
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaPosicion'}}}
+    Cercanos200:
+      description: Conductores cercanos al origen, sin coordenadas
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCercanos'}}}
+    Eta200:
+      description: Distancia y duración estimada de la ruta
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaEta'}}}
+    Geocodificacion200:
+      description: Dirección resuelta a coordenadas
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaGeocodificacion'}}}
     Error400:
       description: Datos inválidos
       content:
@@ -1706,3 +1806,156 @@ paths:
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
         '404': {$ref: '#/components/responses/Error404'}
+  /ubicaciones/conductores/me:
+    get:
+      operationId: obtenerMiPosicion
+      tags: [Ubicación]
+      summary: Consultar mi posición vigente
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Posicion200'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+    put:
+      operationId: reportarMiPosicion
+      tags: [Ubicación]
+      summary: Reportar la posición actual de un conductor conectado
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistroPosicion'
+      responses:
+        '200':
+          $ref: '#/components/responses/Posicion200'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+  /ubicaciones/conductores/{usuarioId}:
+    get:
+      operationId: obtenerPosicionConductor
+      tags: [Ubicación]
+      summary: Posición vigente de un conductor, sólo para operador o administrador
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ConductorUsuarioId'
+      responses:
+        '200':
+          $ref: '#/components/responses/Posicion200'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /ubicaciones/cercanos:
+    get:
+      operationId: buscarConductoresCercanos
+      tags: [Ubicación]
+      summary: >-
+        Conductores disponibles próximos a un origen. Operación interna de M5;
+        por HTTP sólo la consultan operadores y administradores.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: latitud
+          in: query
+          required: true
+          schema: {type: number, minimum: -90, maximum: 90, example: -34.6037}
+        - name: longitud
+          in: query
+          required: true
+          schema: {type: number, minimum: -180, maximum: 180, example: -58.3816}
+        - name: radio
+          in: query
+          required: false
+          schema: {type: number, minimum: 1, maximum: 100000, example: 3000}
+        - name: tipoVehiculo
+          in: query
+          required: false
+          schema: {type: string, enum: [auto, moto]}
+        - name: plazas
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 6, default: 1}
+        - name: accesible
+          in: query
+          required: false
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          $ref: '#/components/responses/Cercanos200'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+  /ubicaciones/eta:
+    get:
+      operationId: estimarEta
+      tags: [Ubicación]
+      summary: Estimar distancia y duración entre origen y destino
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: origenLatitud
+          in: query
+          required: true
+          schema: {type: number, minimum: -90, maximum: 90, example: -34.6037}
+        - name: origenLongitud
+          in: query
+          required: true
+          schema: {type: number, minimum: -180, maximum: 180, example: -58.3816}
+        - name: destinoLatitud
+          in: query
+          required: true
+          schema: {type: number, minimum: -90, maximum: 90, example: -34.6137}
+        - name: destinoLongitud
+          in: query
+          required: true
+          schema: {type: number, minimum: -180, maximum: 180, example: -58.3816}
+      responses:
+        '200':
+          $ref: '#/components/responses/Eta200'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+  /ubicaciones/geocodificar:
+    post:
+      operationId: geocodificarDireccion
+      tags: [Ubicación]
+      summary: Resolver una dirección a coordenadas con el proveedor simulado
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GeocodificacionEntrada'
+      responses:
+        '200':
+          $ref: '#/components/responses/Geocodificacion200'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'

@@ -216,6 +216,54 @@ el administrador aprobó el registro. El documento es válido durante todo su d�
 - Para viajes compartidos, M6 es dueño de la ocupación de plazas y de sus carreras
   de último asiento. M3 sólo publica la capacidad del vehículo.
 
+## Entidades de M4
+
+El módulo `ubicacion` es dueño del esquema `ubicacion`. No consulta tablas de otros módulos:
+el estado de conexión y la elegibilidad de un conductor se obtienen por los puertos de M3
+(`consultarEstadoOperativo`, `evaluarCandidato`). La decisión de búsqueda geográfica, TTL y
+retención está documentada en el ADR 5.
+
+### Posición vigente
+
+| Campo | Tipo | Regla |
+|---|---|---|
+| `conductorUsuarioId` | UUID | Clave primaria; una fila por conductor |
+| `latitud` / `longitud` | número | Rangos válidos (-90/90, -180/180) |
+| `exactitudM` | número | Opcional, no negativo |
+| `rumbo` | número | Opcional, 0 ≤ rumbo < 360 |
+| `geohash` | texto | Derivado de las coordenadas; interno, nunca se expone |
+| `registradaEn` | timestamptz | Marca del dispositivo |
+| `recibidaEn` | timestamptz | Marca del servidor |
+
+Invariantes:
+
+- Sólo un conductor conectado (según M3) puede reportar posición.
+- El upsert es last-write-wins: una posición con `registradaEn` anterior a la vigente se rechaza
+  (`POSICION_ANTIGUA`), también bajo ingesta concurrente.
+- Una marca temporal futura más allá de 60 segundos se rechaza (`MARCA_TEMPORAL_INVALIDA`).
+- La posición se considera vigente sólo mientras `recibidaEn` esté dentro del TTL
+  (`UBICACION_TTL_MS`); la limpieza periódica elimina las expiradas.
+
+### Historial de posiciones
+
+Tabla append-only con una fila por posición aceptada. Retención configurable
+(`UBICACION_RETENCION_DIAS`, 7 días por defecto) con poda periódica, cumpliendo RF-4.7.
+M6 lo usará para el recorrido y el cierre del viaje, y M7 para la tarifa final.
+
+### Conductor cercano
+
+Proyección calculada, sin persistencia. Expone `conductorUsuarioId`, `vehiculoId`, `tipo`,
+`plazas`, `accesible`, `distanciaMetros` y `etaSegundos`, y **nunca** coordenadas: la búsqueda
+es una operación interna de M5 y el pasajero sólo verá la posición del conductor de su viaje
+cuando M6 habilite la vista de participante.
+
+Invariantes de la búsqueda:
+
+- Candidatos por celda geohash (índice btree) + filtro fino Haversine con el radio pedido.
+- Sólo se consideran posiciones frescas (TTL) de conductores elegibles según M3
+  (habilitación, disponibilidad, tipo de vehículo, plazas y accesibilidad).
+- El orden de resultados es por distancia ascendente.
+
 ## Estados
 
 ### Usuario
@@ -287,16 +335,17 @@ erDiagram
 
 ## Propiedad de datos
 
-M1 es dueño del esquema `identidad`. M2 es dueño del esquema `clientes`. Ningún otro módulo debe
-consultar estas tablas directamente. Los módulos validan identidad y rol mediante el JWT y, cuando
-necesiten datos de perfil, deben solicitarlos por un puerto o API del módulo correspondiente.
+M1 es dueño del esquema `identidad`. M2 es dueño del esquema `clientes`. M3 es dueño del
+esquema `conductores` y M4 del esquema `ubicacion`. Ningún módulo debe consultar las tablas de
+otro directamente. Los módulos validan identidad y rol mediante el JWT y, cuando necesiten datos
+de perfil, deben solicitarlos por un puerto o API del módulo correspondiente.
 
 M2 compone el perfil de cliente con los datos de identidad mediante el puerto `ServicioIdentidad` y
-usa el puerto `ServicioViajes` para historial y calificaciones. No hay claves foráneas ni joins
-entre esquemas.
+usa el puerto `ServicioViajes` para historial y calificaciones. M4 consulta a M3 por los puertos
+`consultarEstadoOperativo` y `evaluarCandidato`, y usa el puerto `ServicioMapas` para ETA y
+geocodificación. No hay claves foráneas ni joins entre esquemas.
 
 ## Próximos módulos
 
-M3 (conductores y vehículos), M4 (ubicación), M5 (despacho), M6 (viajes), M7 (tarifas), M8
-(notificaciones) y M9 (reservas) se agregarán a este documento en sus respectivas fases, junto con
-sus invariantes y diagramas.
+M5 (despacho), M6 (viajes), M7 (tarifas), M8 (notificaciones) y M9 (reservas) se agregarán a
+este documento en sus respectivas fases, junto con sus invariantes y diagramas.

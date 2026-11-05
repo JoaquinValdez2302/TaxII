@@ -1,8 +1,9 @@
 # Plan del proyecto TaxII
 
 > Estado: borrador de planificación.
-> Última actualización: 1 de noviembre de 2026.
-> Avance: M1, M2 y M3 implementados; M3 tiene calificaciones preparadas para M6. M4–M9 y variante C pendientes.
+> Última actualización: 5 de noviembre de 2026.
+> Avance: M1, M2, M3 y M4 implementados; ADR 5 aceptado (búsqueda geográfica, retención y tarea pesada).
+> M5–M9 y variante C pendientes; ADR 4 pendiente (carrera de asignación).
 > Responsables: Joaquín Rubén Valdez, Ian Gabriel Hakanson, Lucas Rabinovich.
 
 Este documento reconcilia los dos enunciados presentes en el repositorio y define el alcance, la
@@ -116,7 +117,7 @@ Se incorporan al alcance:
 | D-07 | Un esquema PostgreSQL por módulo, sin joins entre esquemas | Aceptada en este plan | ADR 6 |
 | D-08 | SSE para tiempo real, con recuperación por `Last-Event-ID` | Propuesta | ADR 7 (a escribir) |
 | D-09 | Bloqueo pesimista de fila (`SELECT ... FOR UPDATE`) para asignación | Propuesta | ADR 4 (a escribir) |
-| D-10 | Worker threads o cola para la tarea pesada | Propuesta | ADR 5 (a escribir) |
+| D-10 | Búsqueda geográfica por geohash + btree, TTL y retención; versión ingenua de la tarea pesada medida antes de optimizar | Aceptada | ADR 5 |
 
 ## 4. Alcance unificado
 

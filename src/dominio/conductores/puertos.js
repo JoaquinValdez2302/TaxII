@@ -10,5 +10,6 @@
  * @property {(datos: {usuarioId:string, tipo?:'auto'|'moto', plazas?:number, accesible?:boolean}) => Promise<boolean>} reservar
  * @property {(datos: {usuarioId:string}) => Promise<boolean>} ocupar
  * @property {(datos: {usuarioId:string}) => Promise<boolean>} liberar
+ * @property {(datos: {usuarioId:string}) => Promise<{usuarioId:string, estadoOperativo:string, vehiculoActivoId:string|null}|null>} consultarEstadoOperativo
  */
 export {};
