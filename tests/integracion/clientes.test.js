@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { crearServicioViajesMemoria } from '../../src/infra/memoria/clientes/servicioViajesMemoria.js';
+import { crearServicioViajesNoDisponible } from '../../src/infra/clientes/servicioViajesNoDisponible.js';
 import {
   crearAppDePrueba,
   peticion,
@@ -260,8 +261,14 @@ test('consulta historial y califica un viaje finalizado con el servicio de viaje
   assert.equal(listado.cuerpo.calificaciones.length, 1);
 });
 
+// Desde M6 el servicio de viajes viene siempre cableado, así que el 503 ya no se alcanza con
+// la composición por defecto. El adaptador `servicioViajesNoDisponible` sigue existiendo para
+// una composición sin M6, y se inyecta acá para que esa rama conserve cobertura en lugar de
+// volverse código muerto sin que nadie lo note.
 test('responde 503 cuando el servicio de viajes no está disponible', async (t) => {
-  const app = await crearAppDePrueba();
+  const app = await crearAppDePrueba({}, {
+    servicioViajes: crearServicioViajesNoDisponible(),
+  });
   t.after(() => app.cerrar());
 
   const { token } = await crearClienteConPerfil(app, 'sin-viajes@ejemplo.com');

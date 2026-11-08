@@ -1,7 +1,14 @@
 import { z } from 'zod';
 
+// El `.optional()` va antes del `transform` a propósito, y no hay `.default()`: en Zod 4
+// `.default(x)` entrega `x` tal cual cuando la variable falta, sin pasarlo por el `enum` ni
+// por el `transform`. Con `.default('false')` el valor ausente quedaba siendo el string
+// 'false', que es truthy, así que todo `if (entorno.LA_BANDERA)` daba verdadero: la siembra
+// de usuarios corría siempre y `trust proxy` quedaba activo sin pedirlo. Si alguna vez hace
+// falta un valor por omisión explícito, usar `.prefault()`, que sí lo valida.
 const booleanTexto = z
   .enum(['true', 'false'])
+  .optional()
   .transform((valor) => valor === 'true');
 
 const esquemaEntorno = z
@@ -40,8 +47,8 @@ const esquemaEntorno = z
     TARIFAS_CARGO_CANCELACION_POR_KM: z.coerce.number().nonnegative().default(50),
     TARIFAS_CARGO_CANCELACION_MAXIMO: z.coerce.number().positive().default(3_000),
     TARIFAS_MONEDA: z.string().trim().length(3).default('ARS'),
-    SEMILLA_AL_ARRANCAR: booleanTexto.default('false'),
-    CONFIAR_EN_PROXY: booleanTexto.default('false'),
+    SEMILLA_AL_ARRANCAR: booleanTexto,
+    CONFIAR_EN_PROXY: booleanTexto,
   })
   .superRefine((valor, ctx) => {
     if (valor.PERSISTENCIA === 'postgres' && !valor.DATABASE_URL) {

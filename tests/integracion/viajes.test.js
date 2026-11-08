@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { crearAppDePrueba, peticion } from '../ayudas/app.js';
 import {
-  conductorListo, iniciarViaje, leerEventos, sesionAdministrador, sesionOperador,
+  conductorListo, iniciarViaje, leerEventos, sesionOperador,
   sesionPasajero, viajeAsignado,
 } from '../ayudas/viajes.js';
 
@@ -109,12 +109,19 @@ test('M6: no se puede calificar un viaje que no está finalizado', async (t) => 
   t.after(() => app.cerrar());
 
   const contexto = await viajeAsignado(app);
+
+  // Calificar exige perfil de cliente: sin él, M2 corta antes de mirar el viaje y responde
+  // 404 por el perfil, que no es lo que este test quiere ejercitar.
+  await peticion(app.baseUrl, '/clientes/me', {
+    method: 'PUT', token: contexto.cliente.token, body: { telefono: '+54 11 4444-5555' },
+  });
+
   const calificacion = await peticion(app.baseUrl, '/clientes/me/calificaciones', {
     method: 'POST', token: contexto.cliente.token,
     body: { viajeId: contexto.viaje.id, puntaje: 5 },
   });
 
-  assert.equal(calificacion.estado, 409);
+  assert.equal(calificacion.estado, 409, JSON.stringify(calificacion.cuerpo));
   assert.equal(calificacion.cuerpo.error.codigo, 'VIAJE_NO_FINALIZADO');
 });
 
