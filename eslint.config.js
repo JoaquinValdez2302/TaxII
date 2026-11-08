@@ -7,7 +7,10 @@ export default [
   },
   js.configs.recommended,
   {
-    files: ['**/*.js'],
+    // Los `.mjs` entran acá porque ESLint 9 los lintea de todos modos: sin este glob reciben
+    // las reglas de `recommended` pero no los globals de Node, así que `process` y `console`
+    // quedaban como no definidos en los scripts de `scripts/`.
+    files: ['**/*.js', '**/*.mjs'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',
