@@ -1,0 +1,489 @@
+import { randomUUID } from 'node:crypto';
+import {
+  ErrorDeAutorizacion, ErrorDeConflicto, ErrorNoEncontrado,
+} from '../errores.js';
+import { ROLES } from '../identidad/Usuario.js';
+import { EventoDespacho, Oferta, SolicitudDespacho } from './modelos.js';
+import {
+  bandera, decisionOferta, motivo as validarMotivo, plazasSolicitadas, punto,
+  recorridoValido, tipoVehiculoOpcional,
+} from './valores.js';
+
+const LIMITE_HISTORIAL = 20;
+
+function conflicto(codigo, mensaje) {
+  throw new ErrorDeConflicto(codigo, mensaje);
+}
+
+export function crearCasosDespacho({
+  repositorio,
+  servicioConductores,
+  servicioUbicacion,
+  servicioMapas,
+  reloj,
+  configuracion,
+}) {
+  const ahora = () => reloj.ahora();
+
+  function exigirCliente(actor) {
+    if (actor.rol !== ROLES.PASAJERO) {
+      throw new ErrorDeAutorizacion('USUARIO_NO_ES_CLIENTE', 'Se requiere el rol de pasajero.');
+    }
+  }
+
+  function exigirConductor(actor) {
+    if (actor.rol !== ROLES.CHOFER) {
+      throw new ErrorDeAutorizacion('USUARIO_NO_ES_CONDUCTOR', 'Se requiere el rol de conductor.');
+    }
+  }
+
+  function exigirPersonal(actor) {
+    if (![ROLES.OPERADOR, ROLES.ADMINISTRADOR].includes(actor.rol)) {
+      throw new ErrorDeAutorizacion('ROL_INSUFICIENTE', 'Se requiere un operador o un administrador.');
+    }
+  }
+
+  function puedeVer(actor, solicitud) {
+    const participa = solicitud.clienteUsuarioId === actor.id ||
+      solicitud.conductorUsuarioId === actor.id;
+    if (!participa && ![ROLES.OPERADOR, ROLES.ADMINISTRADOR].includes(actor.rol)) {
+      throw new ErrorDeAutorizacion('SOLICITUD_AJENA', 'No tiene acceso a esta solicitud.');
+    }
+  }
+
+  async function solicitudRequerida(solicitudId) {
+    const solicitud = await repositorio.buscarSolicitud(solicitudId);
+    if (!solicitud) {
+      throw new ErrorNoEncontrado('SOLICITUD_NO_ENCONTRADA', 'La solicitud de viaje no existe.');
+    }
+    return solicitud;
+  }
+
+  function registrarEvento({ solicitudId, tipo, actorUsuarioId = null, datos = {} }) {
+    return repositorio.registrarEvento(new EventoDespacho({
+      id: randomUUID(),
+      solicitudId,
+      tipo,
+      actorUsuarioId,
+      datos,
+      creadoEn: ahora(),
+    }));
+  }
+
+  async function estimarRecorrido(origen, destino) {
+    const ruta = await servicioMapas.estimarRuta({
+      origen: { latitud: origen.latitud, longitud: origen.longitud },
+      destino: { latitud: destino.latitud, longitud: destino.longitud },
+    });
+    return {
+      distanciaMetros: ruta.distanciaMetros,
+      duracionSegundos: ruta.duracionSegundos,
+    };
+  }
+
+  /**
+   * Emite una ronda de ofertas (RF-5.3 y RF-5.4). Nunca lanza por falta de candidatos:
+   * la ausencia de candidatos se resuelve al vencer la ventana de búsqueda (RF-5.8).
+   */
+  async function emitirOfertas(solicitud, instante) {
+    const { candidatos } = await servicioUbicacion.buscarCercanos({
+      origen: { latitud: solicitud.origen.latitud, longitud: solicitud.origen.longitud },
+      radio: configuracion.radioBusquedaM,
+      tipoVehiculo: solicitud.tipoVehiculo ?? undefined,
+      plazas: solicitud.plazas,
+      accesible: solicitud.accesible,
+    });
+
+    const yaOfertados = new Set(await repositorio.listarConductoresOfertados(solicitud.id));
+    const elegidos = candidatos
+      .filter((candidato) => !yaOfertados.has(candidato.conductorUsuarioId))
+      .slice(0, configuracion.ofertasSimultaneas);
+
+    if (elegidos.length === 0) {
+      return [];
+    }
+
+    const ofertas = elegidos.map((candidato) => new Oferta({
+      id: randomUUID(),
+      solicitudId: solicitud.id,
+      conductorUsuarioId: candidato.conductorUsuarioId,
+      vehiculoId: candidato.vehiculoId,
+      estado: 'ofrecida',
+      distanciaMetros: candidato.distanciaMetros,
+      etaSegundos: candidato.etaSegundos,
+      venceEn: new Date(instante.getTime() + configuracion.ofertaTtlMs),
+      creadoEn: instante,
+      respondidaEn: null,
+    }));
+
+    const guardadas = await repositorio.guardarOfertas(ofertas);
+
+    for (const oferta of guardadas) {
+      await registrarEvento({
+        solicitudId: solicitud.id,
+        tipo: 'oferta_emitida',
+        datos: {
+          ofertaId: oferta.id,
+          conductorUsuarioId: oferta.conductorUsuarioId,
+          venceEn: oferta.venceEn,
+          distanciaMetros: oferta.distanciaMetros,
+        },
+      });
+    }
+
+    return guardadas;
+  }
+
+  async function nuevaSolicitud({ clienteUsuarioId, datos, reservaId = null, actorUsuarioId }) {
+    const origen = punto(datos.origen, 'origen');
+    const destino = punto(datos.destino, 'destino');
+    const tipoVehiculo = tipoVehiculoOpcional(datos.tipoVehiculo);
+    const plazas = plazasSolicitadas(datos.plazas, tipoVehiculo);
+    const accesible = bandera(datos.accesible, 'accesible');
+    const estimacion = await estimarRecorrido(origen, destino);
+    recorridoValido({ origen, destino, distanciaMetros: estimacion.distanciaMetros });
+
+    const instante = ahora();
+    const solicitud = new SolicitudDespacho({
+      id: randomUUID(),
+      clienteUsuarioId,
+      reservaId,
+      origen,
+      destino,
+      tipoVehiculo,
+      plazas,
+      accesible,
+      estado: 'buscando',
+      conductorUsuarioId: null,
+      vehiculoId: null,
+      estimacion,
+      buscaHasta: new Date(instante.getTime() + configuracion.busquedaMs),
+      asignadaEn: null,
+      cerradaEn: null,
+      motivoCierre: null,
+      creadoEn: instante,
+      actualizadoEn: instante,
+    });
+
+    const creada = await repositorio.crearSolicitud(solicitud);
+    if (!creada) {
+      conflicto('SOLICITUD_ACTIVA', 'El cliente ya tiene una solicitud de viaje activa.');
+    }
+
+    await registrarEvento({
+      solicitudId: creada.id,
+      tipo: 'solicitud_creada',
+      actorUsuarioId,
+      datos: { origen: reservaId ? 'reserva' : 'inmediata', reservaId },
+    });
+    await registrarEvento({
+      solicitudId: creada.id,
+      tipo: 'busqueda_iniciada',
+      datos: { buscaHasta: creada.buscaHasta, radioMetros: configuracion.radioBusquedaM },
+    });
+
+    const ofertas = await emitirOfertas(creada, instante);
+    return { solicitud: creada, ofertasEmitidas: ofertas.length };
+  }
+
+  return {
+    /** RF-5.1: estimación previa de distancia y duración del recorrido. */
+    async estimar({ datos }) {
+      const origen = punto(datos.origen, 'origen');
+      const destino = punto(datos.destino, 'destino');
+      const estimacion = await estimarRecorrido(origen, destino);
+      recorridoValido({ origen, destino, distanciaMetros: estimacion.distanciaMetros });
+      return { origen, destino, estimacion };
+    },
+
+    /** RF-5.1: solicitud de viaje inmediato. */
+    async crearSolicitud({ actor, datos }) {
+      exigirCliente(actor);
+      const { solicitud, ofertasEmitidas } = await nuevaSolicitud({
+        clienteUsuarioId: actor.id,
+        datos,
+        actorUsuarioId: actor.id,
+      });
+      return { solicitud: solicitud.aPublico(), ofertasEmitidas };
+    },
+
+    /**
+     * RF-5.2: activación de una reserva vigente. Es idempotente respecto del identificador
+     * de reserva: un reintento devuelve la solicitud ya creada en lugar de crear otra.
+     */
+    async crearSolicitudDesdeReserva({ actor, datos }) {
+      exigirPersonal(actor);
+      const existente = await repositorio.buscarSolicitudPorReserva(datos.reservaId);
+      if (existente) {
+        return { solicitud: existente.aPublico(), ofertasEmitidas: 0, reutilizada: true };
+      }
+      const { solicitud, ofertasEmitidas } = await nuevaSolicitud({
+        clienteUsuarioId: datos.clienteUsuarioId,
+        datos,
+        reservaId: datos.reservaId,
+        actorUsuarioId: actor.id,
+      });
+      return { solicitud: solicitud.aPublico(), ofertasEmitidas, reutilizada: false };
+    },
+
+    /** RF-5.3: nueva ronda de candidatos para una solicitud que sigue buscando. */
+    async reintentarBusqueda({ actor, solicitudId }) {
+      exigirPersonal(actor);
+      const solicitud = await solicitudRequerida(solicitudId);
+      if (solicitud.estado !== 'buscando') {
+        conflicto('SOLICITUD_NO_BUSCA', 'La solicitud ya no está buscando conductores.');
+      }
+      const ofertas = await emitirOfertas(solicitud, ahora());
+      return { solicitud: solicitud.aPublico(), ofertasEmitidas: ofertas.length };
+    },
+
+    async obtenerSolicitud({ actor, solicitudId }) {
+      const solicitud = await solicitudRequerida(solicitudId);
+      puedeVer(actor, solicitud);
+      return { solicitud: solicitud.aPublico() };
+    },
+
+    async listarSolicitudesDeCliente({ actor, usuarioId = actor.id }) {
+      if (actor.id !== usuarioId && ![ROLES.OPERADOR, ROLES.ADMINISTRADOR].includes(actor.rol)) {
+        throw new ErrorDeAutorizacion('SOLICITUD_AJENA', 'No tiene acceso a estas solicitudes.');
+      }
+      const solicitudes = await repositorio.listarSolicitudesDeCliente({
+        clienteUsuarioId: usuarioId,
+        limite: LIMITE_HISTORIAL,
+      });
+      return { solicitudes: solicitudes.map((solicitud) => solicitud.aPublico()) };
+    },
+
+    /** RF-5.9: bitácora de búsqueda, oferta, rechazo, vencimiento, aceptación y cancelación. */
+    async listarEventos({ actor, solicitudId }) {
+      const solicitud = await solicitudRequerida(solicitudId);
+      puedeVer(actor, solicitud);
+      const eventos = await repositorio.listarEventos(solicitudId);
+      return { eventos: eventos.map((evento) => evento.aPublico()) };
+    },
+
+    /** RF-5.5: el conductor ve sus ofertas vigentes. */
+    async listarOfertasDeConductor({ actor }) {
+      exigirConductor(actor);
+      const ofertas = await repositorio.listarOfertasVigentesDeConductor({
+        conductorUsuarioId: actor.id,
+        ahora: ahora(),
+      });
+      return { ofertas: ofertas.map((oferta) => oferta.aPublico()) };
+    },
+
+    /**
+     * RF-5.5 y RF-5.6. La aceptación sigue el orden de adquisición del ADR 4:
+     * reservar al conductor en M3, reclamar la solicitud en M5 y compensar si el reclamo
+     * falla. Exactamente un conductor queda asignado ante respuestas concurrentes.
+     */
+    async responderOferta({ actor, ofertaId, datos }) {
+      exigirConductor(actor);
+      const decision = decisionOferta(datos.decision);
+      const oferta = await repositorio.buscarOferta(ofertaId);
+
+      if (!oferta) {
+        throw new ErrorNoEncontrado('OFERTA_NO_ENCONTRADA', 'La oferta no existe.');
+      }
+      if (oferta.conductorUsuarioId !== actor.id) {
+        throw new ErrorDeAutorizacion('OFERTA_AJENA', 'La oferta pertenece a otro conductor.');
+      }
+
+      const instante = ahora();
+      if (oferta.estado !== 'ofrecida') {
+        conflicto('OFERTA_NO_VIGENTE', 'La oferta ya fue respondida o quedó sin efecto.');
+      }
+      if (oferta.venceEn <= instante) {
+        await repositorio.responderOferta({ ofertaId, estado: 'vencida', ahora: instante });
+        await registrarEvento({
+          solicitudId: oferta.solicitudId,
+          tipo: 'oferta_vencida',
+          actorUsuarioId: actor.id,
+          datos: { ofertaId },
+        });
+        conflicto('OFERTA_VENCIDA', 'La oferta venció antes de la respuesta.');
+      }
+
+      const solicitud = await solicitudRequerida(oferta.solicitudId);
+
+      if (decision === 'rechazada') {
+        const rechazada = await repositorio.responderOferta({
+          ofertaId, estado: 'rechazada', ahora: instante,
+        });
+        if (!rechazada) {
+          conflicto('OFERTA_NO_VIGENTE', 'La oferta ya fue respondida o quedó sin efecto.');
+        }
+        await registrarEvento({
+          solicitudId: solicitud.id,
+          tipo: 'oferta_rechazada',
+          actorUsuarioId: actor.id,
+          datos: { ofertaId },
+        });
+        if (solicitud.estado === 'buscando') {
+          await emitirOfertas(solicitud, instante);
+        }
+        return { oferta: rechazada.aPublico(), solicitud: null };
+      }
+
+      // Corte temprano: si la solicitud ya se cerró, se responde sin tocar a M3. No elimina
+      // la carrera, pero evita reservar y compensar a los conductores que llegan tarde.
+      if (solicitud.estado !== 'buscando') {
+        conflicto(
+          'SOLICITUD_NO_DISPONIBLE',
+          'La solicitud ya fue asignada a otro conductor o fue cancelada.',
+        );
+      }
+
+      // Paso 1 del ADR 4: reservar al conductor en M3. Cubre Q-3, porque un conductor
+      // con un viaje activo no está en estado `disponible`.
+      const reservado = await servicioConductores.reservar({
+        usuarioId: actor.id,
+        tipo: solicitud.tipoVehiculo ?? undefined,
+        plazas: solicitud.plazas,
+        accesible: solicitud.accesible,
+      });
+      if (!reservado) {
+        conflicto(
+          'CONDUCTOR_NO_DISPONIBLE',
+          'El conductor no está disponible para tomar esta solicitud.',
+        );
+      }
+
+      // Paso 2: reclamo atómico de la solicitud.
+      let asignada;
+      try {
+        asignada = await repositorio.asignar({
+          solicitudId: solicitud.id,
+          ofertaId,
+          conductorUsuarioId: actor.id,
+          vehiculoId: oferta.vehiculoId,
+          ahora: instante,
+        });
+      } catch (error) {
+        await servicioConductores.liberarReserva({ usuarioId: actor.id });
+        throw error;
+      }
+
+      // Paso 3: compensar o confirmar. La compensación usa `liberarReserva`, no `liberar`:
+      // perder la carrera devuelve al conductor a `disponible` en lugar de sacarlo de turno.
+      if (!asignada) {
+        await servicioConductores.liberarReserva({ usuarioId: actor.id });
+        conflicto(
+          'SOLICITUD_NO_DISPONIBLE',
+          'La solicitud ya fue asignada a otro conductor o fue cancelada.',
+        );
+      }
+
+      await servicioConductores.ocupar({ usuarioId: actor.id });
+
+      await registrarEvento({
+        solicitudId: solicitud.id,
+        tipo: 'oferta_aceptada',
+        actorUsuarioId: actor.id,
+        datos: { ofertaId },
+      });
+      await registrarEvento({
+        solicitudId: solicitud.id,
+        tipo: 'solicitud_asignada',
+        actorUsuarioId: actor.id,
+        datos: { conductorUsuarioId: actor.id, vehiculoId: oferta.vehiculoId },
+      });
+
+      return { oferta: { ...oferta.aPublico(), estado: 'aceptada' }, solicitud: asignada.aPublico() };
+    },
+
+    /** RF-5.7: cancelación del cliente antes de que el viaje comience, o del operador. */
+    async cancelarSolicitud({ actor, solicitudId, datos }) {
+      const solicitud = await solicitudRequerida(solicitudId);
+      const esCliente = solicitud.clienteUsuarioId === actor.id && actor.rol === ROLES.PASAJERO;
+      const esPersonal = [ROLES.OPERADOR, ROLES.ADMINISTRADOR].includes(actor.rol);
+      if (!esCliente && !esPersonal) {
+        throw new ErrorDeAutorizacion('SOLICITUD_AJENA', 'No puede cancelar esta solicitud.');
+      }
+
+      const razon = validarMotivo(datos.motivo);
+      const cancelada = await repositorio.cancelar({
+        solicitudId,
+        motivo: razon,
+        actorUsuarioId: actor.id,
+        ahora: ahora(),
+      });
+      if (!cancelada) {
+        conflicto('SOLICITUD_NO_CANCELABLE', 'La solicitud ya no admite cancelación.');
+      }
+
+      if (cancelada.conductorUsuarioId) {
+        await servicioConductores.liberar({ usuarioId: cancelada.conductorUsuarioId });
+      }
+
+      await registrarEvento({
+        solicitudId,
+        tipo: 'solicitud_cancelada',
+        actorUsuarioId: actor.id,
+        datos: { motivo: razon, conductorUsuarioId: cancelada.conductorUsuarioId },
+      });
+
+      return { solicitud: cancelada.aPublico() };
+    },
+
+    /**
+     * RF-5.4 y RF-5.8. Se ejecuta de forma periódica, con independencia de que el conductor
+     * tenga la aplicación abierta: vence ofertas, cierra las búsquedas agotadas y vuelve a
+     * ofertar a las solicitudes que siguen sin candidatos vigentes.
+     */
+    async procesarVencimientos() {
+      const instante = ahora();
+
+      const vencidas = await repositorio.vencerOfertas({ hasta: instante });
+      for (const oferta of vencidas) {
+        await registrarEvento({
+          solicitudId: oferta.solicitudId,
+          tipo: 'oferta_vencida',
+          datos: { ofertaId: oferta.id, conductorUsuarioId: oferta.conductorUsuarioId },
+        });
+      }
+
+      const agotadas = await repositorio.cerrarBusquedasAgotadas({ hasta: instante });
+      for (const solicitud of agotadas) {
+        await registrarEvento({
+          solicitudId: solicitud.id,
+          tipo: 'busqueda_agotada',
+          datos: { motivo: 'sin_conductores' },
+        });
+      }
+
+      const pendientes = await repositorio.listarBuscandoSinOfertasVigentes({ ahora: instante });
+      let reofertadas = 0;
+      for (const solicitud of pendientes) {
+        const ofertas = await emitirOfertas(solicitud, instante);
+        if (ofertas.length > 0) {
+          reofertadas += 1;
+        }
+      }
+
+      return {
+        ofertasVencidas: vencidas.length,
+        busquedasCerradas: agotadas.length,
+        solicitudesReofertadas: reofertadas,
+      };
+    },
+
+    /** Puerto interno para M6: datos de la asignación con la que se crea el viaje. */
+    async obtenerAsignacion({ solicitudId }) {
+      const solicitud = await repositorio.buscarSolicitud(solicitudId);
+      if (!solicitud || solicitud.estado !== 'asignada') {
+        return null;
+      }
+      return {
+        solicitudId: solicitud.id,
+        clienteUsuarioId: solicitud.clienteUsuarioId,
+        conductorUsuarioId: solicitud.conductorUsuarioId,
+        vehiculoId: solicitud.vehiculoId,
+        origen: solicitud.origen,
+        destino: solicitud.destino,
+        estimacion: solicitud.estimacion,
+        asignadaEn: solicitud.asignadaEn,
+      };
+    },
+  };
+}

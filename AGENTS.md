@@ -22,7 +22,9 @@ CI order is `npm ci` → `npm run lint` → `npm run setup` → `npm test` → `
 - `src/config/entorno.js` — Zod-validated env; `cargarEntorno()` loads `.env` itself via `process.loadEnvFile`.
 - `src/servidor.js` — startup and graceful shutdown; `src/setup.js`, `migrate.js`, `seed.js` are CLI entrypoints.
 
-When adding a module, follow the target layout and boundaries in `docs/plan.md` (section 5). M1 identity and M2 clients are implemented; M3–M9 are pending. API contract: `openapi.yaml` and `docs/api.md`.
+When adding a module, follow the target layout and boundaries in `docs/plan.md` (section 5). M1 identity, M2 clients, M3 drivers, M4 location and M5 dispatch are implemented; M6–M9 and the shared-rides variant are pending. API contract: `openapi.yaml` and `docs/api.md`.
+
+Cross-module calls go through ports only — never a direct query against another module's schema. M5 reaches M3 via `evaluarCandidato` / `reservar` / `ocupar` / `liberarReserva` / `liberar`, and M4 via `buscarCercanos` / `estimarRuta`. Assignment races follow the order fixed in `docs/adr/ADR 4`: reserve the driver in M3, claim the request in M5 with `SELECT ... FOR UPDATE`, then compensate with `liberarReserva` (returns the driver to `disponible`) — not `liberar` (takes them off duty; that one is for ending a trip). Never introduce the reverse order.
 
 ## Database
 

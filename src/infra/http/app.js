@@ -6,6 +6,7 @@ import { manejarErrores, respuestaError } from './middlewares/errores.js';
 import { requestId } from './middlewares/requestId.js';
 import { crearRutasClientes } from './rutas/clientes.js';
 import { crearRutasConductores } from './rutas/conductores.js';
+import { crearRutasDespacho } from './rutas/despacho.js';
 import { crearRutasIdentidad } from './rutas/identidad.js';
 import { crearRutasSalud } from './rutas/salud.js';
 import { crearRutasUbicacion } from './rutas/ubicacion.js';
@@ -16,6 +17,7 @@ export function crearApp({
   casosClientes,
   casosConductores,
   casosUbicacion,
+  casosDespacho,
   autenticar,
   limitadorLogin,
   ejecutarIdempotente,
@@ -102,6 +104,15 @@ export function crearApp({
     crearRutasUbicacion({
       casos: casosUbicacion,
       autenticar,
+    }),
+  );
+
+  app.use(
+    '/despacho',
+    crearRutasDespacho({
+      casos: casosDespacho,
+      autenticar,
+      ejecutarIdempotente,
     }),
   );
 

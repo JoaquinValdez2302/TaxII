@@ -13,6 +13,7 @@ import { crearRepositorioPreferenciasPg } from './infra/db/clientes/repositorioP
 import { crearRepositorioCalificacionesPg } from './infra/db/clientes/repositorioCalificacionesPg.js';
 import { crearRepositorioConductoresPg } from './infra/db/conductores/repositorioConductoresPg.js';
 import { crearRepositorioUbicacionesPg } from './infra/db/ubicacion/repositorioUbicacionesPg.js';
+import { crearRepositorioDespachoPg } from './infra/db/despacho/repositorioDespachoPg.js';
 import { crearRepositorioUsuariosMemoria } from './infra/memoria/identidad/repositorioUsuariosMemoria.js';
 import { crearRepositorioSesionesMemoria } from './infra/memoria/identidad/repositorioSesionesMemoria.js';
 import { crearRepositorioRecuperacionMemoria } from './infra/memoria/identidad/repositorioRecuperacionMemoria.js';
@@ -23,9 +24,11 @@ import { crearRepositorioPreferenciasMemoria } from './infra/memoria/clientes/re
 import { crearRepositorioCalificacionesMemoria } from './infra/memoria/clientes/repositorioCalificacionesMemoria.js';
 import { crearRepositorioConductoresMemoria } from './infra/memoria/conductores/repositorioConductoresMemoria.js';
 import { crearRepositorioUbicacionesMemoria } from './infra/memoria/ubicacion/repositorioUbicacionesMemoria.js';
+import { crearRepositorioDespachoMemoria } from './infra/memoria/despacho/repositorioDespachoMemoria.js';
 import { crearServicioMapasFalso } from './infra/memoria/mapas/servicioMapasFalso.js';
 import { crearServicioMapasHaversine } from './infra/externos/mapas/servicioMapasHaversine.js';
 import { crearLimpiezaUbicacion } from './infra/ubicacion/limpieza.js';
+import { crearVencimientosDespacho } from './infra/despacho/vencimientos.js';
 import { logger } from './infra/observabilidad/logger.js';
 import { crearNotificadorLog, crearNotificadorMemoria } from './infra/memoria/notificadorMemoria.js';
 import { crearServicioIdentidad } from './infra/clientes/servicioIdentidad.js';
@@ -72,6 +75,7 @@ import {
 } from './dominio/clientes/casos-uso/calificaciones.js';
 import { crearCasosConductores } from './dominio/conductores/servicio.js';
 import { crearCasosUbicacion } from './dominio/ubicacion/servicio.js';
+import { crearCasosDespacho } from './dominio/despacho/servicio.js';
 
 export function crearRepositoriosMemoria() {
   return {
@@ -87,6 +91,7 @@ export function crearRepositoriosMemoria() {
     },
     conductores: crearRepositorioConductoresMemoria(),
     ubicacion: crearRepositorioUbicacionesMemoria(),
+    despacho: crearRepositorioDespachoMemoria(),
   };
 }
 
@@ -104,6 +109,7 @@ export function crearRepositoriosPg(pool) {
     },
     conductores: crearRepositorioConductoresPg(pool),
     ubicacion: crearRepositorioUbicacionesPg(pool),
+    despacho: crearRepositorioDespachoPg(pool),
   };
 }
 
@@ -293,6 +299,26 @@ export async function crearAplicacion({
     configuracion: configuracionUbicacion,
   });
 
+  const casosDespacho = crearCasosDespacho({
+    repositorio: repositorios.despacho,
+    servicioConductores: casosConductores,
+    servicioUbicacion: casosUbicacion,
+    servicioMapas,
+    reloj: relojSistema,
+    configuracion: Object.freeze({
+      ofertaTtlMs: entorno.DESPACHO_OFERTA_TTL_MS,
+      busquedaMs: entorno.DESPACHO_BUSQUEDA_MS,
+      ofertasSimultaneas: entorno.DESPACHO_OFERTAS_SIMULTANEAS,
+      radioBusquedaM: entorno.DESPACHO_RADIO_BUSQUEDA_M ?? entorno.UBICACION_RADIO_BUSQUEDA_M,
+    }),
+  });
+
+  const vencimientosDespacho = crearVencimientosDespacho({
+    casos: casosDespacho,
+    intervaloMs: entorno.DESPACHO_VENCIMIENTOS_INTERVALO_MS,
+    logger,
+  });
+
   const limpiezaUbicacion = crearLimpiezaUbicacion({
     repositorio: repositorios.ubicacion,
     reloj: relojSistema,
@@ -317,9 +343,10 @@ export async function crearAplicacion({
       return true;
     }
     const { rows } = await pool.query(
-      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion",
+      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho",
     );
-    return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores && rows[0]?.ubicacion);
+    return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores &&
+      rows[0]?.ubicacion && rows[0]?.despacho);
   };
 
   const app = crearApp({
@@ -328,6 +355,7 @@ export async function crearAplicacion({
     casosClientes,
     casosConductores,
     casosUbicacion,
+    casosDespacho,
     autenticar,
     limitadorLogin,
     ejecutarIdempotente,
@@ -340,6 +368,7 @@ export async function crearAplicacion({
     casosClientes,
     casosConductores,
     casosUbicacion,
+    casosDespacho,
     repositorios,
     notificador,
     servicioTokens,
@@ -349,8 +378,10 @@ export async function crearAplicacion({
     hasher,
     verificarListo,
     limpiezaUbicacion,
+    vencimientosDespacho,
     cerrar: async () => {
       limpiezaUbicacion.detener();
+      vencimientosDespacho.detener();
       if (pool && !dependencias.pool) {
         await pool.end();
       }

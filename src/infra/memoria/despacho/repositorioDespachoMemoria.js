@@ -1,0 +1,221 @@
+import {
+  ESTADOS_SOLICITUD_ACTIVOS, Oferta, SolicitudDespacho,
+} from '../../../dominio/despacho/modelos.js';
+
+/**
+ * Adaptador en memoria. Las transiciones que deciden carreras (`crearSolicitud`, `asignar`,
+ * `cancelar`, `responderOferta`) se resuelven en un bloque síncrono sin `await` intermedio:
+ * en el modelo de concurrencia de Node.js eso las hace atómicas, igual que el
+ * `SELECT ... FOR UPDATE` del adaptador PostgreSQL (ADR 4).
+ */
+export function crearRepositorioDespachoMemoria() {
+  const solicitudes = new Map();
+  const ofertas = new Map();
+  const eventos = [];
+
+  const clonarSolicitud = (solicitud) => new SolicitudDespacho({ ...solicitud });
+  const clonarOferta = (oferta) => new Oferta({ ...oferta });
+
+  function solicitudActiva(clienteUsuarioId) {
+    return [...solicitudes.values()].find(
+      (solicitud) => solicitud.clienteUsuarioId === clienteUsuarioId &&
+        ESTADOS_SOLICITUD_ACTIVOS.includes(solicitud.estado),
+    ) ?? null;
+  }
+
+  function ofertasDeSolicitud(solicitudId) {
+    return [...ofertas.values()].filter((oferta) => oferta.solicitudId === solicitudId);
+  }
+
+  return {
+    async crearSolicitud(solicitud) {
+      if (solicitudActiva(solicitud.clienteUsuarioId)) {
+        return null;
+      }
+      solicitudes.set(solicitud.id, solicitud);
+      return clonarSolicitud(solicitud);
+    },
+
+    async buscarSolicitud(id) {
+      const solicitud = solicitudes.get(id);
+      return solicitud ? clonarSolicitud(solicitud) : null;
+    },
+
+    async buscarSolicitudPorReserva(reservaId) {
+      const solicitud = [...solicitudes.values()].find(
+        (candidata) => candidata.reservaId === reservaId,
+      );
+      return solicitud ? clonarSolicitud(solicitud) : null;
+    },
+
+    async buscarSolicitudActivaDeCliente(clienteUsuarioId) {
+      const solicitud = solicitudActiva(clienteUsuarioId);
+      return solicitud ? clonarSolicitud(solicitud) : null;
+    },
+
+    async listarSolicitudesDeCliente({ clienteUsuarioId, limite }) {
+      return [...solicitudes.values()]
+        .filter((solicitud) => solicitud.clienteUsuarioId === clienteUsuarioId)
+        .sort((a, b) => b.creadoEn - a.creadoEn)
+        .slice(0, limite)
+        .map(clonarSolicitud);
+    },
+
+    async guardarOfertas(nuevas) {
+      const guardadas = [];
+      for (const oferta of nuevas) {
+        const duplicada = ofertasDeSolicitud(oferta.solicitudId).some(
+          (existente) => existente.conductorUsuarioId === oferta.conductorUsuarioId,
+        );
+        if (duplicada) {
+          continue;
+        }
+        ofertas.set(oferta.id, oferta);
+        guardadas.push(clonarOferta(oferta));
+      }
+      return guardadas;
+    },
+
+    async buscarOferta(id) {
+      const oferta = ofertas.get(id);
+      return oferta ? clonarOferta(oferta) : null;
+    },
+
+    async listarConductoresOfertados(solicitudId) {
+      return ofertasDeSolicitud(solicitudId).map((oferta) => oferta.conductorUsuarioId);
+    },
+
+    async listarOfertasVigentesDeConductor({ conductorUsuarioId, ahora }) {
+      return [...ofertas.values()]
+        .filter((oferta) => oferta.conductorUsuarioId === conductorUsuarioId &&
+          oferta.estaVigente(ahora))
+        .sort((a, b) => a.venceEn - b.venceEn)
+        .map(clonarOferta);
+    },
+
+    async responderOferta({ ofertaId, estado, ahora }) {
+      const oferta = ofertas.get(ofertaId);
+      if (!oferta || oferta.estado !== 'ofrecida') {
+        return null;
+      }
+      const actualizada = new Oferta({ ...oferta, estado, respondidaEn: ahora });
+      ofertas.set(ofertaId, actualizada);
+      return clonarOferta(actualizada);
+    },
+
+    async asignar({ solicitudId, ofertaId, conductorUsuarioId, vehiculoId, ahora }) {
+      // Sección crítica: sin `await` entre la verificación y la escritura.
+      const solicitud = solicitudes.get(solicitudId);
+      const oferta = ofertas.get(ofertaId);
+
+      if (!solicitud || solicitud.estado !== 'buscando') {
+        return null;
+      }
+      if (!oferta || oferta.estado !== 'ofrecida' || oferta.solicitudId !== solicitudId) {
+        return null;
+      }
+      const yaAsignado = [...solicitudes.values()].some(
+        (candidata) => candidata.estado === 'asignada' &&
+          candidata.conductorUsuarioId === conductorUsuarioId,
+      );
+      if (yaAsignado) {
+        return null;
+      }
+
+      const asignada = new SolicitudDespacho({
+        ...solicitud,
+        estado: 'asignada',
+        conductorUsuarioId,
+        vehiculoId,
+        asignadaEn: ahora,
+        actualizadoEn: ahora,
+      });
+      solicitudes.set(solicitudId, asignada);
+      ofertas.set(ofertaId, new Oferta({ ...oferta, estado: 'aceptada', respondidaEn: ahora }));
+
+      for (const otra of ofertasDeSolicitud(solicitudId)) {
+        if (otra.id !== ofertaId && otra.estado === 'ofrecida') {
+          ofertas.set(otra.id, new Oferta({ ...otra, estado: 'descartada', respondidaEn: ahora }));
+        }
+      }
+
+      return clonarSolicitud(asignada);
+    },
+
+    async cancelar({ solicitudId, motivo, ahora }) {
+      // Sección crítica: compite con `asignar` sobre la misma solicitud.
+      const solicitud = solicitudes.get(solicitudId);
+      if (!solicitud || !ESTADOS_SOLICITUD_ACTIVOS.includes(solicitud.estado)) {
+        return null;
+      }
+
+      const cancelada = new SolicitudDespacho({
+        ...solicitud,
+        estado: 'cancelada',
+        cerradaEn: ahora,
+        motivoCierre: motivo,
+        actualizadoEn: ahora,
+      });
+      solicitudes.set(solicitudId, cancelada);
+
+      for (const oferta of ofertasDeSolicitud(solicitudId)) {
+        if (oferta.estado === 'ofrecida') {
+          ofertas.set(oferta.id, new Oferta({
+            ...oferta, estado: 'descartada', respondidaEn: ahora,
+          }));
+        }
+      }
+
+      return clonarSolicitud(cancelada);
+    },
+
+    async vencerOfertas({ hasta }) {
+      const vencidas = [];
+      for (const oferta of ofertas.values()) {
+        if (oferta.estado === 'ofrecida' && oferta.venceEn <= hasta) {
+          const actualizada = new Oferta({ ...oferta, estado: 'vencida', respondidaEn: hasta });
+          ofertas.set(oferta.id, actualizada);
+          vencidas.push(clonarOferta(actualizada));
+        }
+      }
+      return vencidas;
+    },
+
+    async cerrarBusquedasAgotadas({ hasta }) {
+      const cerradas = [];
+      for (const solicitud of solicitudes.values()) {
+        if (solicitud.estado === 'buscando' && solicitud.buscaHasta <= hasta) {
+          const cerrada = new SolicitudDespacho({
+            ...solicitud,
+            estado: 'sin_conductores',
+            cerradaEn: hasta,
+            motivoCierre: 'No se encontraron conductores disponibles.',
+            actualizadoEn: hasta,
+          });
+          solicitudes.set(solicitud.id, cerrada);
+          cerradas.push(clonarSolicitud(cerrada));
+        }
+      }
+      return cerradas;
+    },
+
+    async listarBuscandoSinOfertasVigentes({ ahora }) {
+      return [...solicitudes.values()]
+        .filter((solicitud) => solicitud.estado === 'buscando' &&
+          solicitud.buscaHasta > ahora &&
+          !ofertasDeSolicitud(solicitud.id).some((oferta) => oferta.estaVigente(ahora)))
+        .map(clonarSolicitud);
+    },
+
+    async registrarEvento(evento) {
+      eventos.push(evento);
+      return evento;
+    },
+
+    async listarEventos(solicitudId) {
+      return eventos
+        .filter((evento) => evento.solicitudId === solicitudId)
+        .sort((a, b) => a.creadoEn - b.creadoEn);
+    },
+  };
+}

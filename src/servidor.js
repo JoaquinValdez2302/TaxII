@@ -20,6 +20,7 @@ const servidor = aplicacion.app.listen(entorno.PORT, () => {
 });
 
 aplicacion.limpiezaUbicacion.iniciar();
+aplicacion.vencimientosDespacho.iniciar();
 
 let apagando = false;
 
