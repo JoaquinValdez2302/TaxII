@@ -266,8 +266,12 @@ test('Q-2 (orden A): si la cancelación llega primero, la aceptación posterior 
       actor: conductor, ofertaId: ofertas[0].oferta.id, datos: { decision: 'aceptada' },
     }));
 
+    // La cancelación descarta las ofertas pendientes, así que la respuesta tardía se detiene
+    // en la verificación de la oferta y nunca llega a mirar el estado de la solicitud.
+    // `SOLICITUD_NO_DISPONIBLE` corresponde al caso verdaderamente concurrente, donde la
+    // oferta sigue vigente cuando el conductor responde (es el rechazo que mide Q-1).
     assert.equal(respuesta.ok, false);
-    assert.equal(respuesta.codigo, 'SOLICITUD_NO_DISPONIBLE');
+    assert.equal(respuesta.codigo, 'OFERTA_NO_VIGENTE');
     assert.equal(respuesta.estadoHttp, 409);
 
     const estado = await app.casosConductores.consultarEstadoOperativo({

@@ -706,10 +706,15 @@ Errores posibles:
 |---|---:|---|
 | `OFERTA_NO_ENCONTRADA` | 404 | La oferta no existe |
 | `OFERTA_AJENA` | 403 | La oferta pertenece a otro conductor |
-| `OFERTA_NO_VIGENTE` | 409 | Ya fue respondida, descartada o vencida |
+| `OFERTA_NO_VIGENTE` | 409 | Ya fue respondida, o quedó descartada porque la solicitud se cerró antes de esta respuesta |
 | `OFERTA_VENCIDA` | 409 | Venció antes de que llegara la respuesta |
 | `CONDUCTOR_NO_DISPONIBLE` | 409 | El conductor no está disponible: ya tiene un viaje activo, perdió la habilitación o su documentación venció |
-| `SOLICITUD_NO_DISPONIBLE` | 409 | Otro conductor ganó la asignación, o el cliente canceló |
+| `SOLICITUD_NO_DISPONIBLE` | 409 | La solicitud dejó de estar disponible mientras se procesaba esta respuesta: otro conductor ganó la asignación, o el cliente canceló en paralelo |
+
+La diferencia entre los dos últimos códigos es temporal. Si la solicitud ya estaba cerrada
+cuando llegó la respuesta, las ofertas pendientes fueron descartadas y la respuesta recibe
+`OFERTA_NO_VIGENTE`. `SOLICITUD_NO_DISPONIBLE` es el rechazo de la carrera propiamente dicha:
+la oferta seguía vigente al empezar a procesarla y la solicitud se cerró mientras tanto.
 
 Perder la carrera **no** saca al conductor de turno: la reserva se deshace con
 `liberarReserva` y vuelve a `disponible`, listo para la siguiente oferta.
