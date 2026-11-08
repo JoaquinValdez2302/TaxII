@@ -9,11 +9,13 @@
   },
   "scripts": {
     "dev": "node --watch src/servidor.js",
+    "dev:memoria": "node scripts/arrancar-memoria.mjs",
     "start": "node src/servidor.js",
     "start:local": "bash scripts/iniciar.sh",
     "setup": "node src/setup.js",
     "migrate": "node src/migrate.js",
     "seed": "node src/seed.js",
+    "demo": "node scripts/demo.mjs",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "test:watch": "node --test --watch \"tests/**/*.test.js\"",
     "lint": "eslint ."

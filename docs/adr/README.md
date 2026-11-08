@@ -17,11 +17,13 @@ Los ADR 1 a 3 están aceptados y se conservan en PDF en `docs/`:
 | 5 | [Búsqueda geográfica, retención y tarea pesada](<ADR 5_ Búsqueda geográfica, retención y tarea pesada.pdf>) | Aceptado |
 | 6 | Arquitectura distribuida, monolito modular y operación | Aceptado — **archivo faltante en el repositorio** |
 | 7 | [Sesiones revocables y refresh rotativo](<ADR 7_ Sesiones revocables y refresh rotativo.pdf>) | Aceptado |
+| 8 | [Ciclo de vida del viaje y verificación de inicio](<ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>) | Aceptado |
 
-Los ADR 4, 5 y 7 tienen fuente Markdown en este directorio; 5 y 7 además tienen PDF:
+Los ADR 4, 5, 7 y 8 tienen fuente Markdown en este directorio; 5 y 7 además tienen PDF:
 [ADR 4](<ADR 4_ Resolución de la carrera de asignación.md>),
-[ADR 5](<ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>) y
-[ADR 7](<ADR 7_ Sesiones revocables y refresh rotativo.md>).
+[ADR 5](<ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>),
+[ADR 7](<ADR 7_ Sesiones revocables y refresh rotativo.md>) y
+[ADR 8](<ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>).
 
 El ADR 4 se escribió antes de implementar M5, según lo acordado en
 [`docs/plan.md`](../plan.md).

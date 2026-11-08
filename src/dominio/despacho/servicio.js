@@ -468,6 +468,34 @@ export function crearCasosDespacho({
       };
     },
 
+    /**
+     * Puerto interno para M6 (RF-6.7): devuelve la solicitud al despacho cuando el conductor
+     * cancela antes de que el viaje comience. La solicitud vuelve a `buscando`, se limpia el
+     * conductor asignado y se extiende la ventana de búsqueda. El conductor que canceló no
+     * vuelve a recibir oferta, porque `emitirOfertas` ya descarta a los que tuvieron una.
+     */
+    async reabrirSolicitud({ solicitudId, motivo: razon }) {
+      const instante = ahora();
+      const reabierta = await repositorio.reabrir({
+        solicitudId,
+        buscaHasta: new Date(instante.getTime() + configuracion.busquedaMs),
+        ahora: instante,
+      });
+
+      if (!reabierta) {
+        return null;
+      }
+
+      await registrarEvento({
+        solicitudId,
+        tipo: 'solicitud_reabierta',
+        datos: { motivo: razon, buscaHasta: reabierta.buscaHasta },
+      });
+
+      const ofertas = await emitirOfertas(reabierta, instante);
+      return { solicitud: reabierta.aPublico(), ofertasEmitidas: ofertas.length };
+    },
+
     /** Puerto interno para M6: datos de la asignación con la que se crea el viaje. */
     async obtenerAsignacion({ solicitudId }) {
       const solicitud = await repositorio.buscarSolicitud(solicitudId);

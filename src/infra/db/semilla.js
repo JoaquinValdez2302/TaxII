@@ -1,43 +1,14 @@
 import { randomUUID } from 'node:crypto';
+import { USUARIOS_DE_PRUEBA } from '../semilla/usuariosDePrueba.js';
 
-export const USUARIOS_DE_PRUEBA = Object.freeze([
-  {
-    email: 'admin@taxii.test',
-    nombre: 'Administrador TaxII',
-    rol: 'administrador',
-    contrasena: 'Admin123!',
-  },
-  {
-    email: 'operator@taxii.test',
-    nombre: 'Operador TaxII',
-    rol: 'operador',
-    contrasena: 'Operator123!',
-  },
-  {
-    email: 'passenger1@taxii.test',
-    nombre: 'Pasajero Uno',
-    rol: 'pasajero',
-    contrasena: 'Passenger123!',
-  },
-  {
-    email: 'passenger2@taxii.test',
-    nombre: 'Pasajero Dos',
-    rol: 'pasajero',
-    contrasena: 'Passenger456!',
-  },
-  {
-    email: 'driver1@taxii.test',
-    nombre: 'Chofer Uno',
-    rol: 'chofer',
-    contrasena: 'Driver123!',
-  },
-  {
-    email: 'driver2@taxii.test',
-    nombre: 'Chofer Dos',
-    rol: 'chofer',
-    contrasena: 'Driver456!',
-  },
-]);
+/**
+ * La lista de usuarios de prueba vive en `src/infra/semilla/usuariosDePrueba.js`, que no
+ * depende de PostgreSQL, para que la siembra también funcione con `PERSISTENCIA=memoria`.
+ * Acá queda la versión SQL, que es la que usan `npm run setup` y `npm run seed`: hace upsert
+ * por email y restablece la contraseña a la de la semilla, que es lo que se espera de un
+ * comando explícito contra una base de desarrollo.
+ */
+export { USUARIOS_DE_PRUEBA };
 
 export async function sembrarUsuarios(pool, hasher) {
   for (const usuario of USUARIOS_DE_PRUEBA) {

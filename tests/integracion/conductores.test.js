@@ -5,6 +5,7 @@ import {
   crearAppDePrueba, crearUsuarioDirecto, peticion, registrarYEntrar,
 } from '../ayudas/app.js';
 import { crearServicioViajesMemoria } from '../../src/infra/memoria/clientes/servicioViajesMemoria.js';
+import { crearServicioViajesNoDisponible } from '../../src/infra/clientes/servicioViajesNoDisponible.js';
 
 const vehiculoBase = {
   tipo: 'auto', patente: 'AB123CD', marca: 'Toyota', modelo: 'Etios',
@@ -236,8 +237,12 @@ test('calificaciones: sólo después del viaje finalizado y para pasajeros del v
   })).estado, 201);
 });
 
-test('sin M6 la calificación falla de manera explícita y controlada', async (t) => {
-  const app = await crearAppDePrueba();
+// Ver la nota equivalente en clientes.test.js: desde M6 el 503 sólo se alcanza inyectando el
+// adaptador no disponible, porque la composición por defecto siempre cablea el servicio real.
+test('sin servicio de viajes la calificación falla de manera explícita y controlada', async (t) => {
+  const app = await crearAppDePrueba({}, {
+    servicioViajes: crearServicioViajesNoDisponible(),
+  });
   t.after(() => app.cerrar());
   const sesiones = await preparar(app);
   await crearBase(app, sesiones.chofer);

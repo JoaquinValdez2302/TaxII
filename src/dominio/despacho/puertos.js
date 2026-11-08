@@ -37,6 +37,9 @@
  *   `ofrecida`, marca la oferta aceptada y descarta las restantes. Devuelve `null` cuando
  *   otro conductor ganó la carrera o el cliente canceló.
  * @property {(datos: {solicitudId: string, motivo: string, actorUsuarioId: string, ahora: Date}) => Promise<object|null>} cancelar
+ * @property {(datos: {solicitudId: string, buscaHasta: Date, ahora: Date}) => Promise<object|null>} reabrir
+ *   Transición condicional desde `asignada` de vuelta a `buscando`, limpiando conductor y
+ *   vehículo. Devuelve `null` si la solicitud ya no estaba asignada (RF-6.7).
  * @property {(datos: {hasta: Date}) => Promise<object[]>} vencerOfertas
  * @property {(datos: {hasta: Date}) => Promise<object[]>} cerrarBusquedasAgotadas
  * @property {(datos: {ahora: Date}) => Promise<object[]>} listarBuscandoSinOfertasVigentes

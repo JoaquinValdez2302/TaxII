@@ -1,7 +1,9 @@
 # Modelo de dominio
 
 Este documento describe las entidades e invariantes implementadas. Se amplía en cada incremento.
-Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes** y **M3 — Conductores y vehículos**.
+Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes**, **M3 — Conductores y
+vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho** y **M6 — Viajes y ciclo de
+vida**. La variante C de viajes compartidos no está implementada.
 
 ## Principios
 
@@ -264,6 +266,68 @@ Invariantes de la búsqueda:
   (habilitación, disponibilidad, tipo de vehículo, plazas y accesibilidad).
 - El orden de resultados es por distancia ascendente.
 
+## Solicitud de despacho (M5)
+
+Esquema `despacho`, tabla `solicitudes`.
+
+| Campo | Tipo | Notas |
+|---|---|---|
+| `id` | UUID | Identidad de la solicitud |
+| `clienteUsuarioId` | UUID | Pasajero que solicita; único entre las solicitudes activas |
+| `reservaId` | UUID | Nulo en una solicitud inmediata; único, para la activación idempotente de M9 |
+| `origen` / `destino` | punto | Latitud, longitud y dirección opcional |
+| `tipoVehiculo` | enum \| nulo | `auto` o `moto`; nulo significa cualquiera habilitado |
+| `plazas` | entero | 1 a 6; una moto admite una sola |
+| `estado` | enum | `buscando`, `asignada`, `cancelada`, `sin_conductores` |
+| `conductorUsuarioId` / `vehiculoId` | UUID | Sólo con estado `asignada` |
+| `buscaHasta` | timestamptz | Fin de la ventana de búsqueda |
+
+Invariantes, sostenidos también por índices únicos parciales:
+
+- Un cliente no tiene dos solicitudes activas, ni con dos peticiones simultáneas.
+- Un conductor no figura asignado a dos solicitudes a la vez.
+- Una solicitud tiene a lo sumo una oferta `aceptada`.
+- La asignación es única ante respuestas concurrentes (ADR 4).
+
+Las ofertas (`despacho.ofertas`) tienen vigencia propia y vencen por una tarea periódica, con
+independencia de que el conductor tenga la aplicación abierta. La bitácora
+(`despacho.eventos`) registra búsqueda, oferta, rechazo, vencimiento, aceptación, cancelación,
+agotamiento y reapertura.
+
+## Viaje (M6)
+
+Esquema `viajes`, tabla `viajes`.
+
+| Campo | Tipo | Notas |
+|---|---|---|
+| `id` | UUID | Identidad del viaje |
+| `solicitudId` | UUID | Solicitud de M5 de la que nace; **único**, de ahí la idempotencia |
+| `clienteUsuarioId` / `conductorUsuarioId` | UUID | Partes del viaje; únicos entre los viajes activos |
+| `vehiculoId` | UUID | Vehículo con el que se presta el servicio |
+| `estado` | enum | `asignado`, `arribado`, `en_curso`, `finalizado`, `cancelado` |
+| `estimacion` | distancia y duración | Copiada de la solicitud al abrir el viaje |
+| `recorrido` | distancia, duración, observaciones | Sólo con estado `finalizado` |
+| `codigoHash` | texto | SHA-256 del código de inicio; **nunca el código en claro** |
+| `codigoEmitido` | booleano | Si el pasajero ya emitió un código vigente |
+| `intentosCodigo` / `inicioBloqueado` | entero, booleano | Límite de fuerza bruta sobre el código |
+| `canceladoPor` | enum \| nulo | `cliente`, `conductor` u `operador` |
+| `cargoCancelacion` | jsonb | Decisión de M6 e importe del puerto de tarifas |
+
+Invariantes:
+
+- Un viaje nace únicamente de una solicitud `asignada`, y una solicitud produce un solo viaje.
+- Ni el cliente ni el conductor tienen dos viajes activos a la vez.
+- Un viaje `finalizado` tiene fecha de finalización y distancia recorrida; uno `cancelado`
+  tiene fecha, actor y motivo. Ambas condiciones están declaradas como `CHECK`.
+- El código de inicio es de un solo uso: al acertar se consume. Cada emisión invalida la
+  anterior y reinicia el contador de intentos.
+- Las transiciones se autorizan contra la tabla `TRANSICIONES` del dominio, y el `UPDATE` es
+  condicional, de modo que dos peticiones simultáneas no pueden ambas avanzar el viaje.
+
+El historial (`viajes.transiciones`) es de sólo inserción: nunca se actualiza ni se borra.
+Cada fila lleva una `secuencia` monótona por viaje, que además es el identificador de los
+eventos SSE y lo que permite recuperar por `Last-Event-ID`.
+
 ## Estados
 
 ### Usuario
@@ -340,12 +404,43 @@ esquema `conductores` y M4 del esquema `ubicacion`. Ningún módulo debe consult
 otro directamente. Los módulos validan identidad y rol mediante el JWT y, cuando necesiten datos
 de perfil, deben solicitarlos por un puerto o API del módulo correspondiente.
 
+M5 es dueño del esquema `despacho` y M6 del esquema `viajes`.
+
 M2 compone el perfil de cliente con los datos de identidad mediante el puerto `ServicioIdentidad` y
 usa el puerto `ServicioViajes` para historial y calificaciones. M4 consulta a M3 por los puertos
 `consultarEstadoOperativo` y `evaluarCandidato`, y usa el puerto `ServicioMapas` para ETA y
-geocodificación. No hay claves foráneas ni joins entre esquemas.
+geocodificación. M5 reclama conductores a M3 (`reservar`, `ocupar`, `liberarReserva`) y pide
+candidatos a M4. M6 lee la asignación de M5 (`obtenerAsignacion`), le pide reabrir la solicitud
+(`reabrirSolicitud`), libera al conductor en M3 y consulta el importe del cargo de cancelación
+al puerto `ServicioTarifas`. No hay claves foráneas ni joins entre esquemas.
+
+M6 es quien implementa `ServicioViajes`, de modo que M2 y M3 dependen de M6 y M6 depende de
+M3: es un ciclo real, que se rompe con una referencia diferida en el punto de composición y no
+en el dominio (ADR 8, decisión 6).
+
+### Viaje
+
+```mermaid
+stateDiagram-v2
+    [*] --> asignado: POST /viajes desde una solicitud asignada
+    asignado --> arribado: conductor declara arribo
+    arribado --> en_curso: código del pasajero verificado
+    en_curso --> finalizado: conductor registra el recorrido
+    asignado --> cancelado: cliente, conductor u operador
+    arribado --> cancelado: cliente, conductor u operador
+    en_curso --> cancelado: sólo operador
+    finalizado --> [*]
+    cancelado --> [*]
+```
+
+El arribo es obligatorio antes del inicio, y con el viaje en curso sólo un operador puede
+cancelar. La cancelación del conductor antes del inicio devuelve la solicitud al despacho.
 
 ## Próximos módulos
 
-M5 (despacho), M6 (viajes), M7 (tarifas), M8 (notificaciones) y M9 (reservas) se agregarán a
-este documento en sus respectivas fases, junto con sus invariantes y diagramas.
+M7 (tarifas), M8 (notificaciones), M9 (reservas) y la variante C de viajes compartidos se
+agregarán a este documento en sus respectivas fases, junto con sus invariantes y diagramas.
+
+Con la variante C, M6 pasará a ser dueño de la ocupación de plazas del viaje y de sus carreras
+de incorporación. El puerto `obtenerParticipantesViaje` ya devuelve `clienteUsuarioIds` como
+lista, previendo ese cambio.

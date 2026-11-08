@@ -1,4 +1,4 @@
-# Matriz de trazabilidad — Incrementos M3 y M4
+# Matriz de trazabilidad — Incrementos M3, M4, M5 y M6
 
 M1/M2 ya contaban con casos de uso y pruebas. La matriz se extiende en cada incremento;
 los demás módulos se incorporarán durante las siguientes fases.
@@ -50,18 +50,71 @@ los demás módulos se incorporarán durante las siguientes fases.
 | Q-3 | Conductor con viaje activo que intenta aceptar otro | `tests/concurrencia/asignacion.test.js` |
 | Q-6 | Misma `Idempotency-Key` sobre la aceptación; dos solicitudes simultáneas del mismo cliente | `tests/concurrencia/asignacion.test.js` |
 
+## M6 — Viajes y ciclo de vida
+
+| Requisito | Operación OpenAPI | Regla / caso de uso | Pruebas |
+|---|---|---|---|
+| RF-6.1 | `POST /viajes` | `crearViaje`; tabla única `TRANSICIONES` en `modelos.js`; idempotencia por `solicitudId` con índice único | `tests/dominio/viajes/servicio.test.js`; `tests/integracion/viajes.test.js`; `tests/integracion/viajes-pg.test.js` |
+| RF-6.2 | `GET /viajes/{viajeId}`, `GET /viajes/me/activo` | `obtenerViaje`, `obtenerViajeActivo`: autorización por pertenencia, no sólo por rol | `tests/dominio/viajes/servicio.test.js`; `tests/integracion/viajes.test.js` (autorización) |
+| RF-6.3 | `POST /viajes/{viajeId}/arribo` | `declararArribo`: sólo el conductor asignado, sólo desde `asignado`, `UPDATE` condicional | `tests/dominio/viajes/servicio.test.js`; `tests/integracion/viajes-pg.test.js` (20 arribos simultáneos) |
+| RF-6.4 | `POST /viajes/{viajeId}/codigo-verificacion`, `POST /viajes/{viajeId}/inicio` | `emitirCodigoVerificacion` (sólo el cliente) e `iniciarViaje`: hash SHA-256, un solo uso, límite de intentos | `tests/dominio/viajes/servicio.test.js` (emisión, invalidación, bloqueo); `tests/integracion/viajes-pg.test.js` (hash en base) |
+| RF-6.5 | `POST /viajes/{viajeId}/finalizacion` | `finalizarViaje`: validación de recorrido, duración derivada, liberación del conductor | `tests/dominio/viajes/servicio.test.js`; `tests/integracion/viajes.test.js` |
+| RF-6.6 | `POST /viajes/{viajeId}/cancelacion-cliente`, `.../cancelacion-operador` | `evaluarCargoCancelacion` + puerto `ServicioTarifas`; sólo el operador cancela en curso | `tests/dominio/viajes/servicio.test.js` (con y sin cargo); `tests/integracion/viajes.test.js` |
+| RF-6.7 | `POST /viajes/{viajeId}/cancelacion-conductor` | `cancelarPorConductor` + `reabrirSolicitud` de M5; evento `solicitud_reabierta` | `tests/dominio/viajes/servicio.test.js`; `tests/integracion/viajes.test.js`; `tests/integracion/viajes-pg.test.js` |
+| RF-6.8 | `GET /viajes/{viajeId}/transiciones` | `registrarTransicion`: tabla de sólo inserción, secuencia monótona por viaje | `tests/dominio/viajes/servicio.test.js` (secuencia e intentos fallidos); `tests/integracion/viajes-pg.test.js` |
+
+### Requisitos de otros módulos que M6 desbloquea
+
+Estas tres operaciones estaban implementadas desde M2 y M3 pero respondían `503`, porque el
+puerto `ServicioViajes` apuntaba al adaptador `no disponible`. Al cablear M6 pasan a funcionar
+sin cambios en el dominio de M2 ni de M3, lo que es la evidencia concreta de que los puertos
+estaban bien trazados.
+
+| Requisito | Operación OpenAPI | Qué cambia |
+|---|---|---|
+| RF-2.5 | `GET /clientes/me/viajes` | Historial real de viajes del cliente, con cursor |
+| RF-2.6 | `POST /clientes/me/calificaciones` | El cliente califica al conductor de un viaje finalizado propio |
+| RF-3.7 | `POST /conductores/me/calificaciones` | El conductor califica a los pasajeros del viaje finalizado |
+
+Prueba: `tests/integracion/viajes.test.js`, caso «M6 desbloquea M2 y M3».
+
+### Decisiones de diseño asociadas
+
+| Decisión | Dónde | Por qué |
+|---|---|---|
+| Máquina de estados como dato, no como condicionales | `src/dominio/viajes/modelos.js` | ADR 8, decisión 1 |
+| Código de inicio emitido por el cliente y guardado hasheado | `src/dominio/viajes/valores.js` | ADR 8, decisión 2 |
+| M6 decide el cargo, M7 calculará el importe | `evaluarCargoCancelacion` + `ServicioTarifas` | ADR 8, decisión 3 |
+| Reapertura de la solicitud en M5 | `reabrirSolicitud` | ADR 8, decisión 4 |
+| SSE con recuperación desde el historial | `GET /viajes/{id}/eventos` | ADR 8, decisión 5 |
+| Referencia diferida para romper el ciclo M3 → M6 → M3 | `composicion.js` | ADR 8, decisión 6 |
+| El viaje lo arrastra M6, no lo empuja M5 | `POST /viajes` | ADR 8, decisión 7 |
+
 ## Límite de evidencia
 
 - Las pruebas en memoria y HTTP no sustituyen a las pruebas PostgreSQL. Estas últimas
-  requieren `DATABASE_URL` y quedan disponibles en `tests/integracion/*-pg.test.js`.
-  **M5 todavía no tiene su variante `-pg`**: la carrera Q-1 está demostrada sobre los
-  adaptadores en memoria, cuya atomicidad se apoya en el modelo de un solo hilo de Node.js,
-  y no sobre el `SELECT ... FOR UPDATE` real. Es la brecha de evidencia más importante del
-  módulo y debe cerrarse antes de la defensa.
+  requieren `DATABASE_URL` y quedan en `tests/integracion/*-pg.test.js`; sin esa variable
+  se omiten con `t.skip` en lugar de fallar.
+- **Cerrado:** la carrera Q-1 de M5 ya está demostrada contra PostgreSQL real en
+  `tests/integracion/despacho-pg.test.js`, sobre el `SELECT ... FOR UPDATE` del ADR 4 y no
+  sólo sobre los adaptadores en memoria. Verifica además el estado final en la base: una
+  sola oferta aceptada, un conductor ocupado y 49 de vuelta a `disponible`.
 - Con adaptadores en memoria la carrera Q-2 se resuelve siempre a favor de la cancelación,
   porque el camino de aceptación atraviesa más puntos de espera. Los invariantes se verifican
-  igual, y los dos órdenes posibles se cubren además con pruebas deterministas.
-- La carrera del **último asiento compartido** pertenece a la variante C/M6, pendiente.
+  igual, los dos órdenes posibles se cubren con pruebas deterministas, y la variante
+  PostgreSQL ejercita el entrelazado real.
+- La carrera del **último asiento compartido** (Q-4) y el ingreso con el vehículo en camino
+  (Q-5) pertenecen a la variante C, que **no está implementada**: M6 cubre RF-6.1 a RF-6.8
+  para un pasajero por viaje. El contrato de `obtenerParticipantesViaje` ya devuelve
+  `clienteUsuarioIds` como lista, de modo que incorporar acompañantes no cambiará ese puerto.
+- El importe del **cargo de cancelación es simulado** hasta que exista M7. El campo
+  `cargoCancelacion.origen` vale `tarifas-simulado` y lo declara en cada respuesta.
+- El **bus de eventos del SSE es en proceso**: con varias instancias, un suscriptor sólo
+  recibe en vivo lo originado en la suya. La recuperación por `Last-Event-ID` lee el
+  historial desde la base y lo compensa.
+- Riesgo residual del ADR 8: si el proceso cae entre la cancelación del viaje y la reapertura
+  de la solicitud, queda una solicitud asignada a un conductor liberado hasta que la tarea de
+  vencimientos de M5 la cierre.
 - La **tarea pesada** (500 choferes, una posición cada 2 segundos) se mide en la Fase 2
   con la versión ingenua ya implementada; la versión final depende de esas mediciones (ADR 5).
 - Los endpoints no emiten eventos RabbitMQ todavía; se incorporarán al integrar TP2.

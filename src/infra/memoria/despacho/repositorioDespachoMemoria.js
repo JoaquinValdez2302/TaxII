@@ -169,6 +169,25 @@ export function crearRepositorioDespachoMemoria() {
       return clonarSolicitud(cancelada);
     },
 
+    async reabrir({ solicitudId, buscaHasta, ahora }) {
+      // Sección crítica: compite con `cancelar` sobre la misma solicitud.
+      const solicitud = solicitudes.get(solicitudId);
+      if (!solicitud || solicitud.estado !== 'asignada') {
+        return null;
+      }
+      const reabierta = new SolicitudDespacho({
+        ...solicitud,
+        estado: 'buscando',
+        conductorUsuarioId: null,
+        vehiculoId: null,
+        asignadaEn: null,
+        buscaHasta,
+        actualizadoEn: ahora,
+      });
+      solicitudes.set(solicitudId, reabierta);
+      return clonarSolicitud(reabierta);
+    },
+
     async vencerOfertas({ hasta }) {
       const vencidas = [];
       for (const oferta of ofertas.values()) {

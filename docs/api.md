@@ -773,6 +773,202 @@ tenga la aplicación abierta:
 El rol nunca alcanza por sí solo: la pertenencia al recurso se verifica siempre contra el
 identificador del actor autenticado, nunca contra un dato del cuerpo o de la URL.
 
+## Módulo M6: Viajes y ciclo de vida
+
+M6 es propietario de los viajes y de su historial de transiciones (esquema `viajes`). Consume
+a M5 por `obtenerAsignacion` y `reabrirSolicitud`, a M3 por `liberar`, y a M7 por el puerto
+`ServicioTarifas`, que hasta que exista M7 resuelve con un adaptador local y determinista.
+
+M6 es además quien implementa el puerto `ServicioViajes` que M2 y M3 ya consumían. Al entrar
+en funcionamiento, tres operaciones que respondían `503` pasan a funcionar sin que M2 ni M3
+cambien una línea: el historial de viajes del cliente (`GET /clientes/me/viajes`, RF-2.5), la
+calificación del conductor (`POST /clientes/me/calificaciones`, RF-2.6) y la calificación del
+cliente por parte del conductor (`POST /conductores/me/calificaciones`, RF-3.7).
+
+Las decisiones de diseño están en el
+[ADR 8](<adr/ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>).
+
+### Estados y transiciones
+
+| Desde | Hacia | Quién | Condición |
+|---|---|---|---|
+| `asignado` | `arribado` | conductor asignado | — |
+| `arribado` | `en_curso` | conductor asignado | código emitido por el cliente y válido |
+| `en_curso` | `finalizado` | conductor asignado | distancia informada |
+| `asignado`, `arribado` | `cancelado` | cliente, conductor u operador | motivo obligatorio |
+| `en_curso` | `cancelado` | **sólo operador** | motivo obligatorio |
+
+`finalizado` y `cancelado` son terminales. Dos decisiones que conviene tener presentes: el
+arribo es obligatorio antes del inicio, y ni el cliente ni el conductor pueden cancelar un
+viaje en curso. Cualquier transición desde un estado que no la admite responde
+`409 TRANSICION_NO_PERMITIDA`.
+
+La tabla vive como dato en `src/dominio/viajes/modelos.js` (`TRANSICIONES`); los casos de uso
+no deciden, piden la transición y el modelo autoriza.
+
+### Abrir el viaje
+
+`POST /viajes`, el conductor asignado o la operación, admite `Idempotency-Key`:
+
+```json
+{ "solicitudId": "8f14e45f-ce9a-4c7b-9b1a-6a2f5d0e7c31" }
+```
+
+Responde `201 { "viaje", "reutilizado" }`. El viaje nace en `asignado`, con el origen, el
+destino y la estimación tomados de la asignación de M5. Es idempotente respecto de
+`solicitudId`, garantizado por índice único: dos llamadas simultáneas producen un solo viaje y
+la segunda devuelve `reutilizado: true`.
+
+M5 no notifica a M6 al asignar; es M6 quien lee la asignación. El motivo está en el ADR 8.
+
+### Consultar el viaje
+
+- `GET /viajes/{viajeId}`: el pasajero, el conductor asignado y la operación.
+- `GET /viajes/me/activo`: el viaje activo del actor, resuelto por rol. Devuelve
+  `{ "viaje": null }` si no tiene ninguno.
+- `GET /viajes/{viajeId}/transiciones`: historial completo (RF-6.8), con
+  `?desdeSecuencia=N` para traer sólo lo posterior.
+
+El código de verificación **no aparece** en ninguna de estas respuestas. Sí aparecen
+`codigoEmitido` e `inicioBloqueado`, que son estado del viaje y no secretos.
+
+### Arribo e inicio verificado
+
+`POST /viajes/{viajeId}/arribo`, sólo el conductor asignado. Responde `200 { "viaje" }` con el
+viaje en `arribado`.
+
+El inicio tiene dos pasos y dos actores distintos:
+
+1. `POST /viajes/{viajeId}/codigo-verificacion`, **sólo el pasajero**. Responde
+   `201 { "viaje", "codigoVerificacion" }` con un código de seis dígitos.
+2. `POST /viajes/{viajeId}/inicio`, **sólo el conductor asignado**, con
+   `{ "codigoVerificacion": "482913" }`.
+
+El código se guarda únicamente como hash SHA-256, de modo que la respuesta del paso 1 es la
+única vez que existe en claro: no hay ninguna operación que permita volver a leerlo. Cada
+emisión invalida la anterior y reinicia el contador de intentos, así que es el pasajero —y no
+el conductor ni un operador— quien desbloquea un inicio bloqueado. Emitir el código es, en
+los hechos, el consentimiento del pasajero para que el viaje arranque.
+
+Errores del inicio:
+
+| Código | Estado | Cuándo |
+|---|---:|---|
+| `CODIGO_NO_EMITIDO` | 409 | El pasajero todavía no emitió ningún código |
+| `CODIGO_VERIFICACION_INVALIDO` | 409 | Código incorrecto; el mensaje informa los intentos restantes |
+| `INICIO_BLOQUEADO` | 409 | Se agotaron los intentos; el pasajero debe emitir uno nuevo |
+| `TRANSICION_NO_PERMITIDA` | 409 | El viaje no está en `arribado` |
+
+El límite de intentos es `VIAJES_INTENTOS_CODIGO_MAXIMOS` (5 por defecto). Sin él, el conductor
+asignado podría iniciar el viaje por fuerza bruta sin que el pasajero esté presente. Cada
+fallo queda registrado como `intento_fallido` en el historial.
+
+### Finalización
+
+`POST /viajes/{viajeId}/finalizacion`, sólo el conductor asignado:
+
+```json
+{ "distanciaMetros": 2450, "duracionSegundos": 600, "observaciones": "Sin novedades" }
+```
+
+`duracionSegundos` es opcional: si se omite, se calcula desde el inicio del viaje. Al finalizar,
+el conductor queda `no_disponible` hasta volver a anunciarse, igual que al cancelar.
+
+### Cancelaciones
+
+Hay tres endpoints, uno por actor, porque las reglas difieren:
+
+| Endpoint | Actor | Estados admitidos | Cargo | Reabre la solicitud |
+|---|---|---|---|---|
+| `POST /viajes/{id}/cancelacion-cliente` | pasajero dueño | `asignado`, `arribado` | según política | no |
+| `POST /viajes/{id}/cancelacion-conductor` | conductor asignado | `asignado`, `arribado` | nunca | **sí** |
+| `POST /viajes/{id}/cancelacion-operador` | operador o administrador | los tres activos | nunca | no |
+
+Todas reciben `{ "motivo": "..." }` con al menos cinco caracteres y responden
+`200 { "viaje", "solicitudReabierta" }`.
+
+**Política de cargo (RF-6.6).** Corresponde cargo cuando el cliente cancela después de que el
+conductor declaró el arribo, o después de `VIAJES_GRACIA_CANCELACION_MS` desde la creación del
+viaje. No corresponde cuando cancela el conductor o un operador. M6 decide si corresponde; el
+importe lo pide al puerto de tarifas y lo registra en `cargoCancelacion`:
+
+```json
+{ "aplica": true,
+  "motivo": "El conductor ya había arribado al punto de retiro.",
+  "importe": 605,
+  "moneda": "ARS",
+  "origen": "tarifas-simulado" }
+```
+
+El campo `origen` dice qué adaptador produjo el importe. Mientras valga `tarifas-simulado`, el
+número **no proviene de una pasarela real**: M7 reemplaza el adaptador sin cambiar el contrato.
+
+**Devolución al despacho (RF-6.7).** Cuando el conductor cancela antes de que el viaje comience,
+M6 pide a M5 que reabra la solicitud: vuelve a `buscando`, se limpian el conductor y el
+vehículo, se extiende la ventana de búsqueda y se emiten ofertas nuevas. El conductor que
+canceló no vuelve a recibir oferta, porque M5 ya descarta a los que tuvieron una. La reapertura
+queda en la bitácora de M5 como evento `solicitud_reabierta`.
+
+### Tiempo real: eventos del viaje
+
+`GET /viajes/{viajeId}/eventos` es un flujo Server-Sent Events. La secuencia es:
+
+1. Un evento `snapshot` con el estado actual del viaje.
+2. Si el cliente envió `Last-Event-ID`, las transiciones posteriores a esa secuencia.
+3. El flujo vivo.
+
+El `id` de cada evento es su número de secuencia en el historial, que es monótono por viaje.
+La recuperación se lee de la base, no de memoria, así que no se pierden eventos aunque el
+proceso se reinicie entre la desconexión y la reconexión.
+
+```
+event: snapshot
+data: {"id":"7b2f...","estado":"asignado",...}
+
+id: 2
+event: conductor_arribo
+data: {"viajeId":"7b2f...","secuencia":2,"estadoAnterior":"asignado","estadoNuevo":"arribado",...}
+```
+
+Dos advertencias prácticas:
+
+- La suscripción exige `Authorization: Bearer`, igual que el resto de la API. `EventSource` del
+  navegador no puede enviar encabezados, así que un cliente web debe usar `fetch` con
+  streaming. No se admite el token por query string, que quedaría en los logs de acceso.
+- El bus de eventos es en proceso. Con varias instancias detrás de un balanceador, un
+  suscriptor sólo recibe en vivo lo originado en su instancia; la recuperación por
+  `Last-Event-ID` lo compensa. En TP2 se reemplaza por Redis o RabbitMQ.
+
+### Roles y permisos de M6
+
+| Operación | Pasajero | Chofer | Operador | Administrador |
+|---|---:|---:|---:|---:|
+| `POST /viajes` | ❌ | ✅ (asignado) | ✅ | ✅ |
+| `GET /viajes/me/activo` | ✅ | ✅ | — | — |
+| `GET /viajes/{id}` y `/transiciones` y `/eventos` | ✅ (propio) | ✅ (asignado) | ✅ | ✅ |
+| `POST /viajes/{id}/codigo-verificacion` | ✅ (propio) | ❌ | ❌ | ❌ |
+| `POST /viajes/{id}/arribo`, `/inicio`, `/finalizacion` | ❌ | ✅ (asignado) | ❌ | ❌ |
+| `POST /viajes/{id}/cancelacion-cliente` | ✅ (propio) | ❌ | ❌ | ❌ |
+| `POST /viajes/{id}/cancelacion-conductor` | ❌ | ✅ (asignado) | ❌ | ❌ |
+| `POST /viajes/{id}/cancelacion-operador` | ❌ | ❌ | ✅ | ✅ |
+
+El rol nunca alcanza por sí solo: la pertenencia al viaje se verifica contra el identificador
+del actor autenticado, nunca contra un dato del cuerpo o de la URL.
+
+### Probar el flujo completo
+
+`npm run demo` recorre todo el recorrido contra un servidor en ejecución y narra cada paso,
+incluida la asignación única, el rechazo de un código incorrecto y el flujo SSE en vivo:
+
+```bash
+npm run demo
+npm run demo -- --carrera 10          # diez conductores compiten por la misma solicitud
+npm run demo -- --url http://127.0.0.1:3000
+```
+
+Necesita los usuarios de la semilla (`npm run seed`); si falta el administrador, el script lo
+dice y explica qué correr.
+
 ## Variables relevantes
 
 | Variable | Uso |
@@ -795,3 +991,11 @@ identificador del actor autenticado, nunca contra un dato del cuerpo o de la URL
 | `DESPACHO_OFERTAS_SIMULTANEAS` | Ofertas vigentes por ronda (por defecto 3) |
 | `DESPACHO_RADIO_BUSQUEDA_M` | Radio de búsqueda del despacho; si se omite usa `UBICACION_RADIO_BUSQUEDA_M` |
 | `DESPACHO_VENCIMIENTOS_INTERVALO_MS` | Frecuencia de la tarea de vencimientos (por defecto 5000) |
+| `VIAJES_GRACIA_CANCELACION_MS` | Ventana sin cargo desde la creación del viaje (por defecto 120000) |
+| `VIAJES_INTENTOS_CODIGO_MAXIMOS` | Intentos fallidos de código admitidos antes de bloquear el inicio (por defecto 5) |
+| `TARIFAS_ADAPTADOR` | Proveedor de tarifas; hoy sólo `simulado`, hasta que exista M7 |
+| `TARIFAS_CARGO_CANCELACION_BASE` | Importe base del cargo de cancelación simulado (por defecto 500) |
+| `TARIFAS_CARGO_CANCELACION_POR_KM` | Importe por kilómetro estimado (por defecto 50) |
+| `TARIFAS_CARGO_CANCELACION_MAXIMO` | Tope del cargo de cancelación (por defecto 3000) |
+| `TARIFAS_MONEDA` | Moneda de los importes simulados (por defecto `ARS`) |
+| `SEMILLA_AL_ARRANCAR` | Siembra los usuarios de prueba al iniciar, por el puerto de repositorio; imprescindible con `PERSISTENCIA=memoria` y prohibida en producción (por defecto `false`) |

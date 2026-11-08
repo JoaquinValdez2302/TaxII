@@ -36,7 +36,7 @@ El repositorio se construye por incrementos. Estado actual:
 | M3 — Conductores y vehículos | **Implementado (integración con M6 pendiente)** | Perfil, autos/motos, documentos con vencimientos, habilitaciones auditadas, disponibilidad, reserva/ocupación atómicas y calificaciones de clientes. La calificación real responde `503` hasta integrar M6. |
 | M4 — Ubicación y disponibilidad | **Implementado** | Ingesta de posiciones (geohash + TTL), conductores cercanos como puerto interno de M5, ETA y geocodificación simulada, privacidad de coordenadas y retención del historial. Decisión en el ADR 5. |
 | M5 — Solicitud y despacho | **Implementado (sin la variante C)** | Estimación, solicitud inmediata y desde reserva, candidatos, ofertas con vencimiento, asignación única, cancelación, cierre por falta de conductores y bitácora. Estrategia de la carrera en el ADR 4. La variante C de viajes compartidos se construye sobre M6. |
-| M6 — Viajes y ciclo de vida | Pendiente | Incluye la variante C y el consumo del puerto `obtenerAsignacion` de M5. |
+| M6 — Viajes y ciclo de vida | **Implementado (sin la variante C)** | Máquina de estados, arribo, inicio verificado por código de un solo uso, finalización, tres cancelaciones con política de cargo, historial no destructivo y eventos en tiempo real por SSE. Implementa el puerto `ServicioViajes`, con lo que M2 y M3 dejan de responder `503`. Decisiones en el ADR 8. |
 | M7 — Tarifas y pagos | Pendiente | — |
 | M8 — Notificaciones y soporte | Pendiente | — |
 | M9 — Reservas | Pendiente | — |
@@ -45,11 +45,66 @@ La planificación completa, las fases y el backlog están en [`docs/plan.md`](do
 
 ## Inicio rápido
 
+### Dos modos de ejecución
+
+El sistema corre de dos maneras, y la elección depende de qué se quiera demostrar.
+
+| | En memoria | PostgreSQL |
+|---|---|---|
+| Requiere | sólo Node.js | Node.js, Docker y Docker Compose |
+| Configuración | ninguna, ni `.env` | `.env` y migraciones aplicadas |
+| Arranque | `npm run dev:memoria` | `npm start` |
+| Los datos | se pierden al cerrar | persisten |
+| Sirve para | demostrar el flujo funcional completo | demostrar además la capa SQL |
+
+El **modo en memoria** existe porque el sistema tiene que poder ejecutarse en una máquina que
+no tenga ninguna de las tecnologías instaladas. Todos los repositorios están detrás de
+puertos y hay un adaptador en memoria de cada uno, así que la API es idéntica: los mismos
+endpoints, las mismas validaciones, los mismos códigos de error y el mismo flujo de M1 a M6.
+
+Lo que ese modo **no** demuestra, y conviene decirlo en la defensa: los índices únicos
+parciales, el `SELECT ... FOR UPDATE` del ADR 4, las transiciones condicionales en SQL y las
+migraciones. Las carreras en memoria son atómicas porque Node.js tiene un solo hilo, que es
+una garantía distinta de la del motor. Por eso las pruebas `tests/integracion/*-pg.test.js`
+existen y corren contra PostgreSQL real cuando `DATABASE_URL` está definida.
+
 ### Requisitos previos
 
-- Node.js **22 LTS**.
-- Docker y Docker Compose.
-- Git.
+- **Modo en memoria:** Node.js **22 LTS** y Git. Nada más.
+- **Modo PostgreSQL:** lo anterior, más Docker y Docker Compose.
+
+### Arranque sin ninguna tecnología externa
+
+Desde un clon limpio, sin Docker, sin PostgreSQL y sin crear un `.env`:
+
+```bash
+npm ci
+npm run dev:memoria
+```
+
+En otra terminal:
+
+```bash
+npm run demo
+```
+
+El lanzador completa sólo las variables que falten (persistencia en memoria, siembra de
+usuarios al arrancar, un secreto JWT de desarrollo y un límite de login holgado) y respeta
+cualquier valor que ya venga del `.env` o del shell. Se niega a ejecutarse con
+`NODE_ENV=production`, porque crea cuentas con contraseñas publicadas en este README.
+
+Para fijarlo en el `.env` en lugar de usar el lanzador, alcanza con tres líneas:
+
+```
+PERSISTENCIA=memoria
+SEMILLA_AL_ARRANCAR=true
+RATE_LIMIT_LOGIN_MAX=100
+```
+
+`SEMILLA_AL_ARRANCAR` es imprescindible en este modo: sin ella no hay administrador ni
+operador, porque el registro público sólo admite los roles `pasajero` y `chofer`, y entonces
+no se pueden habilitar conductores. `npm run setup` y `npm run seed` siguen siendo exclusivos
+de PostgreSQL, ya que aplican migraciones contra una base real.
 
 ### Inicio rápido automatizado
 
@@ -115,9 +170,11 @@ docker compose down -v
 | Comando | Propósito |
 |---|---|
 | `npm run dev` | Arranca el servidor en desarrollo. |
+| `npm run dev:memoria` | Arranca en memoria: sin Docker, sin PostgreSQL y sin `.env`. |
 | `npm run start` | Arranca el servidor para ejecución normal/producción. |
 | `npm run setup` | Crea el esquema y carga los datos de prueba. |
 | `npm run seed` | Recarga los datos de prueba sin reinstalar dependencias. |
+| `npm run demo` | Recorre el flujo completo contra un servidor en ejecución y narra cada paso. |
 | `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |
 | `npm run test:watch` | Ejecuta los tests en modo vigilancia. |
 | `npm run lint` | Ejecuta el linter. |
@@ -203,6 +260,51 @@ aplicación abierta. La estrategia de bloqueos, el orden de adquisición y el ri
 están en el [ADR 4](<docs/adr/ADR 4_ Resolución de la carrera de asignación.md>); los
 requisitos RF-5.1 a RF-5.9 y las carreras Q-1 a Q-3 y Q-6, en
 [`docs/trazabilidad.md`](docs/trazabilidad.md).
+
+### Módulo M6: viajes y ciclo de vida
+
+1. `POST /viajes` abre el viaje a partir de una solicitud ya asignada por M5. Lo llama el
+   conductor asignado o un operador, y es idempotente respecto de la solicitud.
+2. `POST /viajes/{id}/arribo` registra que el conductor llegó al punto de retiro.
+3. El pasajero emite el código de inicio con `POST /viajes/{id}/codigo-verificacion`. Se
+   guarda sólo su hash, así que la respuesta es la única vez que existe en claro.
+4. `POST /viajes/{id}/inicio` arranca el viaje con ese código. Cinco intentos fallidos
+   bloquean el inicio hasta que el pasajero emita uno nuevo.
+5. `POST /viajes/{id}/finalizacion` cierra el viaje con distancia y duración, y libera al
+   conductor.
+6. Hay tres cancelaciones con reglas distintas: la del pasajero puede generar cargo, la del
+   conductor devuelve la solicitud al despacho, y la de operación es la única admitida con el
+   viaje en curso.
+7. `GET /viajes/{id}/transiciones` devuelve el historial no destructivo, y
+   `GET /viajes/{id}/eventos` publica las transiciones en vivo por SSE, con recuperación por
+   `Last-Event-ID`.
+
+Al entrar en funcionamiento M6, tres operaciones que respondían `503` empiezan a funcionar sin
+cambios en su dominio: el historial de viajes del cliente (RF-2.5) y las calificaciones en
+ambos sentidos (RF-2.6 y RF-3.7).
+
+Las decisiones —estados, verificación de inicio, política de cargo, SSE y cómo se rompe el
+ciclo de dependencias entre módulos— están en el
+[ADR 8](<docs/adr/ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>), y los
+requisitos RF-6.1 a RF-6.8 en [`docs/trazabilidad.md`](docs/trazabilidad.md).
+
+### Probar la aplicación de punta a punta
+
+Con el servidor levantado y la semilla cargada:
+
+```bash
+npm run demo
+npm run demo -- --carrera 10
+```
+
+El script crea sus propios usuarios, recorre todo el flujo narrando cada paso, muestra la
+asignación única con los rechazos de los perdedores, rechaza a propósito un código incorrecto
+y se suscribe al SSE para que se vean los eventos a medida que llegan.
+
+Funciona igual en los dos modos de ejecución. En memoria los usuarios de la semilla los crea
+el propio arranque; contra PostgreSQL los carga `npm run seed`. La demo abre una sesión por
+participante, así que `RATE_LIMIT_LOGIN_MAX` tiene que ser mayor que la cantidad de
+conductores más dos; si no lo es, el script lo dice y explica qué corregir.
 
 La búsqueda geográfica, la política de retención y la estrategia de la tarea pesada están
 documentadas en [`docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md`](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>)
@@ -327,11 +429,12 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 - [ADR 5 — Búsqueda geográfica, retención y tarea pesada](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>).
 - ADR 6 — Arquitectura distribuida y operación: **aceptado, pero el archivo no está en el repositorio** (ver [`docs/adr/`](docs/adr/)).
 - [ADR 7 — Sesiones revocables y refresh rotativo](<docs/adr/ADR 7_ Sesiones revocables y refresh rotativo.md>).
+- [ADR 8 — Ciclo de vida del viaje y verificación de inicio](<docs/adr/ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>).
 - [`docs/adr/`](docs/adr/) — índice y estado de los ADR pendientes.
 
 ### Documentos requeridos por la cátedra
 
-- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 a M5.
+- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 a M6.
 - [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta, errores, idempotencia y roles.
 - [`docs/trazabilidad.md`](docs/trazabilidad.md) — requisito → operación → regla → prueba.
 - [`docs/adr/`](docs/adr/) — índice de decisiones, con alternativas descartadas.

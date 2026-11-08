@@ -278,6 +278,18 @@ export function crearRepositorioDespachoPg(pool) {
       });
     },
 
+    async reabrir({ solicitudId, buscaHasta, ahora }) {
+      const { rows } = await pool.query(
+        `UPDATE despacho.solicitudes
+            SET estado = 'buscando', conductor_usuario_id = NULL, vehiculo_id = NULL,
+                asignada_en = NULL, busca_hasta = $2, actualizado_en = $3
+          WHERE id = $1 AND estado = 'asignada'
+          RETURNING ${SOLICITUD}`,
+        [solicitudId, buscaHasta, ahora],
+      );
+      return rows[0] ? mapearSolicitud(rows[0]) : null;
+    },
+
     async vencerOfertas({ hasta }) {
       const { rows } = await pool.query(
         `UPDATE despacho.ofertas SET estado = 'vencida', respondida_en = $1

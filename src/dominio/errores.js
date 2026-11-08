@@ -3,6 +3,11 @@ export class ErrorDeDominio extends Error {
     super(mensaje);
     this.name = this.constructor.name;
     this.codigo = codigo;
+    // `message` lo hereda de Error y sirve para logs y stacks, pero el middleware HTTP y el
+    // contrato OpenAPI usan `mensaje`, que es obligatorio en el cuerpo de error. Sin esta
+    // asignación, `error.mensaje` quedaba indefinido y la clave desaparecía de la respuesta
+    // en todos los errores de dominio.
+    this.mensaje = mensaje;
     this.estadoHttp = estadoHttp;
     this.detalles = detalles;
     this.esErrorDeDominio = true;
