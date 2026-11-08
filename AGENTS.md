@@ -45,3 +45,5 @@ The system must be runnable on a machine with none of the external technologies 
 - Access tokens alone are not trusted: the auth middleware also checks the session is active and the user is not blocked.
 - `JWT_SECRET` must be at least 32 chars; `DATABASE_URL` is required when `PERSISTENCIA=postgres`.
 - If `git diff` shows entire files changed, it may be CRLF/LF churn (no `.gitattributes`); use `git diff --ignore-space-at-eol` to see real changes.
+- Zod 4 `.default(x)` returns `x` as-is when the key is missing — it does **not** run the inner schema or its `transform`. So `enum(['true','false']).transform(...).default('false')` yields the *string* `'false'`, which is truthy. Boolean env flags therefore put `.optional()` before the `transform` and use no `.default()`; reach for `.prefault()` if a validated default is ever needed. `tests/integracion/entorno.test.js` exercises each flag absent, `'true'` and `'false'`, because this only misbehaved when the variable was missing.
+- ESLint lints `.mjs` too, so the config block that supplies `globals.node` covers `**/*.js` and `**/*.mjs`; a new extension needs adding there or everything reads as undefined.

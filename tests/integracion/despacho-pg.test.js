@@ -191,11 +191,39 @@ test(`Q-1 PostgreSQL: ${CANTIDAD_CONDUCTORES} conductores aceptan y gana exactam
 
     assert.equal(ganadores.length, 1, 'debe haber exactamente un ganador');
     assert.equal(perdedores.length, CANTIDAD_CONDUCTORES - 1);
+    /**
+     * Los tres códigos son resultados correctos de la carrera, según dónde caiga el
+     * entrelazado de cada perdedor:
+     *
+     * - OFERTA_NO_VIGENTE: `asignar` pasa las ofertas hermanas a 'descartada' dentro de la
+     *   misma transacción que asigna la solicitud, así que quien lee su oferta después de ese
+     *   commit corta en la comprobación de vigencia, sin llegar a reservar en M3.
+     * - SOLICITUD_NO_DISPONIBLE: leyó su oferta todavía 'ofrecida' y perdió más adelante, en
+     *   el corte temprano o en el reclamo atómico, que devuelve null y compensa la reserva.
+     * - CONDUCTOR_NO_DISPONIBLE: perdió la reserva en M3.
+     *
+     * Sobre los adaptadores en memoria el hilo único de Node serializa la carrera y los
+     * perdedores caen siempre en SOLICITUD_NO_DISPONIBLE. Con cincuenta conexiones reales el
+     * reparto cambia, y ésa es justamente la diferencia que esta prueba existe para exponer:
+     * fijar un solo código acá sería afirmar un orden que el motor no garantiza.
+     *
+     * Lo que no se negocia son las invariantes, y están verificadas contra la base más abajo:
+     * un único ganador, una sola oferta aceptada, un solo evento de asignación, un conductor
+     * ocupado y ninguno que quede reservado.
+     */
+    const RECHAZOS_VALIDOS = [
+      'OFERTA_NO_VIGENTE', 'SOLICITUD_NO_DISPONIBLE', 'CONDUCTOR_NO_DISPONIBLE',
+    ];
     for (const perdedor of perdedores) {
       assert.equal(perdedor.estado, 409, 'el rechazo debe ser 409 y no un error genérico');
       assert.ok(
-        ['SOLICITUD_NO_DISPONIBLE', 'CONDUCTOR_NO_DISPONIBLE'].includes(perdedor.cuerpo.error.codigo),
+        RECHAZOS_VALIDOS.includes(perdedor.cuerpo.error.codigo),
         `rechazo inesperado: ${perdedor.cuerpo.error.codigo}`,
+      );
+      // El contrato exige mensaje en todo cuerpo de error, también bajo concurrencia.
+      assert.ok(
+        typeof perdedor.cuerpo.error.mensaje === 'string' && perdedor.cuerpo.error.mensaje.length > 0,
+        `el rechazo ${perdedor.cuerpo.error.codigo} viajó sin mensaje`,
       );
     }
 
