@@ -27,12 +27,40 @@ los demás módulos se incorporarán durante las siguientes fases.
 | RF-4.6 | `GET /ubicaciones/eta` | `estimarEta`: Haversine y velocidad media configurable | `tests/integracion/ubicacion.test.js`; `tests/dominio/ubicacion/valores.test.js` |
 | RF-4.7 | Todas las rutas de M4 | Posición exacta sólo al titular u operador; cercanos sin coordenadas; retención acotada; sin coordenadas en logs | `tests/seguridad/ubicacion-privacidad.test.js` |
 
+## M5 — Solicitud y despacho
+
+| Requisito | Operación OpenAPI | Regla / caso de uso | Pruebas |
+|---|---|---|---|
+| RF-5.1 | `POST /despacho/estimaciones`, `POST /despacho/solicitudes` | `estimar`, `crearSolicitud`: validación de recorrido, plazas por tipo de vehículo, una sola solicitud activa por cliente | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |
+| RF-5.2 | `POST /despacho/solicitudes/desde-reserva` | `crearSolicitudDesdeReserva`: idempotente por `reservaId`, índice único en `despacho.solicitudes` | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |
+| RF-5.3 | `POST /despacho/solicitudes/{id}/ofertas`; puerto `buscarCercanos` de M4 | `emitirOfertas`: proximidad, elegibilidad de M3, sin repetir conductores entre rondas | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |
+| RF-5.4 | `GET /despacho/ofertas/me`; tarea `vencimientos` | `procesarVencimientos`: vigencia `DESPACHO_OFERTA_TTL_MS`, vencimiento sin intervención del conductor | `tests/dominio/despacho/servicio.test.js` (vencimiento y aceptación tardía) |
+| RF-5.5 | `POST /despacho/ofertas/{ofertaId}/respuesta` | `responderOferta`: oferta propia y vigente, rechazo con nueva ronda | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |
+| RF-5.6 | `POST /despacho/ofertas/{ofertaId}/respuesta` | Reservar en M3 → reclamar con `SELECT ... FOR UPDATE` → compensar (ADR 4); índices únicos parciales | `tests/concurrencia/asignacion.test.js` (Q-1, Q-2, Q-3, Q-6) |
+| RF-5.7 | `POST /despacho/solicitudes/{id}/cancelacion` | `cancelarSolicitud`: dueño u operador, motivo obligatorio, liberación del conductor asignado | `tests/dominio/despacho/servicio.test.js`; `tests/concurrencia/asignacion.test.js` |
+| RF-5.8 | `GET /despacho/solicitudes/{id}` | `cerrarBusquedasAgotadas`: cierre como `sin_conductores` al agotar `DESPACHO_BUSQUEDA_MS` | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |
+| RF-5.9 | `GET /despacho/solicitudes/{id}/eventos` | `registrarEvento` en cada transición de búsqueda, oferta, rechazo, vencimiento, aceptación y cancelación | `tests/dominio/despacho/servicio.test.js` (secuencia completa) |
+
+### Carreras del enunciado original cubiertas por M5
+
+| ID | Escenario | Prueba |
+|---|---|---|
+| Q-1 | 50 conductores aceptan la misma solicitud | `tests/concurrencia/asignacion.test.js` |
+| Q-2 | Cancelación concurrente con la aceptación | `tests/concurrencia/asignacion.test.js` (carrera y ambos órdenes deterministas) |
+| Q-3 | Conductor con viaje activo que intenta aceptar otro | `tests/concurrencia/asignacion.test.js` |
+| Q-6 | Misma `Idempotency-Key` sobre la aceptación; dos solicitudes simultáneas del mismo cliente | `tests/concurrencia/asignacion.test.js` |
+
 ## Límite de evidencia
 
 - Las pruebas en memoria y HTTP no sustituyen a las pruebas PostgreSQL. Estas últimas
   requieren `DATABASE_URL` y quedan disponibles en `tests/integracion/*-pg.test.js`.
-- La carrera de **asignación de viaje** (50 aceptaciones de choferes diferentes sobre
-  una misma solicitud) corresponde a M5 y todavía no está implementada.
+  **M5 todavía no tiene su variante `-pg`**: la carrera Q-1 está demostrada sobre los
+  adaptadores en memoria, cuya atomicidad se apoya en el modelo de un solo hilo de Node.js,
+  y no sobre el `SELECT ... FOR UPDATE` real. Es la brecha de evidencia más importante del
+  módulo y debe cerrarse antes de la defensa.
+- Con adaptadores en memoria la carrera Q-2 se resuelve siempre a favor de la cancelación,
+  porque el camino de aceptación atraviesa más puntos de espera. Los invariantes se verifican
+  igual, y los dos órdenes posibles se cubren además con pruebas deterministas.
 - La carrera del **último asiento compartido** pertenece a la variante C/M6, pendiente.
 - La **tarea pesada** (500 choferes, una posición cada 2 segundos) se mide en la Fase 2
   con la versión ingenua ya implementada; la versión final depende de esas mediciones (ADR 5).

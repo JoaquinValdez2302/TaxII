@@ -35,8 +35,8 @@ El repositorio se construye por incrementos. Estado actual:
 | M2 — Clientes | **Implementado** | Perfil, estado de cuenta, direcciones frecuentes, preferencias, historial y calificaciones. Historial/calificaciones usan el puerto `ServicioViajes`; el adaptador real responde `503` hasta integrar M6. |
 | M3 — Conductores y vehículos | **Implementado (integración con M6 pendiente)** | Perfil, autos/motos, documentos con vencimientos, habilitaciones auditadas, disponibilidad, reserva/ocupación atómicas y calificaciones de clientes. La calificación real responde `503` hasta integrar M6. |
 | M4 — Ubicación y disponibilidad | **Implementado** | Ingesta de posiciones (geohash + TTL), conductores cercanos como puerto interno de M5, ETA y geocodificación simulada, privacidad de coordenadas y retención del historial. Decisión en el ADR 5. |
-| M5 — Solicitud y despacho | Pendiente | Incluye la variante C. |
-| M6 — Viajes y ciclo de vida | Pendiente | — |
+| M5 — Solicitud y despacho | **Implementado (sin la variante C)** | Estimación, solicitud inmediata y desde reserva, candidatos, ofertas con vencimiento, asignación única, cancelación, cierre por falta de conductores y bitácora. Estrategia de la carrera en el ADR 4. La variante C de viajes compartidos se construye sobre M6. |
+| M6 — Viajes y ciclo de vida | Pendiente | Incluye la variante C y el consumo del puerto `obtenerAsignacion` de M5. |
 | M7 — Tarifas y pagos | Pendiente | — |
 | M8 — Notificaciones y soporte | Pendiente | — |
 | M9 — Reservas | Pendiente | — |
@@ -118,7 +118,7 @@ docker compose down -v
 | `npm run start` | Arranca el servidor para ejecución normal/producción. |
 | `npm run setup` | Crea el esquema y carga los datos de prueba. |
 | `npm run seed` | Recarga los datos de prueba sin reinstalar dependencias. |
-| `npm test` | Ejecuta tests de dominio, integración y seguridad. La suite de concurrencia se incorpora con M5/M6. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |
+| `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |
 | `npm run test:watch` | Ejecuta los tests en modo vigilancia. |
 | `npm run lint` | Ejecuta el linter. |
 
@@ -183,6 +183,26 @@ Los endpoints, ejemplos y requisitos RF-3.1 a RF-3.7 están documentados en
    geohash + Haversine, filtrados por TTL y elegibilidad de M3, **sin coordenadas**.
 5. `GET /ubicaciones/eta` estima distancia y duración; `POST /ubicaciones/geocodificar`
    resuelve direcciones con el proveedor simulado determinista.
+
+### Módulo M5: solicitud y despacho
+
+1. El pasajero estima el recorrido con `POST /despacho/estimaciones` (opcional).
+2. `POST /despacho/solicitudes` crea la solicitud en estado `buscando` y emite de inmediato
+   ofertas a los conductores cercanos elegibles. Un cliente no puede tener dos solicitudes
+   activas a la vez.
+3. El conductor consulta `GET /despacho/ofertas/me` y responde con
+   `POST /despacho/ofertas/{ofertaId}/respuesta`. Ante aceptaciones concurrentes, exactamente
+   uno queda asignado y el resto recibe `409` sin perder su turno.
+4. El cliente o un operador pueden cancelar con `POST /despacho/solicitudes/{id}/cancelacion`
+   mientras el viaje no haya comenzado; el conductor asignado se libera.
+5. Si la ventana de búsqueda se agota sin candidatos, la solicitud pasa a `sin_conductores`.
+6. `GET /despacho/solicitudes/{id}/eventos` devuelve la bitácora completa del despacho.
+
+Las ofertas vencen por una tarea periódica, con independencia de que el conductor tenga la
+aplicación abierta. La estrategia de bloqueos, el orden de adquisición y el riesgo residual
+están en el [ADR 4](<docs/adr/ADR 4_ Resolución de la carrera de asignación.md>); los
+requisitos RF-5.1 a RF-5.9 y las carreras Q-1 a Q-3 y Q-6, en
+[`docs/trazabilidad.md`](docs/trazabilidad.md).
 
 La búsqueda geográfica, la política de retención y la estrategia de la tarea pesada están
 documentadas en [`docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md`](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>)
@@ -303,17 +323,18 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 - [ADR 1 — Adopción de ESM](<docs/ADR 1_ Adopción de ECMAScript Modules (ESM) como sistema de módulos.pdf>).
 - [ADR 2 — PostgreSQL y SQL directo](<docs/ADR 2_ Estrategia de persistencia y acceso a datos con SQL puro sobre PostgreSQL.pdf>).
 - [ADR 3 — JWT y autorización por recurso](<docs/ADR 3_ Estrategia de autenticación con JWT y verificación de autorización por recurso.pdf>).
+- [ADR 4 — Resolución de la carrera de asignación](<docs/adr/ADR 4_ Resolución de la carrera de asignación.md>).
 - [ADR 5 — Búsqueda geográfica, retención y tarea pesada](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>).
-- [ADR 6 — Arquitectura distribuida y operación](<docs/adr/ADR 6_ Arquitectura distribuida del sistema.md>).
+- ADR 6 — Arquitectura distribuida y operación: **aceptado, pero el archivo no está en el repositorio** (ver [`docs/adr/`](docs/adr/)).
 - [ADR 7 — Sesiones revocables y refresh rotativo](<docs/adr/ADR 7_ Sesiones revocables y refresh rotativo.md>).
 - [`docs/adr/`](docs/adr/) — índice y estado de los ADR pendientes.
 
 ### Documentos requeridos por la cátedra
 
-- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 a M4.
+- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 a M5.
 - [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta, errores, idempotencia y roles.
 - [`docs/trazabilidad.md`](docs/trazabilidad.md) — requisito → operación → regla → prueba.
-- [`docs/adr/`](docs/adr/) — ADR 4 y las decisiones adicionales, con alternativas descartadas.
+- [`docs/adr/`](docs/adr/) — índice de decisiones, con alternativas descartadas.
 - [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.
 - [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado y respuestas a hallazgos.
 - [`docs/modelo.md`](docs/modelo.md) — entidades, invariantes, estados y diagrama del dominio.

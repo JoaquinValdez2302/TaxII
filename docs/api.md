@@ -630,6 +630,144 @@ devuelve `400`; un proveedor real se sustituirá detrás del mismo puerto en TP2
 | `GET /ubicaciones/cercanos` (HTTP) | ❌ | ❌ | ✅ | ✅ |
 | `GET /ubicaciones/eta`, `POST /ubicaciones/geocodificar` | ✅ | ✅ | ✅ | ✅ |
 
+## Módulo M5: Solicitud y despacho
+
+M5 es propietario de las solicitudes de viaje, las ofertas y la bitácora de despacho
+(esquema `despacho`). Consume a M3 por los puertos `evaluarCandidato`, `reservar`, `ocupar`,
+`liberarReserva` y `liberar`, y a M4 por `buscarCercanos` y `estimarRuta`. El orden de
+adquisición de recursos y la justificación de la asignación única están en el
+[ADR 4](<adr/ADR 4_ Resolución de la carrera de asignación.md>).
+
+Estados de una solicitud: `buscando` → `asignada`, o bien `cancelada` o `sin_conductores`.
+Los tres últimos son terminales dentro de M5; la continuación del viaje corresponde a M6.
+
+### Estimación previa
+
+`POST /despacho/estimaciones`, cualquier usuario autenticado:
+
+```json
+{ "origen": { "latitud": -34.6037, "longitud": -58.3816 },
+  "destino": { "latitud": -34.5889, "longitud": -58.3930 } }
+```
+
+Responde `200 { "origen", "destino", "estimacion": { "distanciaMetros", "duracionSegundos" } }`.
+Usa la misma función que la solicitud, de modo que lo estimado y lo registrado coinciden.
+No crea ningún recurso. Un recorrido menor a 50 metros devuelve `400`.
+
+### Solicitud de viaje
+
+`POST /despacho/solicitudes`, sólo pasajeros, admite `Idempotency-Key`:
+
+```json
+{ "origen": { "latitud": -34.6037, "longitud": -58.3816, "direccion": "Av. de Mayo 1370" },
+  "destino": { "latitud": -34.5889, "longitud": -58.3930 },
+  "tipoVehiculo": "auto",
+  "plazas": 2,
+  "accesible": false }
+```
+
+Responde `201 { "solicitud", "ofertasEmitidas" }`. La solicitud nace en `buscando` y el
+sistema emite de inmediato la primera ronda de ofertas a los conductores cercanos elegibles.
+`ofertasEmitidas` puede ser `0` sin que eso sea un error: la búsqueda sigue abierta hasta
+`buscaHasta` y las rondas posteriores las dispara la tarea de vencimientos.
+
+`tipoVehiculo` es opcional; si se omite, cualquier tipo habilitado sirve. Una moto no admite
+más de una plaza. El cliente no puede tener dos solicitudes activas: la segunda recibe
+`409 SOLICITUD_ACTIVA`, y esa restricción también está declarada como índice único parcial en
+el esquema, de modo que dos peticiones simultáneas tampoco la burlan.
+
+### Activación desde una reserva
+
+`POST /despacho/solicitudes/desde-reserva`, sólo operadores y administradores. Agrega
+`reservaId` y `clienteUsuarioId` al cuerpo anterior. Es el punto de entrada que usará M9
+(RF-9.9). Es idempotente respecto de `reservaId`: repetir la activación devuelve la misma
+solicitud con `reutilizada: true` y nunca crea una segunda (RF-9.10).
+
+### Ofertas del conductor
+
+`GET /despacho/ofertas/me`, sólo choferes. Devuelve `200 { "ofertas": [...] }` con las ofertas
+en estado `ofrecida` que todavía no vencieron. Cada oferta incluye `distanciaMetros`,
+`etaSegundos` y `venceEn`, nunca las coordenadas del cliente.
+
+`POST /despacho/ofertas/{ofertaId}/respuesta`, sólo el conductor dueño de la oferta, admite
+`Idempotency-Key`:
+
+```json
+{ "decision": "aceptada" }
+```
+
+Con `"aceptada"` responde `200 { "oferta", "solicitud" }` y la solicitud queda `asignada`.
+Con `"rechazada"` responde `200 { "oferta", "solicitud": null }` y dispara una nueva ronda
+hacia otros conductores.
+
+Errores posibles:
+
+| Código | Estado | Cuándo |
+|---|---:|---|
+| `OFERTA_NO_ENCONTRADA` | 404 | La oferta no existe |
+| `OFERTA_AJENA` | 403 | La oferta pertenece a otro conductor |
+| `OFERTA_NO_VIGENTE` | 409 | Ya fue respondida, descartada o vencida |
+| `OFERTA_VENCIDA` | 409 | Venció antes de que llegara la respuesta |
+| `CONDUCTOR_NO_DISPONIBLE` | 409 | El conductor no está disponible: ya tiene un viaje activo, perdió la habilitación o su documentación venció |
+| `SOLICITUD_NO_DISPONIBLE` | 409 | Otro conductor ganó la asignación, o el cliente canceló |
+
+Perder la carrera **no** saca al conductor de turno: la reserva se deshace con
+`liberarReserva` y vuelve a `disponible`, listo para la siguiente oferta.
+
+### Cancelación
+
+`POST /despacho/solicitudes/{solicitudId}/cancelacion`, el cliente dueño o un operador,
+admite `Idempotency-Key`:
+
+```json
+{ "motivo": "Conseguí otro transporte" }
+```
+
+Responde `200 { "solicitud" }` con la solicitud en `cancelada`. Si ya había un conductor
+asignado, se lo libera y queda `no_disponible` hasta que vuelva a anunciarse, igual que al
+terminar un viaje. Una solicitud ya cerrada responde `409 SOLICITUD_NO_CANCELABLE`, y una
+ajena, `403 SOLICITUD_AJENA`.
+
+### Consulta y bitácora
+
+- `GET /despacho/solicitudes/{solicitudId}`: el cliente, el conductor asignado y la operación.
+- `GET /despacho/solicitudes/me`: las últimas veinte solicitudes del cliente.
+- `GET /despacho/clientes/{usuarioId}/solicitudes`: lo mismo, para la operación.
+- `GET /despacho/solicitudes/{solicitudId}/eventos`: bitácora de despacho (RF-5.9), con los
+  tipos `solicitud_creada`, `busqueda_iniciada`, `oferta_emitida`, `oferta_aceptada`,
+  `oferta_rechazada`, `oferta_vencida`, `solicitud_asignada`, `solicitud_cancelada` y
+  `busqueda_agotada`.
+- `POST /despacho/solicitudes/{solicitudId}/ofertas`: fuerza una nueva ronda; sólo operación,
+  y sólo sobre solicitudes que siguen en `buscando`.
+
+### Vencimientos y cierre de la búsqueda
+
+Una tarea periódica (`src/infra/despacho/vencimientos.js`, cada
+`DESPACHO_VENCIMIENTOS_INTERVALO_MS`) hace tres cosas, con independencia de que el conductor
+tenga la aplicación abierta:
+
+1. Vence las ofertas cuyo `venceEn` ya pasó (RF-5.4).
+2. Cierra como `sin_conductores` las solicitudes cuyo `buscaHasta` se agotó (RF-5.8).
+3. Vuelve a ofertar a las solicitudes que siguen buscando y se quedaron sin ofertas vigentes.
+
+### Roles y permisos de M5
+
+| Operación | Pasajero | Chofer | Operador | Administrador |
+|---|---:|---:|---:|---:|
+| `POST /despacho/estimaciones` | ✅ | ✅ | ✅ | ✅ |
+| `POST /despacho/solicitudes` | ✅ | ❌ | ❌ | ❌ |
+| `GET /despacho/solicitudes/me` | ✅ | ❌ | ❌ | ❌ |
+| `POST /despacho/solicitudes/desde-reserva` | ❌ | ❌ | ✅ | ✅ |
+| `GET /despacho/ofertas/me` | ❌ | ✅ | ❌ | ❌ |
+| `POST /despacho/ofertas/{id}/respuesta` | ❌ | ✅ | ❌ | ❌ |
+| `POST /despacho/solicitudes/{id}/cancelacion` | ✅ (propia) | ❌ | ✅ | ✅ |
+| `GET /despacho/solicitudes/{id}` y `/eventos` | ✅ (propia) | ✅ (asignada) | ✅ | ✅ |
+| `POST /despacho/solicitudes/{id}/ofertas` | ❌ | ❌ | ✅ | ✅ |
+| `GET /despacho/clientes/{usuarioId}/solicitudes` | ❌ | ❌ | ✅ | ✅ |
+
+El rol nunca alcanza por sí solo: la pertenencia al recurso se verifica siempre contra el
+identificador del actor autenticado, nunca contra un dato del cuerpo o de la URL.
+
 ## Variables relevantes
 
 | Variable | Uso |
@@ -647,3 +785,8 @@ devuelve `400`; un proveedor real se sustituirá detrás del mismo puerto en TP2
 | `GEOHASH_PRECISION` | Precisión de la celda geohash (por defecto 6) |
 | `ETA_VELOCIDAD_PROMEDIO_KMH` | Velocidad media para estimar ETA (por defecto 25) |
 | `MAPAS_ADAPTADOR` | Proveedor de mapas: `haversine` o `falso` (por defecto `haversine`) |
+| `DESPACHO_OFERTA_TTL_MS` | Vigencia de cada oferta de viaje (por defecto 30000) |
+| `DESPACHO_BUSQUEDA_MS` | Ventana total de búsqueda antes de cerrar por falta de conductores (por defecto 180000) |
+| `DESPACHO_OFERTAS_SIMULTANEAS` | Ofertas vigentes por ronda (por defecto 3) |
+| `DESPACHO_RADIO_BUSQUEDA_M` | Radio de búsqueda del despacho; si se omite usa `UBICACION_RADIO_BUSQUEDA_M` |
+| `DESPACHO_VENCIMIENTOS_INTERVALO_MS` | Frecuencia de la tarea de vencimientos (por defecto 5000) |

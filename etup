@@ -1,0 +1,1086 @@
+warning: in the working copy of 'docs/api.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'openapi.yaml', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/.env.example b/.env.example[m
+[1mindex 758994b..8724f35 100644[m
+[1m--- a/.env.example[m
+[1m+++ b/.env.example[m
+[36m@@ -24,3 +24,7 @@[m [mUBICACION_RETENCION_DIAS=7[m
+ GEOHASH_PRECISION=6[m
+ ETA_VELOCIDAD_PROMEDIO_KMH=25[m
+ MAPAS_ADAPTADOR=haversine[m
+[32m+[m[32mDESPACHO_OFERTA_TTL_MS=30000[m
+[32m+[m[32mDESPACHO_BUSQUEDA_MS=180000[m
+[32m+[m[32mDESPACHO_OFERTAS_SIMULTANEAS=3[m
+[32m+[m[32mDESPACHO_VENCIMIENTOS_INTERVALO_MS=5000[m
+[1mdiff --git a/AGENTS.md b/AGENTS.md[m
+[1mindex 7969b9b..3373a06 100644[m
+[1m--- a/AGENTS.md[m
+[1m+++ b/AGENTS.md[m
+[36m@@ -22,7 +22,9 @@[m [mCI order is `npm ci` → `npm run lint` → `npm run setup` → `npm test` → `[m
+ - `src/config/entorno.js` — Zod-validated env; `cargarEntorno()` loads `.env` itself via `process.loadEnvFile`.[m
+ - `src/servidor.js` — startup and graceful shutdown; `src/setup.js`, `migrate.js`, `seed.js` are CLI entrypoints.[m
+ [m
+[31m-When adding a module, follow the target layout and boundaries in `docs/plan.md` (section 5). M1 identity and M2 clients are implemented; M3–M9 are pending. API contract: `openapi.yaml` and `docs/api.md`.[m
+[32m+[m[32mWhen adding a module, follow the target layout and boundaries in `docs/plan.md` (section 5). M1 identity, M2 clients, M3 drivers, M4 location and M5 dispatch are implemented; M6–M9 and the shared-rides variant are pending. API contract: `openapi.yaml` and `docs/api.md`.[m
+[32m+[m
+[32m+[m[32mCross-module calls go through ports only — never a direct query against another module's schema. M5 reaches M3 via `evaluarCandidato` / `reservar` / `ocupar` / `liberarReserva` / `liberar`, and M4 via `buscarCercanos` / `estimarRuta`. Assignment races follow the order fixed in `docs/adr/ADR 4`: reserve the driver in M3, claim the request in M5 with `SELECT ... FOR UPDATE`, then compensate with `liberarReserva` (returns the driver to `disponible`) — not `liberar` (takes them off duty; that one is for ending a trip). Never introduce the reverse order.[m
+ [m
+ ## Database[m
+ [m
+[1mdiff --git a/README.md b/README.md[m
+[1mindex 01dc9c7..1f08f3c 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -35,8 +35,8 @@[m [mEl repositorio se construye por incrementos. Estado actual:[m
+ | M2 — Clientes | **Implementado** | Perfil, estado de cuenta, direcciones frecuentes, preferencias, historial y calificaciones. Historial/calificaciones usan el puerto `ServicioViajes`; el adaptador real responde `503` hasta integrar M6. |[m
+ | M3 — Conductores y vehículos | **Implementado (integración con M6 pendiente)** | Perfil, autos/motos, documentos con vencimientos, habilitaciones auditadas, disponibilidad, reserva/ocupación atómicas y calificaciones de clientes. La calificación real responde `503` hasta integrar M6. |[m
+ | M4 — Ubicación y disponibilidad | **Implementado** | Ingesta de posiciones (geohash + TTL), conductores cercanos como puerto interno de M5, ETA y geocodificación simulada, privacidad de coordenadas y retención del historial. Decisión en el ADR 5. |[m
+[31m-| M5 — Solicitud y despacho | Pendiente | Incluye la variante C. |[m
+[31m-| M6 — Viajes y ciclo de vida | Pendiente | — |[m
+[32m+[m[32m| M5 — Solicitud y despacho | **Implementado (sin la variante C)** | Estimación, solicitud inmediata y desde reserva, candidatos, ofertas con vencimiento, asignación única, cancelación, cierre por falta de conductores y bitácora. Estrategia de la carrera en el ADR 4. La variante C de viajes compartidos se construye sobre M6. |[m
+[32m+[m[32m| M6 — Viajes y ciclo de vida | Pendiente | Incluye la variante C y el consumo del puerto `obtenerAsignacion` de M5. |[m
+ | M7 — Tarifas y pagos | Pendiente | — |[m
+ | M8 — Notificaciones y soporte | Pendiente | — |[m
+ | M9 — Reservas | Pendiente | — |[m
+[36m@@ -118,7 +118,7 @@[m [mdocker compose down -v[m
+ | `npm run start` | Arranca el servidor para ejecución normal/producción. |[m
+ | `npm run setup` | Crea el esquema y carga los datos de prueba. |[m
+ | `npm run seed` | Recarga los datos de prueba sin reinstalar dependencias. |[m
+[31m-| `npm test` | Ejecuta tests de dominio, integración y seguridad. La suite de concurrencia se incorpora con M5/M6. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |[m
+[32m+[m[32m| `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |[m
+ | `npm run test:watch` | Ejecuta los tests en modo vigilancia. |[m
+ | `npm run lint` | Ejecuta el linter. |[m
+ [m
+[36m@@ -184,6 +184,26 @@[m [mLos endpoints, ejemplos y requisitos RF-3.1 a RF-3.7 están documentados en[m
+ 5. `GET /ubicaciones/eta` estima distancia y duración; `POST /ubicaciones/geocodificar`[m
+    resuelve direcciones con el proveedor simulado determinista.[m
+ [m
+[32m+[m[32m### Módulo M5: solicitud y despacho[m
+[32m+[m
+[32m+[m[32m1. El pasajero estima el recorrido con `POST /despacho/estimaciones` (opcional).[m
+[32m+[m[32m2. `POST /despacho/solicitudes` crea la solicitud en estado `buscando` y emite de inmediato[m
+[32m+[m[32m   ofertas a los conductores cercanos elegibles. Un cliente no puede tener dos solicitudes[m
+[32m+[m[32m   activas a la vez.[m
+[32m+[m[32m3. El conductor consulta `GET /despacho/ofertas/me` y responde con[m
+[32m+[m[32m   `POST /despacho/ofertas/{ofertaId}/respuesta`. Ante aceptaciones concurrentes, exactamente[m
+[32m+[m[32m   uno queda asignado y el resto recibe `409` sin perder su turno.[m
+[32m+[m[32m4. El cliente o un operador pueden cancelar con `POST /despacho/solicitudes/{id}/cancelacion`[m
+[32m+[m[32m   mientras el viaje no haya comenzado; el conductor asignado se libera.[m
+[32m+[m[32m5. Si la ventana de búsqueda se agota sin candidatos, la solicitud pasa a `sin_conductores`.[m
+[32m+[m[32m6. `GET /despacho/solicitudes/{id}/eventos` devuelve la bitácora completa del despacho.[m
+[32m+[m
+[32m+[m[32mLas ofertas vencen por una tarea periódica, con independencia de que el conductor tenga la[m
+[32m+[m[32maplicación abierta. La estrategia de bloqueos, el orden de adquisición y el riesgo residual[m
+[32m+[m[32mestán en el [ADR 4](<docs/adr/ADR 4_ Resolución de la carrera de asignación.md>); los[m
+[32m+[m[32mrequisitos RF-5.1 a RF-5.9 y las carreras Q-1 a Q-3 y Q-6, en[m
+[32m+[m[32m[`docs/trazabilidad.md`](docs/trazabilidad.md).[m
+[32m+[m
+ La búsqueda geográfica, la política de retención y la estrategia de la tarea pesada están[m
+ documentadas en [`docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md`](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>)[m
+ y los requisitos RF-4.1 a RF-4.7 en [`docs/trazabilidad.md`](docs/trazabilidad.md).[m
+[36m@@ -303,17 +323,18 @@[m [mLa estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,[m
+ - [ADR 1 — Adopción de ESM](<docs/ADR 1_ Adopción de ECMAScript Modules (ESM) como sistema de módulos.pdf>).[m
+ - [ADR 2 — PostgreSQL y SQL directo](<docs/ADR 2_ Estrategia de persistencia y acceso a datos con SQL puro sobre PostgreSQL.pdf>).[m
+ - [ADR 3 — JWT y autorización por recurso](<docs/ADR 3_ Estrategia de autenticación con JWT y verificación de autorización por recurso.pdf>).[m
+[32m+[m[32m- [ADR 4 — Resolución de la carrera de asignación](<docs/adr/ADR 4_ Resolución de la carrera de asignación.md>).[m
+ - [ADR 5 — Búsqueda geográfica, retención y tarea pesada](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>).[m
+[31m-- [ADR 6 — Arquitectura distribuida y operación](<docs/adr/ADR 6_ Arquitectura distribuida del sistema.md>).[m
+[32m+[m[32m- ADR 6 — Arquitectura distribuida y operación: **aceptado, pero el archivo no está en el repositorio** (ver [`docs/adr/`](docs/adr/)).[m
+ - [ADR 7 — Sesiones revocables y refresh rotativo](<docs/adr/ADR 7_ Sesiones revocables y refresh rotativo.md>).[m
+ - [`docs/adr/`](docs/adr/) — índice y estado de los ADR pendientes.[m
+ [m
+ ### Documentos requeridos por la cátedra[m
+ [m
+[31m-- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 a M4.[m
+[32m+[m[32m- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 a M5.[m
+ - [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta, errores, idempotencia y roles.[m
+ - [`docs/trazabilidad.md`](docs/trazabilidad.md) — requisito → operación → regla → prueba.[m
+[31m-- [`docs/adr/`](docs/adr/) — ADR 4 y las decisiones adicionales, con alternativas descartadas.[m
+[32m+[m[32m- [`docs/adr/`](docs/adr/) — índice de decisiones, con alternativas descartadas.[m
+ - [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.[m
+ - [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado y respuestas a hallazgos.[m
+ - [`docs/modelo.md`](docs/modelo.md) — entidades, invariantes, estados y diagrama del dominio.[m
+[1mdiff --git a/docs/adr/README.md b/docs/adr/README.md[m
+[1mindex 5fd24e8..6954adc 100644[m
+[1m--- a/docs/adr/README.md[m
+[1m+++ b/docs/adr/README.md[m
+[36m@@ -13,15 +13,20 @@[m [mLos ADR 1 a 3 están aceptados y se conservan en PDF en `docs/`:[m
+ | 1 | Sistema de módulos: ESM | Aceptado |[m
+ | 2 | Persistencia: PostgreSQL + SQL puro | Aceptado |[m
+ | 3 | Autenticación JWT y autorización por recurso | Aceptado |[m
+[31m-| 4 | Resolución de la carrera de asignación | Pendiente (M5/M6) |[m
+[32m+[m[32m| 4 | [Resolución de la carrera de asignación](<ADR 4_ Resolución de la carrera de asignación.md>) | Aceptado |[m
+ | 5 | [Búsqueda geográfica, retención y tarea pesada](<ADR 5_ Búsqueda geográfica, retención y tarea pesada.pdf>) | Aceptado |[m
+[31m-| 6 | [Arquitectura distribuida, monolito modular y operación](<ADR 6_ Arquitectura distribuida del sistema.pdf>) | Aceptado |[m
+[32m+[m[32m| 6 | Arquitectura distribuida, monolito modular y operación | Aceptado — **archivo faltante en el repositorio** |[m
+ | 7 | [Sesiones revocables y refresh rotativo](<ADR 7_ Sesiones revocables y refresh rotativo.pdf>) | Aceptado |[m
+ [m
+[31m-Los ADR 5, 6 y 7 tienen fuente Markdown y versión PDF en este directorio:[m
+[31m-[ADR 5](<ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>),[m
+[31m-[ADR 6](<ADR 6_ Arquitectura distribuida del sistema.md>) y[m
+[32m+[m[32mLos ADR 4, 5 y 7 tienen fuente Markdown en este directorio; 5 y 7 además tienen PDF:[m
+[32m+[m[32m[ADR 4](<ADR 4_ Resolución de la carrera de asignación.md>),[m
+[32m+[m[32m[ADR 5](<ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>) y[m
+ [ADR 7](<ADR 7_ Sesiones revocables y refresh rotativo.md>).[m
+ [m
+[31m-El ADR 4 se escribe antes de implementar la decisión que documenta, según lo acordado en[m
+[32m+[m[32mEl ADR 4 se escribió antes de implementar M5, según lo acordado en[m
+ [`docs/plan.md`](../plan.md).[m
+[32m+[m
+[32m+[m[32m> **Pendiente:** el ADR 6 figura como aceptado pero su archivo no está en el repositorio;[m
+[32m+[m[32m> los enlaces de la tabla y del `README.md` principal apuntan a un documento inexistente.[m
+[32m+[m[32m> Hay que recuperarlo o volver a redactarlo: sin él quedan cinco ADR y el checklist de[m
+[32m+[m[32m> entrega exige al menos seis.[m
+[1mdiff --git a/docs/api.md b/docs/api.md[m
+[1mindex 02fd610..a6cb721 100644[m
+[1m--- a/docs/api.md[m
+[1m+++ b/docs/api.md[m
+[36m@@ -630,6 +630,144 @@[m [mdevuelve `400`; un proveedor real se sustituirá detrás del mismo puerto en TP2[m
+ | `GET /ubicaciones/cercanos` (HTTP) | ❌ | ❌ | ✅ | ✅ |[m
+ | `GET /ubicaciones/eta`, `POST /ubicaciones/geocodificar` | ✅ | ✅ | ✅ | ✅ |[m
+ [m
+[32m+[m[32m## Módulo M5: Solicitud y despacho[m
+[32m+[m
+[32m+[m[32mM5 es propietario de las solicitudes de viaje, las ofertas y la bitácora de despacho[m
+[32m+[m[32m(esquema `despacho`). Consume a M3 por los puertos `evaluarCandidato`, `reservar`, `ocupar`,[m
+[32m+[m[32m`liberarReserva` y `liberar`, y a M4 por `buscarCercanos` y `estimarRuta`. El orden de[m
+[32m+[m[32madquisición de recursos y la justificación de la asignación única están en el[m
+[32m+[m[32m[ADR 4](<adr/ADR 4_ Resolución de la carrera de asignación.md>).[m
+[32m+[m
+[32m+[m[32mEstados de una solicitud: `buscando` → `asignada`, o bien `cancelada` o `sin_conductores`.[m
+[32m+[m[32mLos tres últimos son terminales dentro de M5; la continuación del viaje corresponde a M6.[m
+[32m+[m
+[32m+[m[32m### Estimación previa[m
+[32m+[m
+[32m+[m[32m`POST /despacho/estimaciones`, cualquier usuario autenticado:[m
+[32m+[m
+[32m+[m[32m```json[m
+[32m+[m[32m{ "origen": { "latitud": -34.6037, "longitud": -58.3816 },[m
+[32m+[m[32m  "destino": { "latitud": -34.5889, "longitud": -58.3930 } }[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mResponde `200 { "origen", "destino", "estimacion": { "distanciaMetros", "duracionSegundos" } }`.[m
+[32m+[m[32mUsa la misma función que la solicitud, de modo que lo estimado y lo registrado coinciden.[m
+[32m+[m[32mNo crea ningún recurso. Un recorrido menor a 50 metros devuelve `400`.[m
+[32m+[m
+[32m+[m[32m### Solicitud de viaje[m
+[32m+[m
+[32m+[m[32m`POST /despacho/solicitudes`, sólo pasajeros, admite `Idempotency-Key`:[m
+[32m+[m
+[32m+[m[32m```json[m
+[32m+[m[32m{ "origen": { "latitud": -34.6037, "longitud": -58.3816, "direccion": "Av. de Mayo 1370" },[m
+[32m+[m[32m  "destino": { "latitud": -34.5889, "longitud": -58.3930 },[m
+[32m+[m[32m  "tipoVehiculo": "auto",[m
+[32m+[m[32m  "plazas": 2,[m
+[32m+[m[32m  "accesible": false }[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mResponde `201 { "solicitud", "ofertasEmitidas" }`. La solicitud nace en `buscando` y el[m
+[32m+[m[32msistema emite de inmediato la primera ronda de ofertas a los conductores cercanos elegibles.[m
+[32m+[m[32m`ofertasEmitidas` puede ser `0` sin que eso sea un error: la búsqueda sigue abierta hasta[m
+[32m+[m[32m`buscaHasta` y las rondas posteriores las dispara la tarea de vencimientos.[m
+[32m+[m
+[32m+[m[32m`tipoVehiculo` es opcional; si se omite, cualquier tipo habilitado sirve. Una moto no admite[m
+[32m+[m[32mmás de una plaza. El cliente no puede tener dos solicitudes activas: la segunda recibe[m
+[32m+[m[32m`409 SOLICITUD_ACTIVA`, y esa restricción también está declarada como índice único parcial en[m
+[32m+[m[32mel esquema, de modo que dos peticiones simultáneas tampoco la burlan.[m
+[32m+[m
+[32m+[m[32m### Activación desde una reserva[m
+[32m+[m
+[32m+[m[32m`POST /despacho/solicitudes/desde-reserva`, sólo operadores y administradores. Agrega[m
+[32m+[m[32m`reservaId` y `clienteUsuarioId` al cuerpo anterior. Es el punto de entrada que usará M9[m
+[32m+[m[32m(RF-9.9). Es idempotente respecto de `reservaId`: repetir la activación devuelve la misma[m
+[32m+[m[32msolicitud con `reutilizada: true` y nunca crea una segunda (RF-9.10).[m
+[32m+[m
+[32m+[m[32m### Ofertas del conductor[m
+[32m+[m
+[32m+[m[32m`GET /despacho/ofertas/me`, sólo choferes. Devuelve `200 { "ofertas": [...] }` con las ofertas[m
+[32m+[m[32men estado `ofrecida` que todavía no vencieron. Cada oferta incluye `distanciaMetros`,[m
+[32m+[m[32m`etaSegundos` y `venceEn`, nunca las coordenadas del cliente.[m
+[32m+[m
+[32m+[m[32m`POST /despacho/ofertas/{ofertaId}/respuesta`, sólo el conductor dueño de la oferta, admite[m
+[32m+[m[32m`Idempotency-Key`:[m
+[32m+[m
+[32m+[m[32m```json[m
+[32m+[m[32m{ "decision": "aceptada" }[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mCon `"aceptada"` responde `200 { "oferta", "solicitud" }` y la solicitud queda `asignada`.[m
+[32m+[m[32mCon `"rechazada"` responde `200 { "oferta", "solicitud": null }` y dispara una nueva ronda[m
+[32m+[m[32mhacia otros conductores.[m
+[32m+[m
+[32m+[m[32mErrores posibles:[m
+[32m+[m
+[32m+[m[32m| Código | Estado | Cuándo |[m
+[32m+[m[32m|---|---:|---|[m
+[32m+[m[32m| `OFERTA_NO_ENCONTRADA` | 404 | La oferta no existe |[m
+[32m+[m[32m| `OFERTA_AJENA` | 403 | La oferta pertenece a otro conductor |[m
+[32m+[m[32m| `OFERTA_NO_VIGENTE` | 409 | Ya fue respondida, descartada o vencida |[m
+[32m+[m[32m| `OFERTA_VENCIDA` | 409 | Venció antes de que llegara la respuesta |[m
+[32m+[m[32m| `CONDUCTOR_NO_DISPONIBLE` | 409 | El conductor no está disponible: ya tiene un viaje activo, perdió la habilitación o su documentación venció |[m
+[32m+[m[32m| `SOLICITUD_NO_DISPONIBLE` | 409 | Otro conductor ganó la asignación, o el cliente canceló |[m
+[32m+[m
+[32m+[m[32mPerder la carrera **no** saca al conductor de turno: la reserva se deshace con[m
+[32m+[m[32m`liberarReserva` y vuelve a `disponible`, listo para la siguiente oferta.[m
+[32m+[m
+[32m+[m[32m### Cancelación[m
+[32m+[m
+[32m+[m[32m`POST /despacho/solicitudes/{solicitudId}/cancelacion`, el cliente dueño o un operador,[m
+[32m+[m[32madmite `Idempotency-Key`:[m
+[32m+[m
+[32m+[m[32m```json[m
+[32m+[m[32m{ "motivo": "Conseguí otro transporte" }[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mResponde `200 { "solicitud" }` con la solicitud en `cancelada`. Si ya había un conductor[m
+[32m+[m[32masignado, se lo libera y queda `no_disponible` hasta que vuelva a anunciarse, igual que al[m
+[32m+[m[32mterminar un viaje. Una solicitud ya cerrada responde `409 SOLICITUD_NO_CANCELABLE`, y una[m
+[32m+[m[32majena, `403 SOLICITUD_AJENA`.[m
+[32m+[m
+[32m+[m[32m### Consulta y bitácora[m
+[32m+[m
+[32m+[m[32m- `GET /despacho/solicitudes/{solicitudId}`: el cliente, el conductor asignado y la operación.[m
+[32m+[m[32m- `GET /despacho/solicitudes/me`: las últimas veinte solicitudes del cliente.[m
+[32m+[m[32m- `GET /despacho/clientes/{usuarioId}/solicitudes`: lo mismo, para la operación.[m
+[32m+[m[32m- `GET /despacho/solicitudes/{solicitudId}/eventos`: bitácora de despacho (RF-5.9), con los[m
+[32m+[m[32m  tipos `solicitud_creada`, `busqueda_iniciada`, `oferta_emitida`, `oferta_aceptada`,[m
+[32m+[m[32m  `oferta_rechazada`, `oferta_vencida`, `solicitud_asignada`, `solicitud_cancelada` y[m
+[32m+[m[32m  `busqueda_agotada`.[m
+[32m+[m[32m- `POST /despacho/solicitudes/{solicitudId}/ofertas`: fuerza una nueva ronda; sólo operación,[m
+[32m+[m[32m  y sólo sobre solicitudes que siguen en `buscando`.[m
+[32m+[m
+[32m+[m[32m### Vencimientos y cierre de la búsqueda[m
+[32m+[m
+[32m+[m[32mUna tarea periódica (`src/infra/despacho/vencimientos.js`, cada[m
+[32m+[m[32m`DESPACHO_VENCIMIENTOS_INTERVALO_MS`) hace tres cosas, con independencia de que el conductor[m
+[32m+[m[32mtenga la aplicación abierta:[m
+[32m+[m
+[32m+[m[32m1. Vence las ofertas cuyo `venceEn` ya pasó (RF-5.4).[m
+[32m+[m[32m2. Cierra como `sin_conductores` las solicitudes cuyo `buscaHasta` se agotó (RF-5.8).[m
+[32m+[m[32m3. Vuelve a ofertar a las solicitudes que siguen buscando y se quedaron sin ofertas vigentes.[m
+[32m+[m
+[32m+[m[32m### Roles y permisos de M5[m
+[32m+[m
+[32m+[m[32m| Operación | Pasajero | Chofer | Operador | Administrador |[m
+[32m+[m[32m|---|---:|---:|---:|---:|[m
+[32m+[m[32m| `POST /despacho/estimaciones` | ✅ | ✅ | ✅ | ✅ |[m
+[32m+[m[32m| `POST /despacho/solicitudes` | ✅ | ❌ | ❌ | ❌ |[m
+[32m+[m[32m| `GET /despacho/solicitudes/me` | ✅ | ❌ | ❌ | ❌ |[m
+[32m+[m[32m| `POST /despacho/solicitudes/desde-reserva` | ❌ | ❌ | ✅ | ✅ |[m
+[32m+[m[32m| `GET /despacho/ofertas/me` | ❌ | ✅ | ❌ | ❌ |[m
+[32m+[m[32m| `POST /despacho/ofertas/{id}/respuesta` | ❌ | ✅ | ❌ | ❌ |[m
+[32m+[m[32m| `POST /despacho/solicitudes/{id}/cancelacion` | ✅ (propia) | ❌ | ✅ | ✅ |[m
+[32m+[m[32m| `GET /despacho/solicitudes/{id}` y `/eventos` | ✅ (propia) | ✅ (asignada) | ✅ | ✅ |[m
+[32m+[m[32m| `POST /despacho/solicitudes/{id}/ofertas` | ❌ | ❌ | ✅ | ✅ |[m
+[32m+[m[32m| `GET /despacho/clientes/{usuarioId}/solicitudes` | ❌ | ❌ | ✅ | ✅ |[m
+[32m+[m
+[32m+[m[32mEl rol nunca alcanza por sí solo: la pertenencia al recurso se verifica siempre contra el[m
+[32m+[m[32midentificador del actor autenticado, nunca contra un dato del cuerpo o de la URL.[m
+[32m+[m
+ ## Variables relevantes[m
+ [m
+ | Variable | Uso |[m
+[36m@@ -647,3 +785,8 @@[m [mdevuelve `400`; un proveedor real se sustituirá detrás del mismo puerto en TP2[m
+ | `GEOHASH_PRECISION` | Precisión de la celda geohash (por defecto 6) |[m
+ | `ETA_VELOCIDAD_PROMEDIO_KMH` | Velocidad media para estimar ETA (por defecto 25) |[m
+ | `MAPAS_ADAPTADOR` | Proveedor de mapas: `haversine` o `falso` (por defecto `haversine`) |[m
+[32m+[m[32m| `DESPACHO_OFERTA_TTL_MS` | Vigencia de cada oferta de viaje (por defecto 30000) |[m
+[32m+[m[32m| `DESPACHO_BUSQUEDA_MS` | Ventana total de búsqueda antes de cerrar por falta de conductores (por defecto 180000) |[m
+[32m+[m[32m| `DESPACHO_OFERTAS_SIMULTANEAS` | Ofertas vigentes por ronda (por defecto 3) |[m
+[32m+[m[32m| `DESPACHO_RADIO_BUSQUEDA_M` | Radio de búsqueda del despacho; si se omite usa `UBICACION_RADIO_BUSQUEDA_M` |[m
+[32m+[m[32m| `DESPACHO_VENCIMIENTOS_INTERVALO_MS` | Frecuencia de la tarea de vencimientos (por defecto 5000) |[m
+[1mdiff --git a/docs/plan.md b/docs/plan.md[m
+[1mindex 73c4460..e484f4c 100644[m
+[1m--- a/docs/plan.md[m
+[1m+++ b/docs/plan.md[m
+[36m@@ -1,9 +1,10 @@[m
+ # Plan del proyecto TaxII[m
+ [m
+ > Estado: borrador de planificación.[m
+[31m-> Última actualización: 5 de noviembre de 2026.[m
+[31m-> Avance: M1, M2, M3 y M4 implementados; ADR 5 aceptado (búsqueda geográfica, retención y tarea pesada).[m
+[31m-> M5–M9 y variante C pendientes; ADR 4 pendiente (carrera de asignación).[m
+[32m+[m[32m> Última actualización: 7 de noviembre de 2026.[m
+[32m+[m[32m> Avance: M1, M2, M3, M4 y M5 implementados; ADR 4 aceptado (carrera de asignación) y[m
+[32m+[m[32m> ADR 5 aceptado (búsqueda geográfica, retención y tarea pesada).[m
+[32m+[m[32m> M6–M9 y variante C pendientes. El archivo del ADR 6 falta en el repositorio.[m
+ > Responsables: Joaquín Rubén Valdez, Ian Gabriel Hakanson, Lucas Rabinovich.[m
+ [m
+ Este documento reconcilia los dos enunciados presentes en el repositorio y define el alcance, la[m
+[36m@@ -116,7 +117,7 @@[m [mSe incorporan al alcance:[m
+ | D-06 | **Variante C obligatoria** en el alcance | Aceptada en este plan | `VC-*` |[m
+ | D-07 | Un esquema PostgreSQL por módulo, sin joins entre esquemas | Aceptada en este plan | ADR 6 |[m
+ | D-08 | SSE para tiempo real, con recuperación por `Last-Event-ID` | Propuesta | ADR 7 (a escribir) |[m
+[31m-| D-09 | Bloqueo pesimista de fila (`SELECT ... FOR UPDATE`) para asignación | Propuesta | ADR 4 (a escribir) |[m
+[32m+[m[32m| D-09 | Reserva en M3, reclamo con `SELECT ... FOR UPDATE` en M5 y compensación | Aceptada | ADR 4 |[m
+ | D-10 | Búsqueda geográfica por geohash + btree, TTL y retención; versión ingenua de la tarea pesada medida antes de optimizar | Aceptada | ADR 5 |[m
+ [m
+ ## 4. Alcance unificado[m
+[36m@@ -345,7 +346,7 @@[m [mPrioridad: P0 bloqueante, P1 necesaria para la fase, P2 deseable.[m
+ |---|---|---|---|---|[m
+ | T-001 | Reemplazar enunciados y corregir README | — | 0 | P0 |[m
+ | T-002 | Migrar ADR 1–3 a Markdown en `docs/adr/` | — | 0 | P0 |[m
+[31m-| T-003 | ADR 4: asignación y orden de bloqueos | M5 | 0 | P0 |[m
+[32m+[m[32m| T-003 | ADR 4: asignación y orden de bloqueos | M5 | 0 | P0 — hecho |[m
+ | T-004 | ADR 5: estrategia de tarea pesada | M4/M5 | 0 | P0 |[m
+ | T-005 | ADR 6: monolito modular y propiedad de datos | — | 0 | P0 |[m
+ | T-006 | Esqueleto de proyecto, lockfile y scripts | — | 1 | P0 |[m
+[36m@@ -355,12 +356,12 @@[m [mPrioridad: P0 bloqueante, P1 necesaria para la fase, P2 deseable.[m
+ | T-010 | M2 perfiles y direcciones | M2 | 1 | P0 |[m
+ | T-011 | M3 choferes, vehículos y habilitación | M3 | 1 | P0 |[m
+ | T-012 | M4 ubicación, TTL y cercanía | M4 | 1 | P0 |[m
+[31m-| T-013 | M5 solicitud, ofertas y asignación | M5 | 1 | P0 |[m
+[32m+[m[32m| T-013 | M5 solicitud, ofertas y asignación | M5 | 1 | P0 — hecho |[m
+ | T-014 | M6 máquina de estados e historial | M6 | 1 | P0 |[m
+ | T-015 | VC compatibilidad, capacidad y precio | VC | 1 | P0 |[m
+ | T-016 | SSE y recuperación de estado | M6 | 1 | P1 |[m
+ | T-017 | OpenAPI y pruebas de contrato | — | 1 | P0 |[m
+[31m-| T-018 | Suite de concurrencia Q-1 a Q-5 | M5/VC | 1 | P0 |[m
+[32m+[m[32m| T-018 | Suite de concurrencia Q-1 a Q-5 | M5/VC | 1 | P0 — Q-1, Q-2, Q-3 y Q-6 hechos sobre memoria; faltan la variante PostgreSQL y Q-4/Q-5 (variante C) |[m
+ | T-019 | Seguridad Q-6 a Q-8 | — | 1 | P0 |[m
+ | T-020 | M7 tarifas y cobro simulado | M7 | 2 | P1 |[m
+ | T-021 | M8 notificaciones, QR y comprobante | M8 | 2 | P1 |[m
+[1mdiff --git a/docs/trazabilidad.md b/docs/trazabilidad.md[m
+[1mindex 680cc81..7318315 100644[m
+[1m--- a/docs/trazabilidad.md[m
+[1m+++ b/docs/trazabilidad.md[m
+[36m@@ -27,12 +27,40 @@[m [mlos demás módulos se incorporarán durante las siguientes fases.[m
+ | RF-4.6 | `GET /ubicaciones/eta` | `estimarEta`: Haversine y velocidad media configurable | `tests/integracion/ubicacion.test.js`; `tests/dominio/ubicacion/valores.test.js` |[m
+ | RF-4.7 | Todas las rutas de M4 | Posición exacta sólo al titular u operador; cercanos sin coordenadas; retención acotada; sin coordenadas en logs | `tests/seguridad/ubicacion-privacidad.test.js` |[m
+ [m
+[32m+[m[32m## M5 — Solicitud y despacho[m
+[32m+[m
+[32m+[m[32m| Requisito | Operación OpenAPI | Regla / caso de uso | Pruebas |[m
+[32m+[m[32m|---|---|---|---|[m
+[32m+[m[32m| RF-5.1 | `POST /despacho/estimaciones`, `POST /despacho/solicitudes` | `estimar`, `crearSolicitud`: validación de recorrido, plazas por tipo de vehículo, una sola solicitud activa por cliente | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |[m
+[32m+[m[32m| RF-5.2 | `POST /despacho/solicitudes/desde-reserva` | `crearSolicitudDesdeReserva`: idempotente por `reservaId`, índice único en `despacho.solicitudes` | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |[m
+[32m+[m[32m| RF-5.3 | `POST /despacho/solicitudes/{id}/ofertas`; puerto `buscarCercanos` de M4 | `emitirOfertas`: proximidad, elegibilidad de M3, sin repetir conductores entre rondas | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |[m
+[32m+[m[32m| RF-5.4 | `GET /despacho/ofertas/me`; tarea `vencimientos` | `procesarVencimientos`: vigencia `DESPACHO_OFERTA_TTL_MS`, vencimiento sin intervención del conductor | `tests/dominio/despacho/servicio.test.js` (vencimiento y aceptación tardía) |[m
+[32m+[m[32m| RF-5.5 | `POST /despacho/ofertas/{ofertaId}/respuesta` | `responderOferta`: oferta propia y vigente, rechazo con nueva ronda | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |[m
+[32m+[m[32m| RF-5.6 | `POST /despacho/ofertas/{ofertaId}/respuesta` | Reservar en M3 → reclamar con `SELECT ... FOR UPDATE` → compensar (ADR 4); índices únicos parciales | `tests/concurrencia/asignacion.test.js` (Q-1, Q-2, Q-3, Q-6) |[m
+[32m+[m[32m| RF-5.7 | `POST /despacho/solicitudes/{id}/cancelacion` | `cancelarSolicitud`: dueño u operador, motivo obligatorio, liberación del conductor asignado | `tests/dominio/despacho/servicio.test.js`; `tests/concurrencia/asignacion.test.js` |[m
+[32m+[m[32m| RF-5.8 | `GET /despacho/solicitudes/{id}` | `cerrarBusquedasAgotadas`: cierre como `sin_conductores` al agotar `DESPACHO_BUSQUEDA_MS` | `tests/dominio/despacho/servicio.test.js`; `tests/integracion/despacho.test.js` |[m
+[32m+[m[32m| RF-5.9 | `GET /despacho/solicitudes/{id}/eventos` | `registrarEvento` en cada transición de búsqueda, oferta, rechazo, vencimiento, aceptación y cancelación | `tests/dominio/despacho/servicio.test.js` (secuencia completa) |[m
+[32m+[m
+[32m+[m[32m### Carreras del enunciado original cubiertas por M5[m
+[32m+[m
+[32m+[m[32m| ID | Escenario | Prueba |[m
+[32m+[m[32m|---|---|---|[m
+[32m+[m[32m| Q-1 | 50 conductores aceptan la misma solicitud | `tests/concurrencia/asignacion.test.js` |[m
+[32m+[m[32m| Q-2 | Cancelación concurrente con la aceptación | `tests/concurrencia/asignacion.test.js` (carrera y ambos órdenes deterministas) |[m
+[32m+[m[32m| Q-3 | Conductor con viaje activo que intenta aceptar otro | `tests/concurrencia/asignacion.test.js` |[m
+[32m+[m[32m| Q-6 | Misma `Idempotency-Key` sobre la aceptación; dos solicitudes simultáneas del mismo cliente | `tests/concurrencia/asignacion.test.js` |[m
+[32m+[m
+ ## Límite de evidencia[m
+ [m
+ - Las pruebas en memoria y HTTP no sustituyen a las pruebas PostgreSQL. Estas últimas[m
+   requieren `DATABASE_URL` y quedan disponibles en `tests/integracion/*-pg.test.js`.[m
+[31m-- La carrera de **asignación de viaje** (50 aceptaciones de choferes diferentes sobre[m
+[31m-  una misma solicitud) corresponde a M5 y todavía no está implementada.[m
+[32m+[m[32m  **M5 todavía no tiene su variante `-pg`**: la carrera Q-1 está demostrada sobre los[m
+[32m+[m[32m  adaptadores en memoria, cuya atomicidad se apoya en el modelo de un solo hilo de Node.js,[m
+[32m+[m[32m  y no sobre el `SELECT ... FOR UPDATE` real. Es la brecha de evidencia más importante del[m
+[32m+[m[32m  módulo y debe cerrarse antes de la defensa.[m
+[32m+[m[32m- Con adaptadores en memoria la carrera Q-2 se resuelve siempre a favor de la cancelación,[m
+[32m+[m[32m  porque el camino de aceptación atraviesa más puntos de espera. Los invariantes se verifican[m
+[32m+[m[32m  igual, y los dos órdenes posibles se cubren además con pruebas deterministas.[m
+ - La carrera del **último asiento compartido** pertenece a la variante C/M6, pendiente.[m
+ - La **tarea pesada** (500 choferes, una posición cada 2 segundos) se mide en la Fase 2[m
+   con la versión ingenua ya implementada; la versión final depende de esas mediciones (ADR 5).[m
+[1mdiff --git a/openapi.yaml b/openapi.yaml[m
+[1mindex a1837a5..a9941b5 100644[m
+[1m--- a/openapi.yaml[m
+[1m+++ b/openapi.yaml[m
+[36m@@ -31,6 +31,8 @@[m [mtags:[m
+     description: Revisión administrativa, suspensiones y auditoría de conductores y vehículos.[m
+   - name: Ubicación[m
+     description: Posiciones de conductores, cercanía, ETA y geocodificación (M4).[m
+[32m+[m[32m  - name: Despacho[m
+[32m+[m[32m    description: Solicitudes de viaje, candidatos, ofertas con vencimiento y asignación única (M5).[m
+ components:[m
+   securitySchemes:[m
+     bearerAuth:[m
+[36m@@ -742,6 +744,176 @@[m [mcomponents:[m
+         direccionNormalizada: {type: string}[m
+         latitud: {type: number}[m
+         longitud: {type: number}[m
+[32m+[m[32m    PuntoDespacho:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      additionalProperties: false[m
+[32m+[m[32m      required: [latitud, longitud][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        latitud: {type: number, minimum: -90, maximum: 90, example: -34.6037}[m
+[32m+[m[32m        longitud: {type: number, minimum: -180, maximum: 180, example: -58.3816}[m
+[32m+[m[32m        direccion:[m
+[32m+[m[32m          type: [string, 'null'][m
+[32m+[m[32m          maxLength: 200[m
+[32m+[m[32m          example: 'Av. de Mayo 1370'[m
+[32m+[m[32m    EstimacionRecorrido:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [distanciaMetros, duracionSegundos][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        distanciaMetros: {type: number, example: 2100}[m
+[32m+[m[32m        duracionSegundos: {type: number, example: 420}[m
+[32m+[m[32m    EstimacionEntrada:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      additionalProperties: false[m
+[32m+[m[32m      required: [origen, destino][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        origen: {$ref: '#/components/schemas/PuntoDespacho'}[m
+[32m+[m[32m        destino: {$ref: '#/components/schemas/PuntoDespacho'}[m
+[32m+[m[32m    RespuestaEstimacion:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [origen, destino, estimacion][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        origen: {$ref: '#/components/schemas/PuntoDespacho'}[m
+[32m+[m[32m        destino: {$ref: '#/components/schemas/PuntoDespacho'}[m
+[32m+[m[32m        estimacion: {$ref: '#/components/schemas/EstimacionRecorrido'}[m
+[32m+[m[32m    SolicitudEntrada:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      additionalProperties: false[m
+[32m+[m[32m      required: [origen, destino][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        origen: {$ref: '#/components/schemas/PuntoDespacho'}[m
+[32m+[m[32m        destino: {$ref: '#/components/schemas/PuntoDespacho'}[m
+[32m+[m[32m        tipoVehiculo:[m
+[32m+[m[32m          type: [string, 'null'][m
+[32m+[m[32m          enum: [auto, moto, null][m
+[32m+[m[32m          description: Si se omite, cualquier tipo habilitado es aceptable.[m
+[32m+[m[32m        plazas: {type: integer, minimum: 1, maximum: 6, default: 1}[m
+[32m+[m[32m        accesible: {type: boolean, default: false}[m
+[32m+[m[32m    SolicitudDesdeReservaEntrada:[m
+[32m+[m[32m      allOf:[m
+[32m+[m[32m        - $ref: '#/components/schemas/SolicitudEntrada'[m
+[32m+[m[32m        - type: object[m
+[32m+[m[32m          required: [reservaId, clienteUsuarioId][m
+[32m+[m[32m          properties:[m
+[32m+[m[32m            reservaId: {type: string, format: uuid}[m
+[32m+[m[32m            clienteUsuarioId: {type: string, format: uuid}[m
+[32m+[m[32m    SolicitudDespacho:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [id, clienteUsuarioId, origen, destino, plazas, accesible, estado, estimacion, buscaHasta, creadoEn][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        id: {type: string, format: uuid}[m
+[32m+[m[32m        clienteUsuarioId: {type: string, format: uuid}[m
+[32m+[m[32m        reservaId: {type: [string, 'null'], format: uuid}[m
+[32m+[m[32m        origen: {$ref: '#/components/schemas/PuntoDespacho'}[m
+[32m+[m[32m        destino: {$ref: '#/components/schemas/PuntoDespacho'}[m
+[32m+[m[32m        tipoVehiculo: {type: [string, 'null'], enum: [auto, moto, null]}[m
+[32m+[m[32m        plazas: {type: integer}[m
+[32m+[m[32m        accesible: {type: boolean}[m
+[32m+[m[32m        estado:[m
+[32m+[m[32m          type: string[m
+[32m+[m[32m          enum: [buscando, asignada, cancelada, sin_conductores][m
+[32m+[m[32m        conductorUsuarioId: {type: [string, 'null'], format: uuid}[m
+[32m+[m[32m        vehiculoId: {type: [string, 'null'], format: uuid}[m
+[32m+[m[32m        estimacion: {$ref: '#/components/schemas/EstimacionRecorrido'}[m
+[32m+[m[32m        buscaHasta: {type: string, format: date-time}[m
+[32m+[m[32m        asignadaEn: {type: [string, 'null'], format: date-time}[m
+[32m+[m[32m        cerradaEn: {type: [string, 'null'], format: date-time}[m
+[32m+[m[32m        motivoCierre: {type: [string, 'null']}[m
+[32m+[m[32m        creadoEn: {type: string, format: date-time}[m
+[32m+[m[32m        actualizadoEn: {type: string, format: date-time}[m
+[32m+[m[32m    RespuestaSolicitud:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [solicitud, ofertasEmitidas][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        solicitud: {$ref: '#/components/schemas/SolicitudDespacho'}[m
+[32m+[m[32m        ofertasEmitidas:[m
+[32m+[m[32m          type: integer[m
+[32m+[m[32m          description: Ofertas emitidas en la primera ronda de búsqueda.[m
+[32m+[m[32m          example: 3[m
+[32m+[m[32m    RespuestaSolicitudDesdeReserva:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [solicitud, ofertasEmitidas, reutilizada][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        solicitud: {$ref: '#/components/schemas/SolicitudDespacho'}[m
+[32m+[m[32m        ofertasEmitidas: {type: integer}[m
+[32m+[m[32m        reutilizada:[m
+[32m+[m[32m          type: boolean[m
+[32m+[m[32m          description: true cuando la reserva ya tenía una solicitud creada (RF-5.2).[m
+[32m+[m[32m    RespuestaSolicitudUnica:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [solicitud][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        solicitud: {$ref: '#/components/schemas/SolicitudDespacho'}[m
+[32m+[m[32m    ListaSolicitudes:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [solicitudes][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        solicitudes:[m
+[32m+[m[32m          type: array[m
+[32m+[m[32m          items: {$ref: '#/components/schemas/SolicitudDespacho'}[m
+[32m+[m[32m    OfertaDespacho:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [id, solicitudId, conductorUsuarioId, vehiculoId, estado, distanciaMetros, etaSegundos, venceEn, creadoEn][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        id: {type: string, format: uuid}[m
+[32m+[m[32m        solicitudId: {type: string, format: uuid}[m
+[32m+[m[32m        conductorUsuarioId: {type: string, format: uuid}[m
+[32m+[m[32m        vehiculoId: {type: string, format: uuid}[m
+[32m+[m[32m        estado:[m
+[32m+[m[32m          type: string[m
+[32m+[m[32m          enum: [ofrecida, aceptada, rechazada, vencida, descartada][m
+[32m+[m[32m        distanciaMetros: {type: number}[m
+[32m+[m[32m        etaSegundos: {type: number}[m
+[32m+[m[32m        venceEn: {type: string, format: date-time}[m
+[32m+[m[32m        creadoEn: {type: string, format: date-time}[m
+[32m+[m[32m        respondidaEn: {type: [string, 'null'], format: date-time}[m
+[32m+[m[32m    ListaOfertas:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [ofertas][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        ofertas:[m
+[32m+[m[32m          type: array[m
+[32m+[m[32m          items: {$ref: '#/components/schemas/OfertaDespacho'}[m
+[32m+[m[32m    RespuestaOfertaEntrada:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      additionalProperties: false[m
+[32m+[m[32m      required: [decision][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        decision: {type: string, enum: [aceptada, rechazada]}[m
+[32m+[m[32m    ResultadoRespuestaOferta:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [oferta, solicitud][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        oferta: {$ref: '#/components/schemas/OfertaDespacho'}[m
+[32m+[m[32m        solicitud:[m
+[32m+[m[32m          oneOf:[m
+[32m+[m[32m            - {$ref: '#/components/schemas/SolicitudDespacho'}[m
+[32m+[m[32m            - {type: 'null'}[m
+[32m+[m[32m          description: La solicitud asignada tras una aceptación; null tras un rechazo.[m
+[32m+[m[32m    CancelacionDespachoEntrada:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      additionalProperties: false[m
+[32m+[m[32m      required: [motivo][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        motivo: {type: string, minLength: 5, maxLength: 300, example: 'Conseguí otro transporte'}[m
+[32m+[m[32m    EventoDespacho:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [id, solicitudId, tipo, creadoEn][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        id: {type: string, format: uuid}[m
+[32m+[m[32m        solicitudId: {type: string, format: uuid}[m
+[32m+[m[32m        tipo:[m
+[32m+[m[32m          type: string[m
+[32m+[m[32m          enum: [solicitud_creada, busqueda_iniciada, oferta_emitida, oferta_aceptada, oferta_rechazada, oferta_vencida, solicitud_asignada, solicitud_cancelada, busqueda_agotada][m
+[32m+[m[32m        actorUsuarioId: {type: [string, 'null'], format: uuid}[m
+[32m+[m[32m        datos: {type: object, additionalProperties: true}[m
+[32m+[m[32m        creadoEn: {type: string, format: date-time}[m
+[32m+[m[32m    ListaEventosDespacho:[m
+[32m+[m[32m      type: object[m
+[32m+[m[32m      required: [eventos][m
+[32m+[m[32m      properties:[m
+[32m+[m[32m        eventos:[m
+[32m+[m[32m          type: array[m
+[32m+[m[32m          items: {$ref: '#/components/schemas/EventoDespacho'}[m
+   responses:[m
+     Conductor200:[m
+       description: Perfil e identidad del conductor[m
+[36m@@ -837,6 +1009,33 @@[m [mcomponents:[m
+         application/json:[m
+           schema:[m
+             $ref: '#/components/schemas/Error'[m
+[32m+[m[32m    Estimacion200:[m
+[32m+[m[32m      description: Distancia y duración estimadas del recorrido[m
+[32m+[m[32m      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaEstimacion'}}}[m
+[32m+[m[32m    Solicitud201:[m
+[32m+[m[32m      description: Solicitud creada y primera ronda de ofertas emitida[m
+[32m+[m[32m      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaSolicitud'}}}[m
+[32m+[m[32m    SolicitudDesdeReserva201:[m
+[32m+[m[32m      description: Solicitud creada desde una reserva, o la ya existente si se repite la activación[m
+[32m+[m[32m      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaSolicitudDesdeReserva'}}}[m
+[32m+[m[32m    Solicitud200:[m
+[32m+[m[32m      description: Estado actual de la solicitud[m
+[32m+[m[32m      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaSolicitudUnica'}}}[m
+[32m+[m[32m    Solicitudes200:[m
+[32m+[m[32m      description: Solicitudes del cliente, de la más reciente a la más antigua[m
+[32m+[m[32m      content: {application/json: {schema: {$ref: '#/components/schemas/ListaSolicitudes'}}}[m
+[32m+[m[32m    Ofertas200:[m
+[32m+[m[32m      description: Ofertas vigentes del conductor[m
+[32m+[m[32m      content: {application/json: {schema: {$ref: '#/components/schemas/ListaOfertas'}}}[m
+[32m+[m[32m    RespuestaOferta200:[m
+[32m+[m[32m      description: Resultado de aceptar o rechazar una oferta[m
+[32m+[m[32m      content: {application/json: {schema: {$ref: '#/components/schemas/ResultadoRespuestaOferta'}}}[m
+[32m+[m[32m    Reoferta200:[m
+[32m+[m[32m      description: Nueva ronda de ofertas emitida[m
+[32m+[m[32m      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaSolicitud'}}}[m
+[32m+[m[32m    EventosDespacho200:[m
+[32m+[m[32m      description: Bitácora de despacho de la solicitud (RF-5.9)[m
+[32m+[m[32m      content: {application/json: {schema: {$ref: '#/components/schemas/ListaEventosDespacho'}}}[m
+ paths:[m
+   /health:[m
+     get:[m
+[36m@@ -1959,3 +2158,197 @@[m [mpaths:[m
+           $ref: '#/components/responses/Error401'[m
+         '404':[m
+           $ref: '#/components/responses/Error404'[m
+[32m+[m[32m  /despacho/estimaciones:[m
+[32m+[m[32m    post:[m
+[32m+[m[32m      operationId: estimarRecorridoDespacho[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Estimar distancia y duración antes de solicitar un viaje[m
+[32m+[m[32m      description: RF-5.1. No crea ningún recurso y está disponible para cualquier usuario autenticado.[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      requestBody:[m
+[32m+[m[32m        required: true[m
+[32m+[m[32m        content: {application/json: {schema: {$ref: '#/components/schemas/EstimacionEntrada'}}}[m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '200': {$ref: '#/components/responses/Estimacion200'}[m
+[32m+[m[32m        '400': {$ref: '#/components/responses/Error400'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m  /despacho/solicitudes:[m
+[32m+[m[32m    post:[m
+[32m+[m[32m      operationId: crearSolicitudViaje[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Solicitar un viaje inmediato[m
+[32m+[m[32m      description: >-[m
+[32m+[m[32m        RF-5.1 y RF-5.3. Crea la solicitud en estado `buscando` y emite la primera ronda de[m
+[32m+[m[32m        ofertas a los conductores cercanos elegibles. Devuelve 409 `SOLICITUD_ACTIVA` si el[m
+[32m+[m[32m        cliente ya tiene una solicitud en curso.[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}][m
+[32m+[m[32m      requestBody:[m
+[32m+[m[32m        required: true[m
+[32m+[m[32m        content: {application/json: {schema: {$ref: '#/components/schemas/SolicitudEntrada'}}}[m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '201': {$ref: '#/components/responses/Solicitud201'}[m
+[32m+[m[32m        '400': {$ref: '#/components/responses/Error400'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m        '409': {$ref: '#/components/responses/Error409'}[m
+[32m+[m[32m  /despacho/solicitudes/desde-reserva:[m
+[32m+[m[32m    post:[m
+[32m+[m[32m      operationId: crearSolicitudDesdeReserva[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Activar una reserva vigente como solicitud de despacho[m
+[32m+[m[32m      description: >-[m
+[32m+[m[32m        RF-5.2. Idempotente respecto de `reservaId`: repetir la activación devuelve la misma[m
+[32m+[m[32m        solicitud con `reutilizada: true` y no crea una segunda. Sólo operadores y administradores.[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}][m
+[32m+[m[32m      requestBody:[m
+[32m+[m[32m        required: true[m
+[32m+[m[32m        content: {application/json: {schema: {$ref: '#/components/schemas/SolicitudDesdeReservaEntrada'}}}[m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '201': {$ref: '#/components/responses/SolicitudDesdeReserva201'}[m
+[32m+[m[32m        '400': {$ref: '#/components/responses/Error400'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m        '409': {$ref: '#/components/responses/Error409'}[m
+[32m+[m[32m  /despacho/solicitudes/me:[m
+[32m+[m[32m    get:[m
+[32m+[m[32m      operationId: listarMisSolicitudes[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Consultar mis solicitudes de viaje[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '200': {$ref: '#/components/responses/Solicitudes200'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m  /despacho/ofertas/me:[m
+[32m+[m[32m    get:[m
+[32m+[m[32m      operationId: listarMisOfertas[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Consultar mis ofertas vigentes como conductor[m
+[32m+[m[32m      description: RF-5.5. Sólo devuelve ofertas en estado `ofrecida` que todavía no vencieron.[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '200': {$ref: '#/components/responses/Ofertas200'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m  /despacho/ofertas/{ofertaId}/respuesta:[m
+[32m+[m[32m    post:[m
+[32m+[m[32m      operationId: responderOferta[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Aceptar o rechazar una oferta[m
+[32m+[m[32m      description: >-[m
+[32m+[m[32m        RF-5.5 y RF-5.6. Ante aceptaciones concurrentes exactamente un conductor queda[m
+[32m+[m[32m        asignado; el resto recibe 409 `SOLICITUD_NO_DISPONIBLE` y vuelve a estar disponible.[m
+[32m+[m[32m        Un conductor que ya tiene un viaje activo recibe 409 `CONDUCTOR_NO_DISPONIBLE`, y una[m
+[32m+[m[32m        oferta expirada, 409 `OFERTA_VENCIDA`.[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      parameters:[m
+[32m+[m[32m        - name: ofertaId[m
+[32m+[m[32m          in: path[m
+[32m+[m[32m          required: true[m
+[32m+[m[32m          schema: {type: string, format: uuid}[m
+[32m+[m[32m        - {$ref: '#/components/parameters/IdempotencyKey'}[m
+[32m+[m[32m      requestBody:[m
+[32m+[m[32m        required: true[m
+[32m+[m[32m        content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaOfertaEntrada'}}}[m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '200': {$ref: '#/components/responses/RespuestaOferta200'}[m
+[32m+[m[32m        '400': {$ref: '#/components/responses/Error400'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m        '404': {$ref: '#/components/responses/Error404'}[m
+[32m+[m[32m        '409': {$ref: '#/components/responses/Error409'}[m
+[32m+[m[32m  /despacho/clientes/{usuarioId}/solicitudes:[m
+[32m+[m[32m    get:[m
+[32m+[m[32m      operationId: listarSolicitudesDeCliente[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Consultar las solicitudes de un cliente (operación)[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      parameters:[m
+[32m+[m[32m        - name: usuarioId[m
+[32m+[m[32m          in: path[m
+[32m+[m[32m          required: true[m
+[32m+[m[32m          schema: {type: string, format: uuid}[m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '200': {$ref: '#/components/responses/Solicitudes200'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m  /despacho/solicitudes/{solicitudId}/cancelacion:[m
+[32m+[m[32m    post:[m
+[32m+[m[32m      operationId: cancelarSolicitudViaje[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Cancelar una solicitud antes del inicio del viaje[m
+[32m+[m[32m      description: >-[m
+[32m+[m[32m        RF-5.7. Puede cancelarla el cliente dueño o un operador. Si ya había un conductor[m
+[32m+[m[32m        asignado, se lo libera. Una solicitud ya cerrada responde 409 `SOLICITUD_NO_CANCELABLE`.[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      parameters:[m
+[32m+[m[32m        - name: solicitudId[m
+[32m+[m[32m          in: path[m
+[32m+[m[32m          required: true[m
+[32m+[m[32m          schema: {type: string, format: uuid}[m
+[32m+[m[32m        - {$ref: '#/components/parameters/IdempotencyKey'}[m
+[32m+[m[32m      requestBody:[m
+[32m+[m[32m        required: true[m
+[32m+[m[32m        content: {application/json: {schema: {$ref: '#/components/schemas/CancelacionDespachoEntrada'}}}[m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '200': {$ref: '#/components/responses/Solicitud200'}[m
+[32m+[m[32m        '400': {$ref: '#/components/responses/Error400'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m        '404': {$ref: '#/components/responses/Error404'}[m
+[32m+[m[32m        '409': {$ref: '#/components/responses/Error409'}[m
+[32m+[m[32m  /despacho/solicitudes/{solicitudId}/ofertas:[m
+[32m+[m[32m    post:[m
+[32m+[m[32m      operationId: reintentarBusquedaDespacho[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Forzar una nueva ronda de ofertas (operación)[m
+[32m+[m[32m      description: RF-5.3. Sólo para solicitudes que siguen en estado `buscando`.[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      parameters:[m
+[32m+[m[32m        - name: solicitudId[m
+[32m+[m[32m          in: path[m
+[32m+[m[32m          required: true[m
+[32m+[m[32m          schema: {type: string, format: uuid}[m
+[32m+[m[32m        - {$ref: '#/components/parameters/IdempotencyKey'}[m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '200': {$ref: '#/components/responses/Reoferta200'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m        '404': {$ref: '#/components/responses/Error404'}[m
+[32m+[m[32m        '409': {$ref: '#/components/responses/Error409'}[m
+[32m+[m[32m  /despacho/solicitudes/{solicitudId}/eventos:[m
+[32m+[m[32m    get:[m
+[32m+[m[32m      operationId: listarEventosDespacho[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Consultar la bitácora de despacho de una solicitud[m
+[32m+[m[32m      description: RF-5.9. Accesible para el cliente, el conductor asignado y la operación.[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      parameters:[m
+[32m+[m[32m        - name: solicitudId[m
+[32m+[m[32m          in: path[m
+[32m+[m[32m          required: true[m
+[32m+[m[32m          schema: {type: string, format: uuid}[m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '200': {$ref: '#/components/responses/EventosDespacho200'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m        '404': {$ref: '#/components/responses/Error404'}[m
+[32m+[m[32m  /despacho/solicitudes/{solicitudId}:[m
+[32m+[m[32m    get:[m
+[32m+[m[32m      operationId: obtenerSolicitudViaje[m
+[32m+[m[32m      tags: [Despacho][m
+[32m+[m[32m      summary: Consultar el estado de una solicitud[m
+[32m+[m[32m      description: RF-5.8. El estado `sin_conductores` indica que la ventana de búsqueda se agotó.[m
+[32m+[m[32m      security: [{bearerAuth: []}][m
+[32m+[m[32m      parameters:[m
+[32m+[m[32m        - name: solicitudId[m
+[32m+[m[32m          in: path[m
+[32m+[m[32m          required: true[m
+[32m+[m[32m          schema: {type: string, format: uuid}[m
+[32m+[m[32m      responses:[m
+[32m+[m[32m        '200': {$ref: '#/components/responses/Solicitud200'}[m
+[32m+[m[32m        '401': {$ref: '#/components/responses/Error401'}[m
+[32m+[m[32m        '403': {$ref: '#/components/responses/Error403'}[m
+[32m+[m[32m        '404': {$ref: '#/components/responses/Error404'}[m
+[1mdiff --git a/src/composicion.js b/src/composicion.js[m
+[1mindex 0c17324..d7c127f 100644[m
+[1m--- a/src/composicion.js[m
+[1m+++ b/src/composicion.js[m
+[36m@@ -13,6 +13,7 @@[m [mimport { crearRepositorioPreferenciasPg } from './infra/db/clientes/repositorioP[m
+ import { crearRepositorioCalificacionesPg } from './infra/db/clientes/repositorioCalificacionesPg.js';[m
+ import { crearRepositorioConductoresPg } from './infra/db/conductores/repositorioConductoresPg.js';[m
+ import { crearRepositorioUbicacionesPg } from './infra/db/ubicacion/repositorioUbicacionesPg.js';[m
+[32m+[m[32mimport { crearRepositorioDespachoPg } from './infra/db/despacho/repositorioDespachoPg.js';[m
+ import { crearRepositorioUsuariosMemoria } from './infra/memoria/identidad/repositorioUsuariosMemoria.js';[m
+ import { crearRepositorioSesionesMemoria } from './infra/memoria/identidad/repositorioSesionesMemoria.js';[m
+ import { crearRepositorioRecuperacionMemoria } from './infra/memoria/identidad/repositorioRecuperacionMemoria.js';[m
+[36m@@ -23,9 +24,11 @@[m [mimport { crearRepositorioPreferenciasMemoria } from './infra/memoria/clientes/re[m
+ import { crearRepositorioCalificacionesMemoria } from './infra/memoria/clientes/repositorioCalificacionesMemoria.js';[m
+ import { crearRepositorioConductoresMemoria } from './infra/memoria/conductores/repositorioConductoresMemoria.js';[m
+ import { crearRepositorioUbicacionesMemoria } from './infra/memoria/ubicacion/repositorioUbicacionesMemoria.js';[m
+[32m+[m[32mimport { crearRepositorioDespachoMemoria } from './infra/memoria/despacho/repositorioDespachoMemoria.js';[m
+ import { crearServicioMapasFalso } from './infra/memoria/mapas/servicioMapasFalso.js';[m
+ import { crearServicioMapasHaversine } from './infra/externos/mapas/servicioMapasHaversine.js';[m
+ import { crearLimpiezaUbicacion } from './infra/ubicacion/limpieza.js';[m
+[32m+[m[32mimport { crearVencimientosDespacho } from './infra/despacho/vencimientos.js';[m
+ import { logger } from './infra/observabilidad/logger.js';[m
+ import { crearNotificadorLog, crearNotificadorMemoria } from './infra/memoria/notificadorMemoria.js';[m
+ import { crearServicioIdentidad } from './infra/clientes/servicioIdentidad.js';[m
+[36m@@ -72,6 +75,7 @@[m [mimport {[m
+ } from './dominio/clientes/casos-uso/calificaciones.js';[m
+ import { crearCasosConductores } from './dominio/conductores/servicio.js';[m
+ import { crearCasosUbicacion } from './dominio/ubicacion/servicio.js';[m
+[32m+[m[32mimport { crearCasosDespacho } from './dominio/despacho/servicio.js';[m
+ [m
+ export function crearRepositoriosMemoria() {[m
+   return {[m
+[36m@@ -87,6 +91,7 @@[m [mexport function crearRepositoriosMemoria() {[m
+     },[m
+     conductores: crearRepositorioConductoresMemoria(),[m
+     ubicacion: crearRepositorioUbicacionesMemoria(),[m
+[32m+[m[32m    despacho: crearRepositorioDespachoMemoria(),[m
+   };[m
+ }[m
+ [m
+[36m@@ -104,6 +109,7 @@[m [mexport function crearRepositoriosPg(pool) {[m
+     },[m
+     conductores: crearRepositorioConductoresPg(pool),[m
+     ubicacion: crearRepositorioUbicacionesPg(pool),[m
+[32m+[m[32m    despacho: crearRepositorioDespachoPg(pool),[m
+   };[m
+ }[m
+ [m
+[36m@@ -293,6 +299,26 @@[m [mexport async function crearAplicacion({[m
+     configuracion: configuracionUbicacion,[m
+   });[m
+ [m
+[32m+[m[32m  const casosDespacho = crearCasosDespacho({[m
+[32m+[m[32m    repositorio: repositorios.despacho,[m
+[32m+[m[32m    servicioConductores: casosConductores,[m
+[32m+[m[32m    servicioUbicacion: casosUbicacion,[m
+[32m+[m[32m    servicioMapas,[m
+[32m+[m[32m    reloj: relojSistema,[m
+[32m+[m[32m    configuracion: Object.freeze({[m
+[32m+[m[32m      ofertaTtlMs: entorno.DESPACHO_OFERTA_TTL_MS,[m
+[32m+[m[32m      busquedaMs: entorno.DESPACHO_BUSQUEDA_MS,[m
+[32m+[m[32m      ofertasSimultaneas: entorno.DESPACHO_OFERTAS_SIMULTANEAS,[m
+[32m+[m[32m      radioBusquedaM: entorno.DESPACHO_RADIO_BUSQUEDA_M ?? entorno.UBICACION_RADIO_BUSQUEDA_M,[m
+[32m+[m[32m    }),[m
+[32m+[m[32m  });[m
+[32m+[m
+[32m+[m[32m  const vencimientosDespacho = crearVencimientosDespacho({[m
+[32m+[m[32m    casos: casosDespacho,[m
+[32m+[m[32m    intervaloMs: entorno.DESPACHO_VENCIMIENTOS_INTERVALO_MS,[m
+[32m+[m[32m    logger,[m
+[32m+[m[32m  });[m
+[32m+[m
+   const limpiezaUbicacion = crearLimpiezaUbicacion({[m
+     repositorio: repositorios.ubicacion,[m
+     reloj: relojSistema,[m
+[36m@@ -317,9 +343,10 @@[m [mexport async function crearAplicacion({[m
+       return true;[m
+     }[m
+     const { rows } = await pool.query([m
+[31m-      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion",[m
+[32m+[m[32m      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho",[m
+     );[m
+[31m-    return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores && rows[0]?.ubicacion);[m
+[32m+[m[32m    return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores &&[m
+[32m+[m[32m      rows[0]?.ubicacion && rows[0]?.despacho);[m
+   };[m
+ [m
+   const app = crearApp({[m
+[36m@@ -328,6 +355,7 @@[m [mexport async function crearAplicacion({[m
+     casosClientes,[m
+     casosConductores,[m
+     casosUbicacion,[m
+[32m+[m[32m    casosDespacho,[m
+     autenticar,[m
+     limitadorLogin,[m
+     ejecutarIdempotente,[m
+[36m@@ -340,6 +368,7 @@[m [mexport async function crearAplicacion({[m
+     casosClientes,[m
+     casosConductores,[m
+     casosUbicacion,[m
+[32m+[m[32m    casosDespacho,[m
+     repositorios,[m
+     notificador,[m
+     servicioTokens,[m
+[36m@@ -349,8 +378,10 @@[m [mexport async function crearAplicacion({[m
+     hasher,[m
+     verificarListo,[m
+     limpiezaUbicacion,[m
+[32m+[m[32m    vencimientosDespacho,[m
+     cerrar: async () => {[m
+       limpiezaUbicacion.detener();[m
+[32m+[m[32m      vencimientosDespacho.detener();[m
+       if (pool && !dependencias.pool) {[m
+         await pool.end();[m
+       }[m
+[1mdiff --git a/src/config/entorno.js b/src/config/entorno.js[m
+[1mindex 2102438..9a8d4a1 100644[m
+[1m--- a/src/config/entorno.js[m
+[1m+++ b/src/config/entorno.js[m
+[36m@@ -28,6 +28,11 @@[m [mconst esquemaEntorno = z[m
+     GEOHASH_PRECISION: z.coerce.number().int().min(3).max(8).default(6),[m
+     ETA_VELOCIDAD_PROMEDIO_KMH: z.coerce.number().positive().default(25),[m
+     MAPAS_ADAPTADOR: z.enum(['haversine', 'falso']).default('haversine'),[m
+[32m+[m[32m    DESPACHO_OFERTA_TTL_MS: z.coerce.number().int().positive().default(30_000),[m
+[32m+[m[32m    DESPACHO_BUSQUEDA_MS: z.coerce.number().int().positive().default(180_000),[m
+[32m+[m[32m    DESPACHO_OFERTAS_SIMULTANEAS: z.coerce.number().int().min(1).max(50).default(3),[m
+[32m+[m[32m    DESPACHO_RADIO_BUSQUEDA_M: z.coerce.number().positive().optional(),[m
+[32m+[m[32m    DESPACHO_VENCIMIENTOS_INTERVALO_MS: z.coerce.number().int().positive().default(5_000),[m
+     CONFIAR_EN_PROXY: booleanTexto.default('false'),[m
+   })[m
+   .superRefine((valor, ctx) => {[m
+[36m@@ -39,6 +44,14 @@[m [mconst esquemaEntorno = z[m
+       });[m
+     }[m
+ [m
+[32m+[m[32m    if (valor.DESPACHO_OFERTA_TTL_MS > valor.DESPACHO_BUSQUEDA_MS) {[m
+[32m+[m[32m      ctx.addIssue({[m
+[32m+[m[32m        code: 'custom',[m
+[32m+[m[32m        path: ['DESPACHO_OFERTA_TTL_MS'],[m
+[32m+[m[32m        message: 'La vigencia de una oferta no puede superar la ventana de búsqueda',[m
+[32m+[m[32m      });[m
+[32m+[m[32m    }[m
+[32m+[m
+     if (valor.NODE_ENV === 'production' && valor.JWT_SECRET.includes('desarrollo-cambiar')) {[m
+       ctx.addIssue({[m
+         code: 'custom',[m
+[1mdiff --git a/src/dominio/conductores/puertos.js b/src/dominio/conductores/puertos.js[m
+[1mindex 91871b6..7fe1fd7 100644[m
+[1m--- a/src/dominio/conductores/puertos.js[m
+[1m+++ b/src/dominio/conductores/puertos.js[m
+[36m@@ -1,7 +1,9 @@[m
+ /**[m
+  * M3 es propietario de perfiles, vehículos, documentos y ocupación.[m
+  * M4 consulta evaluarCandidato antes de ofrecer un conductor geográficamente cercano.[m
+[31m- * M5 reclama al conductor con reservar y lo marca ocupado con ocupar.[m
+[32m+[m[32m * M5 reclama al conductor con reservar y lo marca ocupado con ocupar; si pierde la carrera[m
+[32m+[m[32m * de asignación deshace su reserva con liberarReserva, que devuelve al conductor a[m
+[32m+[m[32m * `disponible` en lugar de sacarlo de servicio.[m
+  * M6 libera al concluir/cancelar el viaje; ninguna capa ajena escribe las tablas de M3.[m
+  * Todas las transiciones de ocupación deben ser condicionales y atómicas en PostgreSQL.[m
+  *[m
+[36m@@ -10,6 +12,7 @@[m
+  * @property {(datos: {usuarioId:string, tipo?:'auto'|'moto', plazas?:number, accesible?:boolean}) => Promise<boolean>} reservar[m
+  * @property {(datos: {usuarioId:string}) => Promise<boolean>} ocupar[m
+  * @property {(datos: {usuarioId:string}) => Promise<boolean>} liberar[m
+[32m+[m[32m * @property {(datos: {usuarioId:string}) => Promise<boolean>} liberarReserva[m
+  * @property {(datos: {usuarioId:string}) => Promise<{usuarioId:string, estadoOperativo:string, vehiculoActivoId:string|null}|null>} consultarEstadoOperativo[m
+  */[m
+ export {};[m
+[1mdiff --git a/src/dominio/conductores/servicio.js b/src/dominio/conductores/servicio.js[m
+[1mindex f51c09f..3207bf6 100644[m
+[1m--- a/src/dominio/conductores/servicio.js[m
+[1m+++ b/src/dominio/conductores/servicio.js[m
+[36m@@ -289,5 +289,15 @@[m [mexport function crearCasosConductores({ repositorio, servicioIdentidad, servicio[m
+     async liberar({ usuarioId }) {[m
+       return repositorio.liberar({ usuarioId, ahora: ahora() });[m
+     },[m
+[32m+[m
+[32m+[m[32m    /**[m
+[32m+[m[32m     * Deshace una reserva que no llegó a convertirse en viaje y devuelve al conductor a[m
+[32m+[m[32m     * `disponible`. Es la compensación del paso 1 del ADR 4: perder una carrera de[m
+[32m+[m[32m     * asignación no debe sacar de servicio al conductor, a diferencia de `liberar`, que[m
+[32m+[m[32m     * cierra un viaje y lo deja `no_disponible` hasta que vuelva a anunciarse.[m
+[32m+[m[32m     */[m
+[32m+[m[32m    async liberarReserva({ usuarioId }) {[m
+[32m+[m[32m      return repositorio.liberarReserva({ usuarioId, ahora: ahora() });[m
+[32m+[m[32m    },[m
+   };[m
+ }[m
+[1mdiff --git a/src/infra/db/conductores/repositorioConductoresPg.js b/src/infra/db/conductores/repositorioConductoresPg.js[m
+[1mindex 37a6bfa..c6d200b 100644[m
+[1m--- a/src/infra/db/conductores/repositorioConductoresPg.js[m
+[1m+++ b/src/infra/db/conductores/repositorioConductoresPg.js[m
+[36m@@ -356,6 +356,14 @@[m [mexport function crearRepositorioConductoresPg(pool) {[m
+       );[m
+       return rowCount === 1;[m
+     },[m
+[32m+[m[32m    async liberarReserva({ usuarioId, ahora }) {[m
+[32m+[m[32m      const { rowCount } = await pool.query([m
+[32m+[m[32m        `UPDATE conductores.perfiles SET estado_operativo='disponible', actualizado_en=$2[m
+[32m+[m[32m         WHERE usuario_id=$1 AND estado_operativo='reservado'`,[m
+[32m+[m[32m        [usuarioId, ahora],[m
+[32m+[m[32m      );[m
+[32m+[m[32m      return rowCount === 1;[m
+[32m+[m[32m    },[m
+     async buscarCalificacion(conductorId, viajeId, clienteUsuarioId) {[m
+       const { rows } = await pool.query([m
+         `SELECT * FROM conductores.calificaciones_clientes[m
+[1mdiff --git a/src/infra/http/app.js b/src/infra/http/app.js[m
+[1mindex 6930865..cb7fa1f 100644[m
+[1m--- a/src/infra/http/app.js[m
+[1m+++ b/src/infra/http/app.js[m
+[36m@@ -6,6 +6,7 @@[m [mimport { manejarErrores, respuestaError } from './middlewares/errores.js';[m
+ import { requestId } from './middlewares/requestId.js';[m
+ import { crearRutasClientes } from './rutas/clientes.js';[m
+ import { crearRutasConductores } from './rutas/conductores.js';[m
+[32m+[m[32mimport { crearRutasDespacho } from './rutas/despacho.js';[m
+ import { crearRutasIdentidad } from './rutas/identidad.js';[m
+ import { crearRutasSalud } from './rutas/salud.js';[m
+ import { crearRutasUbicacion } from './rutas/ubicacion.js';[m
+[36m@@ -16,6 +17,7 @@[m [mexport function crearApp({[m
+   casosClientes,[m
+   casosConductores,[m
+   casosUbicacion,[m
+[32m+[m[32m  casosDespacho,[m
+   autenticar,[m
+   limitadorLogin,[m
+   ejecutarIdempotente,[m
+[36m@@ -105,6 +107,15 @@[m [mexport function crearApp({[m
+     }),[m
+   );[m
+ [m
+[32m+[m[32m  app.use([m
+[32m+[m[32m    '/despacho',[m
+[32m+[m[32m    crearRutasDespacho({[m
+[32m+[m[32m      casos: casosDespacho,[m
+[32m+[m[32m      autenticar,[m
+[32m+[m[32m      ejecutarIdempotente,[m
+[32m+[m[32m    }),[m
+[32m+[m[32m  );[m
+[32m+[m
+   app.use((req, res) => {[m
+     return respuestaError([m
+       res,[m
+[1mdiff --git a/src/infra/memoria/conductores/repositorioConductoresMemoria.js b/src/infra/memoria/conductores/repositorioConductoresMemoria.js[m
+[1mindex e1272f3..c0a2e23 100644[m
+[1m--- a/src/infra/memoria/conductores/repositorioConductoresMemoria.js[m
+[1m+++ b/src/infra/memoria/conductores/repositorioConductoresMemoria.js[m
+[36m@@ -166,6 +166,14 @@[m [mexport function crearRepositorioConductoresMemoria() {[m
+       }));[m
+       return true;[m
+     },[m
+[32m+[m[32m    async liberarReserva({ usuarioId, ahora }) {[m
+[32m+[m[32m      const perfil = perfiles.get(usuarioId);[m
+[32m+[m[32m      if (!perfil || perfil.estadoOperativo !== 'reservado') return false;[m
+[32m+[m[32m      perfiles.set(usuarioId, new Conductor({[m
+[32m+[m[32m        ...perfil, estadoOperativo: 'disponible', actualizadoEn: ahora,[m
+[32m+[m[32m      }));[m
+[32m+[m[32m      return true;[m
+[32m+[m[32m    },[m
+     async buscarCalificacion(conductorId, viajeId, clienteUsuarioId) {[m
+       return calificaciones.get(`${conductorId}:${viajeId}:${clienteUsuarioId}`) ?? null;[m
+     },[m
+[1mdiff --git a/src/servidor.js b/src/servidor.js[m
+[1mindex 20444bb..cc75c55 100644[m
+[1m--- a/src/servidor.js[m
+[1m+++ b/src/servidor.js[m
+[36m@@ -20,6 +20,7 @@[m [mconst servidor = aplicacion.app.listen(entorno.PORT, () => {[m
+ });[m
+ [m
+ aplicacion.limpiezaUbicacion.iniciar();[m
+[32m+[m[32maplicacion.vencimientosDespacho.iniciar();[m
+ [m
+ let apagando = false;[m
+ [m

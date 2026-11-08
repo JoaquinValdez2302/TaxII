@@ -31,6 +31,8 @@ tags:
     description: Revisión administrativa, suspensiones y auditoría de conductores y vehículos.
   - name: Ubicación
     description: Posiciones de conductores, cercanía, ETA y geocodificación (M4).
+  - name: Despacho
+    description: Solicitudes de viaje, candidatos, ofertas con vencimiento y asignación única (M5).
 components:
   securitySchemes:
     bearerAuth:
@@ -742,6 +744,176 @@ components:
         direccionNormalizada: {type: string}
         latitud: {type: number}
         longitud: {type: number}
+    PuntoDespacho:
+      type: object
+      additionalProperties: false
+      required: [latitud, longitud]
+      properties:
+        latitud: {type: number, minimum: -90, maximum: 90, example: -34.6037}
+        longitud: {type: number, minimum: -180, maximum: 180, example: -58.3816}
+        direccion:
+          type: [string, 'null']
+          maxLength: 200
+          example: 'Av. de Mayo 1370'
+    EstimacionRecorrido:
+      type: object
+      required: [distanciaMetros, duracionSegundos]
+      properties:
+        distanciaMetros: {type: number, example: 2100}
+        duracionSegundos: {type: number, example: 420}
+    EstimacionEntrada:
+      type: object
+      additionalProperties: false
+      required: [origen, destino]
+      properties:
+        origen: {$ref: '#/components/schemas/PuntoDespacho'}
+        destino: {$ref: '#/components/schemas/PuntoDespacho'}
+    RespuestaEstimacion:
+      type: object
+      required: [origen, destino, estimacion]
+      properties:
+        origen: {$ref: '#/components/schemas/PuntoDespacho'}
+        destino: {$ref: '#/components/schemas/PuntoDespacho'}
+        estimacion: {$ref: '#/components/schemas/EstimacionRecorrido'}
+    SolicitudEntrada:
+      type: object
+      additionalProperties: false
+      required: [origen, destino]
+      properties:
+        origen: {$ref: '#/components/schemas/PuntoDespacho'}
+        destino: {$ref: '#/components/schemas/PuntoDespacho'}
+        tipoVehiculo:
+          type: [string, 'null']
+          enum: [auto, moto, null]
+          description: Si se omite, cualquier tipo habilitado es aceptable.
+        plazas: {type: integer, minimum: 1, maximum: 6, default: 1}
+        accesible: {type: boolean, default: false}
+    SolicitudDesdeReservaEntrada:
+      allOf:
+        - $ref: '#/components/schemas/SolicitudEntrada'
+        - type: object
+          required: [reservaId, clienteUsuarioId]
+          properties:
+            reservaId: {type: string, format: uuid}
+            clienteUsuarioId: {type: string, format: uuid}
+    SolicitudDespacho:
+      type: object
+      required: [id, clienteUsuarioId, origen, destino, plazas, accesible, estado, estimacion, buscaHasta, creadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        clienteUsuarioId: {type: string, format: uuid}
+        reservaId: {type: [string, 'null'], format: uuid}
+        origen: {$ref: '#/components/schemas/PuntoDespacho'}
+        destino: {$ref: '#/components/schemas/PuntoDespacho'}
+        tipoVehiculo: {type: [string, 'null'], enum: [auto, moto, null]}
+        plazas: {type: integer}
+        accesible: {type: boolean}
+        estado:
+          type: string
+          enum: [buscando, asignada, cancelada, sin_conductores]
+        conductorUsuarioId: {type: [string, 'null'], format: uuid}
+        vehiculoId: {type: [string, 'null'], format: uuid}
+        estimacion: {$ref: '#/components/schemas/EstimacionRecorrido'}
+        buscaHasta: {type: string, format: date-time}
+        asignadaEn: {type: [string, 'null'], format: date-time}
+        cerradaEn: {type: [string, 'null'], format: date-time}
+        motivoCierre: {type: [string, 'null']}
+        creadoEn: {type: string, format: date-time}
+        actualizadoEn: {type: string, format: date-time}
+    RespuestaSolicitud:
+      type: object
+      required: [solicitud, ofertasEmitidas]
+      properties:
+        solicitud: {$ref: '#/components/schemas/SolicitudDespacho'}
+        ofertasEmitidas:
+          type: integer
+          description: Ofertas emitidas en la primera ronda de búsqueda.
+          example: 3
+    RespuestaSolicitudDesdeReserva:
+      type: object
+      required: [solicitud, ofertasEmitidas, reutilizada]
+      properties:
+        solicitud: {$ref: '#/components/schemas/SolicitudDespacho'}
+        ofertasEmitidas: {type: integer}
+        reutilizada:
+          type: boolean
+          description: true cuando la reserva ya tenía una solicitud creada (RF-5.2).
+    RespuestaSolicitudUnica:
+      type: object
+      required: [solicitud]
+      properties:
+        solicitud: {$ref: '#/components/schemas/SolicitudDespacho'}
+    ListaSolicitudes:
+      type: object
+      required: [solicitudes]
+      properties:
+        solicitudes:
+          type: array
+          items: {$ref: '#/components/schemas/SolicitudDespacho'}
+    OfertaDespacho:
+      type: object
+      required: [id, solicitudId, conductorUsuarioId, vehiculoId, estado, distanciaMetros, etaSegundos, venceEn, creadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        solicitudId: {type: string, format: uuid}
+        conductorUsuarioId: {type: string, format: uuid}
+        vehiculoId: {type: string, format: uuid}
+        estado:
+          type: string
+          enum: [ofrecida, aceptada, rechazada, vencida, descartada]
+        distanciaMetros: {type: number}
+        etaSegundos: {type: number}
+        venceEn: {type: string, format: date-time}
+        creadoEn: {type: string, format: date-time}
+        respondidaEn: {type: [string, 'null'], format: date-time}
+    ListaOfertas:
+      type: object
+      required: [ofertas]
+      properties:
+        ofertas:
+          type: array
+          items: {$ref: '#/components/schemas/OfertaDespacho'}
+    RespuestaOfertaEntrada:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: {type: string, enum: [aceptada, rechazada]}
+    ResultadoRespuestaOferta:
+      type: object
+      required: [oferta, solicitud]
+      properties:
+        oferta: {$ref: '#/components/schemas/OfertaDespacho'}
+        solicitud:
+          oneOf:
+            - {$ref: '#/components/schemas/SolicitudDespacho'}
+            - {type: 'null'}
+          description: La solicitud asignada tras una aceptación; null tras un rechazo.
+    CancelacionDespachoEntrada:
+      type: object
+      additionalProperties: false
+      required: [motivo]
+      properties:
+        motivo: {type: string, minLength: 5, maxLength: 300, example: 'Conseguí otro transporte'}
+    EventoDespacho:
+      type: object
+      required: [id, solicitudId, tipo, creadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        solicitudId: {type: string, format: uuid}
+        tipo:
+          type: string
+          enum: [solicitud_creada, busqueda_iniciada, oferta_emitida, oferta_aceptada, oferta_rechazada, oferta_vencida, solicitud_asignada, solicitud_cancelada, busqueda_agotada]
+        actorUsuarioId: {type: [string, 'null'], format: uuid}
+        datos: {type: object, additionalProperties: true}
+        creadoEn: {type: string, format: date-time}
+    ListaEventosDespacho:
+      type: object
+      required: [eventos]
+      properties:
+        eventos:
+          type: array
+          items: {$ref: '#/components/schemas/EventoDespacho'}
   responses:
     Conductor200:
       description: Perfil e identidad del conductor
@@ -837,6 +1009,33 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    Estimacion200:
+      description: Distancia y duración estimadas del recorrido
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaEstimacion'}}}
+    Solicitud201:
+      description: Solicitud creada y primera ronda de ofertas emitida
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaSolicitud'}}}
+    SolicitudDesdeReserva201:
+      description: Solicitud creada desde una reserva, o la ya existente si se repite la activación
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaSolicitudDesdeReserva'}}}
+    Solicitud200:
+      description: Estado actual de la solicitud
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaSolicitudUnica'}}}
+    Solicitudes200:
+      description: Solicitudes del cliente, de la más reciente a la más antigua
+      content: {application/json: {schema: {$ref: '#/components/schemas/ListaSolicitudes'}}}
+    Ofertas200:
+      description: Ofertas vigentes del conductor
+      content: {application/json: {schema: {$ref: '#/components/schemas/ListaOfertas'}}}
+    RespuestaOferta200:
+      description: Resultado de aceptar o rechazar una oferta
+      content: {application/json: {schema: {$ref: '#/components/schemas/ResultadoRespuestaOferta'}}}
+    Reoferta200:
+      description: Nueva ronda de ofertas emitida
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaSolicitud'}}}
+    EventosDespacho200:
+      description: Bitácora de despacho de la solicitud (RF-5.9)
+      content: {application/json: {schema: {$ref: '#/components/schemas/ListaEventosDespacho'}}}
 paths:
   /health:
     get:
@@ -1959,3 +2158,197 @@ paths:
           $ref: '#/components/responses/Error401'
         '404':
           $ref: '#/components/responses/Error404'
+  /despacho/estimaciones:
+    post:
+      operationId: estimarRecorridoDespacho
+      tags: [Despacho]
+      summary: Estimar distancia y duración antes de solicitar un viaje
+      description: RF-5.1. No crea ningún recurso y está disponible para cualquier usuario autenticado.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/EstimacionEntrada'}}}
+      responses:
+        '200': {$ref: '#/components/responses/Estimacion200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+  /despacho/solicitudes:
+    post:
+      operationId: crearSolicitudViaje
+      tags: [Despacho]
+      summary: Solicitar un viaje inmediato
+      description: >-
+        RF-5.1 y RF-5.3. Crea la solicitud en estado `buscando` y emite la primera ronda de
+        ofertas a los conductores cercanos elegibles. Devuelve 409 `SOLICITUD_ACTIVA` si el
+        cliente ya tiene una solicitud en curso.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SolicitudEntrada'}}}
+      responses:
+        '201': {$ref: '#/components/responses/Solicitud201'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /despacho/solicitudes/desde-reserva:
+    post:
+      operationId: crearSolicitudDesdeReserva
+      tags: [Despacho]
+      summary: Activar una reserva vigente como solicitud de despacho
+      description: >-
+        RF-5.2. Idempotente respecto de `reservaId`: repetir la activación devuelve la misma
+        solicitud con `reutilizada: true` y no crea una segunda. Sólo operadores y administradores.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SolicitudDesdeReservaEntrada'}}}
+      responses:
+        '201': {$ref: '#/components/responses/SolicitudDesdeReserva201'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /despacho/solicitudes/me:
+    get:
+      operationId: listarMisSolicitudes
+      tags: [Despacho]
+      summary: Consultar mis solicitudes de viaje
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Solicitudes200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /despacho/ofertas/me:
+    get:
+      operationId: listarMisOfertas
+      tags: [Despacho]
+      summary: Consultar mis ofertas vigentes como conductor
+      description: RF-5.5. Sólo devuelve ofertas en estado `ofrecida` que todavía no vencieron.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Ofertas200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /despacho/ofertas/{ofertaId}/respuesta:
+    post:
+      operationId: responderOferta
+      tags: [Despacho]
+      summary: Aceptar o rechazar una oferta
+      description: >-
+        RF-5.5 y RF-5.6. Ante aceptaciones concurrentes exactamente un conductor queda
+        asignado; el resto recibe 409 `SOLICITUD_NO_DISPONIBLE` y vuelve a estar disponible.
+        Un conductor que ya tiene un viaje activo recibe 409 `CONDUCTOR_NO_DISPONIBLE`, y una
+        oferta expirada, 409 `OFERTA_VENCIDA`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: ofertaId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaOfertaEntrada'}}}
+      responses:
+        '200': {$ref: '#/components/responses/RespuestaOferta200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /despacho/clientes/{usuarioId}/solicitudes:
+    get:
+      operationId: listarSolicitudesDeCliente
+      tags: [Despacho]
+      summary: Consultar las solicitudes de un cliente (operación)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: usuarioId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200': {$ref: '#/components/responses/Solicitudes200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /despacho/solicitudes/{solicitudId}/cancelacion:
+    post:
+      operationId: cancelarSolicitudViaje
+      tags: [Despacho]
+      summary: Cancelar una solicitud antes del inicio del viaje
+      description: >-
+        RF-5.7. Puede cancelarla el cliente dueño o un operador. Si ya había un conductor
+        asignado, se lo libera. Una solicitud ya cerrada responde 409 `SOLICITUD_NO_CANCELABLE`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: solicitudId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CancelacionDespachoEntrada'}}}
+      responses:
+        '200': {$ref: '#/components/responses/Solicitud200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /despacho/solicitudes/{solicitudId}/ofertas:
+    post:
+      operationId: reintentarBusquedaDespacho
+      tags: [Despacho]
+      summary: Forzar una nueva ronda de ofertas (operación)
+      description: RF-5.3. Sólo para solicitudes que siguen en estado `buscando`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: solicitudId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200': {$ref: '#/components/responses/Reoferta200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /despacho/solicitudes/{solicitudId}/eventos:
+    get:
+      operationId: listarEventosDespacho
+      tags: [Despacho]
+      summary: Consultar la bitácora de despacho de una solicitud
+      description: RF-5.9. Accesible para el cliente, el conductor asignado y la operación.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: solicitudId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200': {$ref: '#/components/responses/EventosDespacho200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+  /despacho/solicitudes/{solicitudId}:
+    get:
+      operationId: obtenerSolicitudViaje
+      tags: [Despacho]
+      summary: Consultar el estado de una solicitud
+      description: RF-5.8. El estado `sin_conductores` indica que la ventana de búsqueda se agotó.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: solicitudId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200': {$ref: '#/components/responses/Solicitud200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}

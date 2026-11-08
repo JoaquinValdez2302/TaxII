@@ -166,6 +166,14 @@ export function crearRepositorioConductoresMemoria() {
       }));
       return true;
     },
+    async liberarReserva({ usuarioId, ahora }) {
+      const perfil = perfiles.get(usuarioId);
+      if (!perfil || perfil.estadoOperativo !== 'reservado') return false;
+      perfiles.set(usuarioId, new Conductor({
+        ...perfil, estadoOperativo: 'disponible', actualizadoEn: ahora,
+      }));
+      return true;
+    },
     async buscarCalificacion(conductorId, viajeId, clienteUsuarioId) {
       return calificaciones.get(`${conductorId}:${viajeId}:${clienteUsuarioId}`) ?? null;
     },

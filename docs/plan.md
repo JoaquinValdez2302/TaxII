@@ -1,9 +1,10 @@
 # Plan del proyecto TaxII
 
 > Estado: borrador de planificación.
-> Última actualización: 5 de noviembre de 2026.
-> Avance: M1, M2, M3 y M4 implementados; ADR 5 aceptado (búsqueda geográfica, retención y tarea pesada).
-> M5–M9 y variante C pendientes; ADR 4 pendiente (carrera de asignación).
+> Última actualización: 7 de noviembre de 2026.
+> Avance: M1, M2, M3, M4 y M5 implementados; ADR 4 aceptado (carrera de asignación) y
+> ADR 5 aceptado (búsqueda geográfica, retención y tarea pesada).
+> M6–M9 y variante C pendientes. El archivo del ADR 6 falta en el repositorio.
 > Responsables: Joaquín Rubén Valdez, Ian Gabriel Hakanson, Lucas Rabinovich.
 
 Este documento reconcilia los dos enunciados presentes en el repositorio y define el alcance, la
@@ -116,7 +117,7 @@ Se incorporan al alcance:
 | D-06 | **Variante C obligatoria** en el alcance | Aceptada en este plan | `VC-*` |
 | D-07 | Un esquema PostgreSQL por módulo, sin joins entre esquemas | Aceptada en este plan | ADR 6 |
 | D-08 | SSE para tiempo real, con recuperación por `Last-Event-ID` | Propuesta | ADR 7 (a escribir) |
-| D-09 | Bloqueo pesimista de fila (`SELECT ... FOR UPDATE`) para asignación | Propuesta | ADR 4 (a escribir) |
+| D-09 | Reserva en M3, reclamo con `SELECT ... FOR UPDATE` en M5 y compensación | Aceptada | ADR 4 |
 | D-10 | Búsqueda geográfica por geohash + btree, TTL y retención; versión ingenua de la tarea pesada medida antes de optimizar | Aceptada | ADR 5 |
 
 ## 4. Alcance unificado
@@ -345,7 +346,7 @@ Prioridad: P0 bloqueante, P1 necesaria para la fase, P2 deseable.
 |---|---|---|---|---|
 | T-001 | Reemplazar enunciados y corregir README | — | 0 | P0 |
 | T-002 | Migrar ADR 1–3 a Markdown en `docs/adr/` | — | 0 | P0 |
-| T-003 | ADR 4: asignación y orden de bloqueos | M5 | 0 | P0 |
+| T-003 | ADR 4: asignación y orden de bloqueos | M5 | 0 | P0 — hecho |
 | T-004 | ADR 5: estrategia de tarea pesada | M4/M5 | 0 | P0 |
 | T-005 | ADR 6: monolito modular y propiedad de datos | — | 0 | P0 |
 | T-006 | Esqueleto de proyecto, lockfile y scripts | — | 1 | P0 |
@@ -355,12 +356,12 @@ Prioridad: P0 bloqueante, P1 necesaria para la fase, P2 deseable.
 | T-010 | M2 perfiles y direcciones | M2 | 1 | P0 |
 | T-011 | M3 choferes, vehículos y habilitación | M3 | 1 | P0 |
 | T-012 | M4 ubicación, TTL y cercanía | M4 | 1 | P0 |
-| T-013 | M5 solicitud, ofertas y asignación | M5 | 1 | P0 |
+| T-013 | M5 solicitud, ofertas y asignación | M5 | 1 | P0 — hecho |
 | T-014 | M6 máquina de estados e historial | M6 | 1 | P0 |
 | T-015 | VC compatibilidad, capacidad y precio | VC | 1 | P0 |
 | T-016 | SSE y recuperación de estado | M6 | 1 | P1 |
 | T-017 | OpenAPI y pruebas de contrato | — | 1 | P0 |
-| T-018 | Suite de concurrencia Q-1 a Q-5 | M5/VC | 1 | P0 |
+| T-018 | Suite de concurrencia Q-1 a Q-5 | M5/VC | 1 | P0 — Q-1, Q-2, Q-3 y Q-6 hechos sobre memoria; faltan la variante PostgreSQL y Q-4/Q-5 (variante C) |
 | T-019 | Seguridad Q-6 a Q-8 | — | 1 | P0 |
 | T-020 | M7 tarifas y cobro simulado | M7 | 2 | P1 |
 | T-021 | M8 notificaciones, QR y comprobante | M8 | 2 | P1 |

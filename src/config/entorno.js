@@ -28,6 +28,11 @@ const esquemaEntorno = z
     GEOHASH_PRECISION: z.coerce.number().int().min(3).max(8).default(6),
     ETA_VELOCIDAD_PROMEDIO_KMH: z.coerce.number().positive().default(25),
     MAPAS_ADAPTADOR: z.enum(['haversine', 'falso']).default('haversine'),
+    DESPACHO_OFERTA_TTL_MS: z.coerce.number().int().positive().default(30_000),
+    DESPACHO_BUSQUEDA_MS: z.coerce.number().int().positive().default(180_000),
+    DESPACHO_OFERTAS_SIMULTANEAS: z.coerce.number().int().min(1).max(50).default(3),
+    DESPACHO_RADIO_BUSQUEDA_M: z.coerce.number().positive().optional(),
+    DESPACHO_VENCIMIENTOS_INTERVALO_MS: z.coerce.number().int().positive().default(5_000),
     CONFIAR_EN_PROXY: booleanTexto.default('false'),
   })
   .superRefine((valor, ctx) => {
@@ -36,6 +41,14 @@ const esquemaEntorno = z
         code: 'custom',
         path: ['DATABASE_URL'],
         message: 'DATABASE_URL es obligatoria cuando PERSISTENCIA=postgres',
+      });
+    }
+
+    if (valor.DESPACHO_OFERTA_TTL_MS > valor.DESPACHO_BUSQUEDA_MS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DESPACHO_OFERTA_TTL_MS'],
+        message: 'La vigencia de una oferta no puede superar la ventana de búsqueda',
       });
     }
 

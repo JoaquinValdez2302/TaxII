@@ -356,6 +356,14 @@ export function crearRepositorioConductoresPg(pool) {
       );
       return rowCount === 1;
     },
+    async liberarReserva({ usuarioId, ahora }) {
+      const { rowCount } = await pool.query(
+        `UPDATE conductores.perfiles SET estado_operativo='disponible', actualizado_en=$2
+         WHERE usuario_id=$1 AND estado_operativo='reservado'`,
+        [usuarioId, ahora],
+      );
+      return rowCount === 1;
+    },
     async buscarCalificacion(conductorId, viajeId, clienteUsuarioId) {
       const { rows } = await pool.query(
         `SELECT * FROM conductores.calificaciones_clientes

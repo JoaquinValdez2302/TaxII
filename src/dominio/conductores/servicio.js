@@ -289,5 +289,15 @@ export function crearCasosConductores({ repositorio, servicioIdentidad, servicio
     async liberar({ usuarioId }) {
       return repositorio.liberar({ usuarioId, ahora: ahora() });
     },
+
+    /**
+     * Deshace una reserva que no llegó a convertirse en viaje y devuelve al conductor a
+     * `disponible`. Es la compensación del paso 1 del ADR 4: perder una carrera de
+     * asignación no debe sacar de servicio al conductor, a diferencia de `liberar`, que
+     * cierra un viaje y lo deja `no_disponible` hasta que vuelva a anunciarse.
+     */
+    async liberarReserva({ usuarioId }) {
+      return repositorio.liberarReserva({ usuarioId, ahora: ahora() });
+    },
   };
 }
