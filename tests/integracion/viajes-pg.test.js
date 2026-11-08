@@ -29,6 +29,11 @@ before(async () => {
       JWT_SECRET: 'secreto-de-prueba-con-mas-de-32-caracteres-000',
       BCRYPT_COSTO: '4',
       VIAJES_GRACIA_CANCELACION_MS: '0',
+      // Este objeto reemplaza a process.env: lo que no esté acá toma el valor por omisión del
+      // esquema, no el del entorno de CI. RATE_LIMIT_LOGIN_MAX por omisión es 5 y cada alta
+      // de usuario hace un login, así que a partir del sexto llegaba 429. El limitador se
+      // prueba aparte, en tests/integracion/seguridad.test.js.
+      RATE_LIMIT_LOGIN_MAX: '200',
     });
     pool = crearPool(entorno);
     await aplicarMigraciones(pool, { registrar: () => {} });
@@ -83,6 +88,9 @@ async function crearUsuario(rol, etiqueta) {
   const login = await peticion(baseUrl, '/auth/login', {
     method: 'POST', body: { email, contrasena: 'Password123!' },
   });
+  // Sin esta comprobación, un login rechazado se manifestaba como "Cannot read properties of
+  // undefined (reading 'id')" en la línea siguiente, que no dice nada del motivo real.
+  assert.equal(login.estado, 200, JSON.stringify(login.cuerpo));
   return { usuarioId: login.cuerpo.usuario.id, token: login.cuerpo.tokens.acceso };
 }
 

@@ -37,6 +37,12 @@ before(async () => {
       JWT_SECRET: 'secreto-de-prueba-con-mas-de-32-caracteres-000',
       BCRYPT_COSTO: '4',
       DESPACHO_OFERTAS_SIMULTANEAS: String(CANTIDAD_CONDUCTORES),
+      // Imprescindible y fácil de pasar por alto: este objeto reemplaza a process.env, así
+      // que las variables que no estén acá toman el valor por omisión del esquema, no el del
+      // entorno de CI. RATE_LIMIT_LOGIN_MAX por omisión es 5 y acá se dan de alta cincuenta
+      // conductores con un login cada uno, de modo que el sexto recibía 429. El limitador
+      // tiene su propia prueba en tests/integracion/seguridad.test.js; acá sólo estorba.
+      RATE_LIMIT_LOGIN_MAX: String(CANTIDAD_CONDUCTORES * 4),
     });
     pool = crearPool(entorno);
     await aplicarMigraciones(pool, { registrar: () => {} });
