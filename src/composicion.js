@@ -14,6 +14,7 @@ import { crearRepositorioCalificacionesPg } from './infra/db/clientes/repositori
 import { crearRepositorioConductoresPg } from './infra/db/conductores/repositorioConductoresPg.js';
 import { crearRepositorioUbicacionesPg } from './infra/db/ubicacion/repositorioUbicacionesPg.js';
 import { crearRepositorioDespachoPg } from './infra/db/despacho/repositorioDespachoPg.js';
+import { crearRepositorioViajesPg } from './infra/db/viajes/repositorioViajesPg.js';
 import { crearRepositorioUsuariosMemoria } from './infra/memoria/identidad/repositorioUsuariosMemoria.js';
 import { crearRepositorioSesionesMemoria } from './infra/memoria/identidad/repositorioSesionesMemoria.js';
 import { crearRepositorioRecuperacionMemoria } from './infra/memoria/identidad/repositorioRecuperacionMemoria.js';
@@ -25,6 +26,7 @@ import { crearRepositorioCalificacionesMemoria } from './infra/memoria/clientes/
 import { crearRepositorioConductoresMemoria } from './infra/memoria/conductores/repositorioConductoresMemoria.js';
 import { crearRepositorioUbicacionesMemoria } from './infra/memoria/ubicacion/repositorioUbicacionesMemoria.js';
 import { crearRepositorioDespachoMemoria } from './infra/memoria/despacho/repositorioDespachoMemoria.js';
+import { crearRepositorioViajesMemoria } from './infra/memoria/viajes/repositorioViajesMemoria.js';
 import { crearServicioMapasFalso } from './infra/memoria/mapas/servicioMapasFalso.js';
 import { crearServicioMapasHaversine } from './infra/externos/mapas/servicioMapasHaversine.js';
 import { crearLimpiezaUbicacion } from './infra/ubicacion/limpieza.js';
@@ -33,7 +35,14 @@ import { logger } from './infra/observabilidad/logger.js';
 import { crearNotificadorLog, crearNotificadorMemoria } from './infra/memoria/notificadorMemoria.js';
 import { crearServicioIdentidad } from './infra/clientes/servicioIdentidad.js';
 import { crearServicioViajesNoDisponible } from './infra/clientes/servicioViajesNoDisponible.js';
+import {
+  crearServicioViajes,
+  crearServicioViajesDiferido,
+} from './infra/viajes/servicioViajes.js';
+import { crearBusEventosMemoria } from './infra/viajes/busEventosMemoria.js';
+import { crearServicioTarifasSimulado } from './infra/tarifas/servicioTarifasSimulado.js';
 import { relojSistema } from './infra/relojSistema.js';
+import { sembrarUsuariosEnRepositorio } from './infra/semilla/usuariosDePrueba.js';
 import { crearHasherBcrypt } from './infra/seguridad/hasherBcrypt.js';
 import { crearServicioTokens } from './infra/seguridad/tokensJose.js';
 import { crearServicioIdempotencia } from './dominio/idempotencia/servicio.js';
@@ -76,6 +85,7 @@ import {
 import { crearCasosConductores } from './dominio/conductores/servicio.js';
 import { crearCasosUbicacion } from './dominio/ubicacion/servicio.js';
 import { crearCasosDespacho } from './dominio/despacho/servicio.js';
+import { crearCasosViajes } from './dominio/viajes/servicio.js';
 
 export function crearRepositoriosMemoria() {
   return {
@@ -92,6 +102,7 @@ export function crearRepositoriosMemoria() {
     conductores: crearRepositorioConductoresMemoria(),
     ubicacion: crearRepositorioUbicacionesMemoria(),
     despacho: crearRepositorioDespachoMemoria(),
+    viajes: crearRepositorioViajesMemoria(),
   };
 }
 
@@ -110,6 +121,7 @@ export function crearRepositoriosPg(pool) {
     conductores: crearRepositorioConductoresPg(pool),
     ubicacion: crearRepositorioUbicacionesPg(pool),
     despacho: crearRepositorioDespachoPg(pool),
+    viajes: crearRepositorioViajesPg(pool),
   };
 }
 
@@ -130,6 +142,20 @@ export async function crearAplicacion({
       : crearRepositoriosMemoria());
 
   const hasher = dependencias.hasher ?? crearHasherBcrypt(entorno.BCRYPT_COSTO);
+  /**
+   * Siembra los usuarios de prueba a través del puerto, de modo que `PERSISTENCIA=memoria`
+   * arranque con cuentas usables sin necesitar PostgreSQL ni `npm run seed`. El entorno
+   * rechaza esta variable en producción.
+   */
+  if (entorno.SEMILLA_AL_ARRANCAR) {
+    const resultado = await sembrarUsuariosEnRepositorio({
+      repositorioUsuarios: repositorios.usuarios,
+      hasher,
+      reloj: relojSistema,
+    });
+    logger.info('usuarios de prueba sembrados al arrancar', resultado);
+  }
+
   const servicioTokens =
     dependencias.servicioTokens ??
     crearServicioTokens({
@@ -146,8 +172,18 @@ export async function crearAplicacion({
   const servicioIdentidad =
     dependencias.servicioIdentidad ??
     crearServicioIdentidad({ repositorioUsuarios: repositorios.usuarios });
-  const servicioViajes =
-    dependencias.servicioViajes ?? crearServicioViajesNoDisponible();
+  /**
+   * M2 y M3 dependen de `ServicioViajes` (M6), y M6 depende de M3 para liberar al conductor:
+   * hay un ciclo. Se rompe acá, en el cableado, y no en el dominio (ADR 8, decisión 6).
+   * El reenviador arranca apuntando al adaptador `no disponible` y, una vez construido M6,
+   * se le cambia el destino más abajo. Si el consumidor inyecta su propio `servicioViajes`
+   * (los tests de M2 y M3 lo hacen), se respeta y no se reemplaza.
+   */
+  const servicioViajesExterno = dependencias.servicioViajes ?? null;
+  const servicioViajesDiferido = crearServicioViajesDiferido(
+    servicioViajesExterno ?? crearServicioViajesNoDisponible(),
+  );
+  const servicioViajes = servicioViajesDiferido;
 
   const ttlAccesoMs = entorno.JWT_TTL_ACCESO_SEGUNDOS * 1000;
   const ttlRefrescoMs = entorno.JWT_TTL_REFRESCO_SEGUNDOS * 1000;
@@ -313,6 +349,38 @@ export async function crearAplicacion({
     }),
   });
 
+  const busEventosViajes = dependencias.busEventosViajes ?? crearBusEventosMemoria({ logger });
+
+  const servicioTarifas =
+    dependencias.servicioTarifas ??
+    crearServicioTarifasSimulado({
+      cargoCancelacionBase: entorno.TARIFAS_CARGO_CANCELACION_BASE,
+      cargoCancelacionPorKm: entorno.TARIFAS_CARGO_CANCELACION_POR_KM,
+      cargoCancelacionMaximo: entorno.TARIFAS_CARGO_CANCELACION_MAXIMO,
+      moneda: entorno.TARIFAS_MONEDA,
+    });
+
+  const casosViajes = crearCasosViajes({
+    repositorio: repositorios.viajes,
+    servicioDespacho: casosDespacho,
+    servicioConductores: casosConductores,
+    servicioTarifas,
+    busEventos: busEventosViajes,
+    reloj: relojSistema,
+    configuracion: Object.freeze({
+      graciaCancelacionMs: entorno.VIAJES_GRACIA_CANCELACION_MS,
+      intentosCodigoMaximos: entorno.VIAJES_INTENTOS_CODIGO_MAXIMOS,
+    }),
+  });
+
+  // Cierre del ciclo: desde acá, el historial y las calificaciones de M2 y M3 dejan de
+  // responder 503 y pasan a leer los viajes reales de M6.
+  if (!servicioViajesExterno) {
+    servicioViajesDiferido.establecerDestino(
+      crearServicioViajes({ repositorio: repositorios.viajes }),
+    );
+  }
+
   const vencimientosDespacho = crearVencimientosDespacho({
     casos: casosDespacho,
     intervaloMs: entorno.DESPACHO_VENCIMIENTOS_INTERVALO_MS,
@@ -343,10 +411,10 @@ export async function crearAplicacion({
       return true;
     }
     const { rows } = await pool.query(
-      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho",
+      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho, to_regclass('viajes.viajes') AS viajes",
     );
     return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores &&
-      rows[0]?.ubicacion && rows[0]?.despacho);
+      rows[0]?.ubicacion && rows[0]?.despacho && rows[0]?.viajes);
   };
 
   const app = crearApp({
@@ -356,6 +424,7 @@ export async function crearAplicacion({
     casosConductores,
     casosUbicacion,
     casosDespacho,
+    casosViajes,
     autenticar,
     limitadorLogin,
     ejecutarIdempotente,
@@ -369,12 +438,15 @@ export async function crearAplicacion({
     casosConductores,
     casosUbicacion,
     casosDespacho,
+    casosViajes,
     repositorios,
     notificador,
     servicioTokens,
     servicioIdentidad,
     servicioViajes,
     servicioMapas,
+    servicioTarifas,
+    busEventosViajes,
     hasher,
     verificarListo,
     limpiezaUbicacion,

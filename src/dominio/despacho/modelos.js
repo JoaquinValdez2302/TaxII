@@ -10,7 +10,7 @@ export const ORIGENES_SOLICITUD = Object.freeze(['inmediata', 'reserva']);
 export const TIPOS_EVENTO = Object.freeze([
   'solicitud_creada', 'busqueda_iniciada', 'oferta_emitida', 'oferta_aceptada',
   'oferta_rechazada', 'oferta_vencida', 'solicitud_asignada', 'solicitud_cancelada',
-  'busqueda_agotada',
+  'busqueda_agotada', 'solicitud_reabierta',
 ]);
 
 export class SolicitudDespacho {

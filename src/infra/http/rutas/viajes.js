@@ -1,0 +1,171 @@
+import { Router } from 'express';
+import { autorizar } from '../middlewares/autorizar.js';
+import { validar } from '../middlewares/validar.js';
+import {
+  consultaTransiciones, esquemaCancelacionViaje, esquemaCrearViaje, esquemaFinalizacion,
+  esquemaInicio, parametroViaje,
+} from './esquemasViajes.js';
+
+const LATIDO_MS = 15_000;
+
+export function crearRutasViajes({ casos, autenticar, ejecutarIdempotente }) {
+  const router = Router();
+  const cliente = [autenticar, autorizar('pasajero')];
+  const conductor = [autenticar, autorizar('chofer')];
+  const personal = [autenticar, autorizar('operador', 'administrador')];
+  const participante = [autenticar, autorizar('pasajero', 'chofer', 'operador', 'administrador')];
+
+  function mutar(alcance, estadoHttp, ejecutar) {
+    return async (req, res) => {
+      await ejecutarIdempotente(req, res, {
+        alcance: `${alcance}:${req.usuario.id}:${req.params.viajeId ?? ''}`,
+        operacion: async () => ({ estadoHttp, cuerpo: await ejecutar(req) }),
+      });
+    };
+  }
+
+  router.post('/', [autenticar, autorizar('chofer', 'operador', 'administrador')],
+    validar({ body: esquemaCrearViaje }),
+    async (req, res) => {
+      await ejecutarIdempotente(req, res, {
+        alcance: `viajes.crear:${req.usuario.id}:${req.validado.body.solicitudId}`,
+        operacion: async () => ({
+          estadoHttp: 201,
+          cuerpo: await casos.crearViaje({ actor: req.usuario, datos: req.validado.body }),
+        }),
+      });
+    });
+
+  router.get('/me/activo', participante, async (req, res) => {
+    res.json(await casos.obtenerViajeActivo({ actor: req.usuario }));
+  });
+
+  router.post('/:viajeId/codigo-verificacion', ...cliente,
+    validar({ params: parametroViaje }),
+    mutar('viajes.codigo', 201, (req) => casos.emitirCodigoVerificacion({
+      actor: req.usuario, viajeId: req.validado.params.viajeId,
+    })));
+
+  router.post('/:viajeId/arribo', ...conductor,
+    validar({ params: parametroViaje }),
+    mutar('viajes.arribo', 200, (req) => casos.declararArribo({
+      actor: req.usuario, viajeId: req.validado.params.viajeId,
+    })));
+
+  router.post('/:viajeId/inicio', ...conductor,
+    validar({ params: parametroViaje, body: esquemaInicio }),
+    mutar('viajes.inicio', 200, (req) => casos.iniciarViaje({
+      actor: req.usuario, viajeId: req.validado.params.viajeId, datos: req.validado.body,
+    })));
+
+  router.post('/:viajeId/finalizacion', ...conductor,
+    validar({ params: parametroViaje, body: esquemaFinalizacion }),
+    mutar('viajes.finalizacion', 200, (req) => casos.finalizarViaje({
+      actor: req.usuario, viajeId: req.validado.params.viajeId, datos: req.validado.body,
+    })));
+
+  router.post('/:viajeId/cancelacion-cliente', ...cliente,
+    validar({ params: parametroViaje, body: esquemaCancelacionViaje }),
+    mutar('viajes.cancelacion.cliente', 200, (req) => casos.cancelarPorCliente({
+      actor: req.usuario, viajeId: req.validado.params.viajeId, datos: req.validado.body,
+    })));
+
+  router.post('/:viajeId/cancelacion-conductor', ...conductor,
+    validar({ params: parametroViaje, body: esquemaCancelacionViaje }),
+    mutar('viajes.cancelacion.conductor', 200, (req) => casos.cancelarPorConductor({
+      actor: req.usuario, viajeId: req.validado.params.viajeId, datos: req.validado.body,
+    })));
+
+  router.post('/:viajeId/cancelacion-operador', ...personal,
+    validar({ params: parametroViaje, body: esquemaCancelacionViaje }),
+    mutar('viajes.cancelacion.operador', 200, (req) => casos.cancelarPorOperador({
+      actor: req.usuario, viajeId: req.validado.params.viajeId, datos: req.validado.body,
+    })));
+
+  router.get('/:viajeId/transiciones', participante,
+    validar({ params: parametroViaje, query: consultaTransiciones }),
+    async (req, res) => {
+      res.json(await casos.listarTransiciones({
+        actor: req.usuario,
+        viajeId: req.validado.params.viajeId,
+        desdeSecuencia: req.validado.query.desdeSecuencia,
+      }));
+    });
+
+  /**
+   * SSE (ADR 8, decisión 5). Secuencia: snapshot del estado actual, luego lo que el cliente
+   * se perdió según `Last-Event-ID`, y después el flujo vivo. La recuperación se lee del
+   * historial en la base, así que no se pierden eventos ante un reinicio del proceso.
+   *
+   * Exige el mismo `Authorization: Bearer` que el resto de la API. `EventSource` del
+   * navegador no puede enviar encabezados, así que el cliente de TP3 usará `fetch` con
+   * streaming; no se admite el token por query string.
+   */
+  router.get('/:viajeId/eventos', participante,
+    validar({ params: parametroViaje }),
+    async (req, res, next) => {
+      const { viajeId } = req.validado.params;
+      const ultimoVisto = Number.parseInt(req.get('last-event-id') ?? '', 10);
+
+      let suscripcion;
+      try {
+        suscripcion = await casos.suscribirse({
+          actor: req.usuario,
+          viajeId,
+          desdeSecuencia: Number.isInteger(ultimoVisto) ? ultimoVisto : undefined,
+          escucha: (evento) => enviar(evento.tipo, evento.datos, evento.id),
+        });
+      } catch (error) {
+        return next(error);
+      }
+
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+
+      function enviar(tipo, datos, id) {
+        if (res.writableEnded) {
+          return;
+        }
+        if (id !== undefined) {
+          res.write(`id: ${id}\n`);
+        }
+        res.write(`event: ${tipo}\n`);
+        res.write(`data: ${JSON.stringify(datos)}\n\n`);
+      }
+
+      enviar('snapshot', suscripcion.viaje);
+      for (const evento of suscripcion.perdidos) {
+        enviar(evento.tipo, evento.datos, evento.id);
+      }
+
+      // Comentario SSE periódico: mantiene viva la conexión a través de proxies.
+      const latido = setInterval(() => {
+        if (!res.writableEnded) {
+          res.write(': latido\n\n');
+        }
+      }, LATIDO_MS);
+      latido.unref?.();
+
+      const cerrar = () => {
+        clearInterval(latido);
+        suscripcion.cancelar();
+      };
+      req.on('close', cerrar);
+      res.on('close', cerrar);
+      return undefined;
+    });
+
+  router.get('/:viajeId', participante,
+    validar({ params: parametroViaje }),
+    async (req, res) => {
+      res.json(await casos.obtenerViaje({
+        actor: req.usuario, viajeId: req.validado.params.viajeId,
+      }));
+    });
+
+  return router;
+}

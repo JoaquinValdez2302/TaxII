@@ -1,0 +1,513 @@
+import { randomUUID } from 'node:crypto';
+import {
+  ErrorDeAutorizacion, ErrorDeConflicto, ErrorNoEncontrado,
+} from '../errores.js';
+import { ROLES } from '../identidad/Usuario.js';
+import { TRANSICIONES, TransicionViaje, Viaje } from './modelos.js';
+import {
+  codigoVerificacionValido, distanciaRecorrida, duracionRecorrida,
+  evaluarCargoCancelacion, generarCodigoVerificacion, hashearCodigo,
+  motivo as validarMotivo, texto,
+} from './valores.js';
+
+const LIMITE_HISTORIAL = 20;
+
+function conflicto(codigo, mensaje) {
+  throw new ErrorDeConflicto(codigo, mensaje);
+}
+
+export function crearCasosViajes({
+  repositorio,
+  servicioDespacho,
+  servicioConductores,
+  servicioTarifas,
+  busEventos,
+  reloj,
+  configuracion,
+}) {
+  const ahora = () => reloj.ahora();
+
+  function esPersonal(actor) {
+    return [ROLES.OPERADOR, ROLES.ADMINISTRADOR].includes(actor.rol);
+  }
+
+  function exigirPersonal(actor) {
+    if (!esPersonal(actor)) {
+      throw new ErrorDeAutorizacion('ROL_INSUFICIENTE', 'Se requiere un operador o un administrador.');
+    }
+  }
+
+  async function viajeRequerido(viajeId) {
+    const viaje = await repositorio.buscar(viajeId);
+    if (!viaje) {
+      throw new ErrorNoEncontrado('VIAJE_NO_ENCONTRADO', 'El viaje no existe.');
+    }
+    return viaje;
+  }
+
+  /** El rol nunca alcanza por sí solo: se exige además pertenencia al viaje. */
+  function exigirAcceso(actor, viaje) {
+    if (!viaje.participa(actor.id) && !esPersonal(actor)) {
+      throw new ErrorDeAutorizacion('VIAJE_AJENO', 'No tiene acceso a este viaje.');
+    }
+  }
+
+  function exigirConductorDelViaje(actor, viaje) {
+    if (actor.rol !== ROLES.CHOFER) {
+      throw new ErrorDeAutorizacion('USUARIO_NO_ES_CONDUCTOR', 'Se requiere el rol de conductor.');
+    }
+    if (viaje.conductorUsuarioId !== actor.id) {
+      throw new ErrorDeAutorizacion('VIAJE_AJENO', 'El viaje está asignado a otro conductor.');
+    }
+  }
+
+  function exigirClienteDelViaje(actor, viaje) {
+    if (actor.rol !== ROLES.PASAJERO) {
+      throw new ErrorDeAutorizacion('USUARIO_NO_ES_CLIENTE', 'Se requiere el rol de pasajero.');
+    }
+    if (viaje.clienteUsuarioId !== actor.id) {
+      throw new ErrorDeAutorizacion('VIAJE_AJENO', 'El viaje pertenece a otro cliente.');
+    }
+  }
+
+  /**
+   * Registra la transición en el historial no destructivo (RF-6.8) y la publica por el bus
+   * para los suscriptores del SSE. La secuencia la asigna el repositorio.
+   */
+  async function registrar({
+    viaje, tipo, estadoAnterior, estadoNuevo, actor, motivo = null, datos = {},
+  }) {
+    const transicion = await repositorio.registrarTransicion(new TransicionViaje({
+      id: randomUUID(),
+      viajeId: viaje.id,
+      tipo,
+      estadoAnterior,
+      estadoNuevo,
+      actorUsuarioId: actor?.id ?? null,
+      actorRol: actor?.rol ?? null,
+      motivo,
+      datos,
+      creadoEn: ahora(),
+    }));
+    busEventos.publicar(viaje.id, transicion.aEvento());
+    return transicion;
+  }
+
+  /**
+   * Aplica una transición de la tabla única de `modelos.js` (RF-6.1). Verifica el estado
+   * contra la tabla antes de tocar la base, y la base vuelve a verificarlo de forma
+   * condicional: dos peticiones simultáneas no pueden ambas avanzar el viaje.
+   */
+  async function transicionar({ viaje, nombre, actor, campos = {}, tipo, motivo = null, datos = {} }) {
+    const transicion = TRANSICIONES[nombre];
+
+    if (!transicion.desde.includes(viaje.estado)) {
+      conflicto(
+        'TRANSICION_NO_PERMITIDA',
+        `Un viaje en estado ${viaje.estado} no admite esta operación.`,
+      );
+    }
+
+    const instante = ahora();
+    const actualizado = await repositorio.aplicarTransicion({
+      viajeId: viaje.id,
+      transicion: nombre,
+      estadoNuevo: transicion.hacia,
+      campos,
+      ahora: instante,
+    });
+
+    if (!actualizado) {
+      conflicto(
+        'TRANSICION_NO_PERMITIDA',
+        'El viaje cambió de estado mientras se procesaba la operación.',
+      );
+    }
+
+    await registrar({
+      viaje: actualizado,
+      tipo,
+      estadoAnterior: viaje.estado,
+      estadoNuevo: transicion.hacia,
+      actor,
+      motivo,
+      datos,
+    });
+
+    return actualizado;
+  }
+
+  async function cancelar({ actor, viajeId, datos, nombreTransicion, origenCancelacion }) {
+    const viaje = await viajeRequerido(viajeId);
+    const razon = validarMotivo(datos.motivo);
+
+    const cargo = evaluarCargoCancelacion({
+      viaje,
+      origenCancelacion,
+      ahora: ahora(),
+      graciaMs: configuracion.graciaCancelacionMs,
+    });
+
+    let cargoCancelacion = { aplica: false, motivo: cargo.motivo, importe: 0, moneda: null, origen: null };
+    if (cargo.aplica) {
+      const calculo = await servicioTarifas.calcularCargoCancelacion({ viaje, motivo: cargo.motivo });
+      cargoCancelacion = {
+        aplica: true,
+        motivo: cargo.motivo,
+        importe: calculo.importe,
+        moneda: calculo.moneda,
+        origen: calculo.origen,
+      };
+    }
+
+    const estadoPrevio = viaje.estado;
+    const cancelado = await transicionar({
+      viaje,
+      nombre: nombreTransicion,
+      actor,
+      campos: {
+        canceladoEn: ahora(),
+        canceladoPor: origenCancelacion,
+        motivoCancelacion: razon,
+        cargoCancelacion,
+      },
+      tipo: 'viaje_cancelado',
+      motivo: razon,
+      datos: { canceladoPor: origenCancelacion, cargoCancelacion },
+    });
+
+    // El conductor queda fuera de servicio hasta volver a anunciarse, igual que al finalizar.
+    await servicioConductores.liberar({ usuarioId: cancelado.conductorUsuarioId });
+
+    // RF-6.7: la solicitud vuelve al despacho sólo si el viaje no había comenzado.
+    let solicitudReabierta = false;
+    if (origenCancelacion === 'conductor' && estadoPrevio !== 'en_curso') {
+      const reabierta = await servicioDespacho.reabrirSolicitud({
+        solicitudId: cancelado.solicitudId,
+        motivo: `El conductor canceló el viaje: ${razon}`,
+      });
+      solicitudReabierta = Boolean(reabierta);
+    }
+
+    return { viaje: cancelado.aPublico(), solicitudReabierta };
+  }
+
+  return {
+    /**
+     * RF-6.1. Crea el viaje a partir de una asignación de M5 (ADR 8, decisión 7).
+     * Idempotente respecto de `solicitudId`, garantizado además por índice único.
+     */
+    async crearViaje({ actor, datos }) {
+      const asignacion = await servicioDespacho.obtenerAsignacion({
+        solicitudId: datos.solicitudId,
+      });
+      if (!asignacion) {
+        throw new ErrorNoEncontrado(
+          'ASIGNACION_NO_ENCONTRADA',
+          'No existe una solicitud asignada con ese identificador.',
+        );
+      }
+
+      const esConductorAsignado = actor.rol === ROLES.CHOFER &&
+        asignacion.conductorUsuarioId === actor.id;
+      if (!esConductorAsignado && !esPersonal(actor)) {
+        throw new ErrorDeAutorizacion(
+          'ASIGNACION_AJENA',
+          'Sólo el conductor asignado o un operador pueden abrir el viaje.',
+        );
+      }
+
+      const existente = await repositorio.buscarPorSolicitud(datos.solicitudId);
+      if (existente) {
+        return { viaje: existente.aPublico(), reutilizado: true };
+      }
+
+      const instante = ahora();
+      const viaje = new Viaje({
+        id: randomUUID(),
+        solicitudId: asignacion.solicitudId,
+        clienteUsuarioId: asignacion.clienteUsuarioId,
+        conductorUsuarioId: asignacion.conductorUsuarioId,
+        vehiculoId: asignacion.vehiculoId,
+        origen: asignacion.origen,
+        destino: asignacion.destino,
+        estado: 'asignado',
+        estimacion: asignacion.estimacion,
+        recorrido: null,
+        arribadoEn: null,
+        iniciadoEn: null,
+        finalizadoEn: null,
+        canceladoEn: null,
+        canceladoPor: null,
+        motivoCancelacion: null,
+        cargoCancelacion: null,
+        codigoEmitido: false,
+        intentosCodigo: 0,
+        inicioBloqueado: false,
+        creadoEn: instante,
+        actualizadoEn: instante,
+      });
+
+      const creado = await repositorio.crear(viaje);
+      if (!creado) {
+        const concurrente = await repositorio.buscarPorSolicitud(datos.solicitudId);
+        return { viaje: concurrente.aPublico(), reutilizado: true };
+      }
+
+      await registrar({
+        viaje: creado,
+        tipo: 'viaje_creado',
+        estadoAnterior: null,
+        estadoNuevo: 'asignado',
+        actor,
+        datos: { solicitudId: creado.solicitudId },
+      });
+
+      return { viaje: creado.aPublico(), reutilizado: false };
+    },
+
+    /** RF-6.2. Estado actual y resumen del viaje, para cualquier parte autorizada. */
+    async obtenerViaje({ actor, viajeId }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirAcceso(actor, viaje);
+      return { viaje: viaje.aPublico() };
+    },
+
+    /** RF-6.2. Resumen del viaje activo del actor, para la pantalla principal. */
+    async obtenerViajeActivo({ actor }) {
+      let viaje = null;
+      if (actor.rol === ROLES.PASAJERO) {
+        viaje = await repositorio.buscarActivoDeCliente(actor.id);
+      } else if (actor.rol === ROLES.CHOFER) {
+        viaje = await repositorio.buscarActivoDeConductor(actor.id);
+      } else {
+        exigirPersonal(actor);
+      }
+
+      return { viaje: viaje ? viaje.aPublico() : null };
+    },
+
+    /** RF-6.8. Historial no destructivo de estados, actores, fechas y motivos. */
+    async listarTransiciones({ actor, viajeId, desdeSecuencia }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirAcceso(actor, viaje);
+      const transiciones = await repositorio.listarTransiciones({ viajeId, desdeSecuencia });
+      return { transiciones: transiciones.map((transicion) => transicion.aPublico()) };
+    },
+
+    /** RF-6.3. El conductor asignado declara que llegó al punto de retiro. */
+    async declararArribo({ actor, viajeId }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirConductorDelViaje(actor, viaje);
+
+      const arribado = await transicionar({
+        viaje,
+        nombre: 'arribar',
+        actor,
+        campos: { arribadoEn: ahora() },
+        tipo: 'conductor_arribo',
+      });
+
+      return { viaje: arribado.aPublico() };
+    },
+
+    /**
+     * RF-6.4. El viaje sólo inicia con el código de un solo uso que tiene el cliente.
+     * El contador de intentos fallidos se incrementa de forma atómica y bloquea al sexto.
+     */
+    async iniciarViaje({ actor, viajeId, datos }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirConductorDelViaje(actor, viaje);
+      const codigo = codigoVerificacionValido(datos.codigoVerificacion);
+
+      if (!TRANSICIONES.iniciar.desde.includes(viaje.estado)) {
+        conflicto(
+          'TRANSICION_NO_PERMITIDA',
+          `Un viaje en estado ${viaje.estado} no admite esta operación.`,
+        );
+      }
+      if (!viaje.codigoEmitido) {
+        conflicto(
+          'CODIGO_NO_EMITIDO',
+          'El cliente todavía no emitió el código de inicio del viaje.',
+        );
+      }
+      if (viaje.inicioBloqueado) {
+        conflicto(
+          'INICIO_BLOQUEADO',
+          'Se agotaron los intentos de verificación. El cliente debe emitir un código nuevo.',
+        );
+      }
+
+      const verificacion = await repositorio.verificarCodigo({
+        viajeId,
+        codigo: hashearCodigo(codigo),
+        intentosMaximos: configuracion.intentosCodigoMaximos,
+        ahora: ahora(),
+      });
+
+      if (!verificacion.coincide) {
+        await registrar({
+          viaje,
+          tipo: 'intento_fallido',
+          estadoAnterior: viaje.estado,
+          estadoNuevo: viaje.estado,
+          actor,
+          datos: { intentos: verificacion.intentos, bloqueado: verificacion.bloqueado },
+        });
+        if (verificacion.bloqueado) {
+          conflicto(
+            'INICIO_BLOQUEADO',
+            'Se agotaron los intentos de verificación. El cliente debe emitir un código nuevo.',
+          );
+        }
+        conflicto(
+          'CODIGO_VERIFICACION_INVALIDO',
+          `El código de verificación no es correcto. Intentos restantes: ${
+            configuracion.intentosCodigoMaximos - verificacion.intentos
+          }.`,
+        );
+      }
+
+      const iniciado = await transicionar({
+        viaje,
+        nombre: 'iniciar',
+        actor,
+        campos: { iniciadoEn: ahora() },
+        tipo: 'viaje_iniciado',
+      });
+
+      return { viaje: iniciado.aPublico() };
+    },
+
+    /**
+     * RF-6.4. El cliente emite el código con el que el conductor podrá iniciar el viaje.
+     * Sólo se guarda su hash, así que el código en claro se devuelve una única vez, acá.
+     * Cada emisión invalida la anterior y reinicia el contador de intentos fallidos: es el
+     * cliente, no el conductor, quien puede desbloquear un inicio bloqueado.
+     */
+    async emitirCodigoVerificacion({ actor, viajeId }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirClienteDelViaje(actor, viaje);
+
+      if (!['asignado', 'arribado'].includes(viaje.estado)) {
+        conflicto(
+          'TRANSICION_NO_PERMITIDA',
+          `Un viaje en estado ${viaje.estado} no admite emitir un código de inicio.`,
+        );
+      }
+
+      const codigo = generarCodigoVerificacion();
+      const actualizado = await repositorio.emitirCodigo({
+        viajeId,
+        codigoHash: hashearCodigo(codigo),
+        ahora: ahora(),
+      });
+
+      await registrar({
+        viaje: actualizado,
+        tipo: 'codigo_emitido',
+        estadoAnterior: viaje.estado,
+        estadoNuevo: viaje.estado,
+        actor,
+      });
+
+      return { viaje: actualizado.aPublico(), codigoVerificacion: codigo };
+    },
+
+    /** RF-6.5. El conductor finaliza registrando distancia, duración y observaciones. */
+    async finalizarViaje({ actor, viajeId, datos }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirConductorDelViaje(actor, viaje);
+
+      // El estado se verifica antes de armar el recorrido: si el viaje no está en curso,
+      // `iniciadoEn` es nulo y el cálculo de la duración produciría un error de validación
+      // que taparía la verdadera causa del rechazo.
+      if (!TRANSICIONES.finalizar.desde.includes(viaje.estado)) {
+        conflicto(
+          'TRANSICION_NO_PERMITIDA',
+          `Un viaje en estado ${viaje.estado} no admite esta operación.`,
+        );
+      }
+
+      const instante = ahora();
+      const recorrido = {
+        distanciaMetros: distanciaRecorrida(datos.distanciaMetros),
+        duracionSegundos: duracionRecorrida(
+          datos.duracionSegundos ??
+            Math.max(0, Math.round((instante.getTime() - new Date(viaje.iniciadoEn).getTime()) / 1000)),
+        ),
+        observaciones: texto(datos.observaciones, 'observaciones', 500),
+      };
+
+      const finalizado = await transicionar({
+        viaje,
+        nombre: 'finalizar',
+        actor,
+        campos: { finalizadoEn: instante, recorrido },
+        tipo: 'viaje_finalizado',
+        datos: { recorrido },
+      });
+
+      await servicioConductores.liberar({ usuarioId: finalizado.conductorUsuarioId });
+
+      return { viaje: finalizado.aPublico() };
+    },
+
+    /** RF-6.6. Cancelación del cliente, con evaluación de cargo. */
+    async cancelarPorCliente({ actor, viajeId, datos }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirClienteDelViaje(actor, viaje);
+      return cancelar({
+        actor, viajeId, datos,
+        nombreTransicion: 'cancelarCliente',
+        origenCancelacion: 'cliente',
+      });
+    },
+
+    /** RF-6.7. Cancelación del conductor, que devuelve la solicitud al despacho. */
+    async cancelarPorConductor({ actor, viajeId, datos }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirConductorDelViaje(actor, viaje);
+      return cancelar({
+        actor, viajeId, datos,
+        nombreTransicion: 'cancelarConductor',
+        origenCancelacion: 'conductor',
+      });
+    },
+
+    /** RF-6.6. Cancelación de operación, única admitida con el viaje en curso. */
+    async cancelarPorOperador({ actor, viajeId, datos }) {
+      exigirPersonal(actor);
+      return cancelar({
+        actor, viajeId, datos,
+        nombreTransicion: 'cancelarOperador',
+        origenCancelacion: 'operador',
+      });
+    },
+
+    /**
+     * Suscripción al flujo de eventos del viaje (ADR 8, decisión 5). Devuelve el estado
+     * actual, los eventos posteriores a `desdeSecuencia` y una función para cancelar.
+     */
+    async suscribirse({ actor, viajeId, desdeSecuencia, escucha }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirAcceso(actor, viaje);
+
+      const perdidos = Number.isInteger(desdeSecuencia)
+        ? await repositorio.listarTransiciones({ viajeId, desdeSecuencia })
+        : [];
+
+      return {
+        viaje: viaje.aPublico(),
+        perdidos: perdidos.map((transicion) => transicion.aEvento()),
+        cancelar: busEventos.suscribir(viajeId, escucha),
+      };
+    },
+
+    /** Puerto de lectura para M2: historial de viajes del cliente (RF-2.5). */
+    async listarHistorialCliente({ clienteUsuarioId, limite = LIMITE_HISTORIAL, desplazamiento = 0 }) {
+      return repositorio.listarPorCliente({ clienteUsuarioId, limite, desplazamiento });
+    },
+  };
+}

@@ -10,6 +10,7 @@ import { crearRutasDespacho } from './rutas/despacho.js';
 import { crearRutasIdentidad } from './rutas/identidad.js';
 import { crearRutasSalud } from './rutas/salud.js';
 import { crearRutasUbicacion } from './rutas/ubicacion.js';
+import { crearRutasViajes } from './rutas/viajes.js';
 
 export function crearApp({
   entorno,
@@ -18,6 +19,7 @@ export function crearApp({
   casosConductores,
   casosUbicacion,
   casosDespacho,
+  casosViajes,
   autenticar,
   limitadorLogin,
   ejecutarIdempotente,
@@ -111,6 +113,15 @@ export function crearApp({
     '/despacho',
     crearRutasDespacho({
       casos: casosDespacho,
+      autenticar,
+      ejecutarIdempotente,
+    }),
+  );
+
+  app.use(
+    '/viajes',
+    crearRutasViajes({
+      casos: casosViajes,
       autenticar,
       ejecutarIdempotente,
     }),

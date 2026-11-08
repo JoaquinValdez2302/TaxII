@@ -33,6 +33,8 @@ tags:
     description: Posiciones de conductores, cercanía, ETA y geocodificación (M4).
   - name: Despacho
     description: Solicitudes de viaje, candidatos, ofertas con vencimiento y asignación única (M5).
+  - name: Viajes
+    description: Ciclo de vida del viaje, verificación de inicio, cancelaciones e historial (M6).
 components:
   securitySchemes:
     bearerAuth:
@@ -914,6 +916,169 @@ components:
         eventos:
           type: array
           items: {$ref: '#/components/schemas/EventoDespacho'}
+    EstimacionViaje:
+      type: object
+      required: [distanciaMetros, duracionSegundos]
+      properties:
+        distanciaMetros: {type: number, example: 2100}
+        duracionSegundos: {type: number, example: 420}
+    RecorridoViaje:
+      type: object
+      required: [distanciaMetros, duracionSegundos]
+      properties:
+        distanciaMetros: {type: number, example: 2450}
+        duracionSegundos: {type: number, example: 600}
+        observaciones: {type: [string, 'null'], maxLength: 500}
+    CargoCancelacion:
+      type: object
+      description: >-
+        Decisión de M6 sobre el cargo (RF-6.6) e importe pedido al puerto de tarifas. Hasta
+        que exista M7, `origen` vale `tarifas-simulado`: el importe no proviene de una
+        pasarela real.
+      required: [aplica, motivo, importe]
+      properties:
+        aplica: {type: boolean}
+        motivo: {type: string, example: 'El conductor ya había arribado al punto de retiro.'}
+        importe: {type: number, example: 605}
+        moneda: {type: [string, 'null'], example: 'ARS'}
+        origen: {type: [string, 'null'], example: 'tarifas-simulado'}
+    Viaje:
+      type: object
+      description: >-
+        El código de verificación nunca aparece acá, ni en claro ni hasheado. `codigoEmitido`
+        indica si el pasajero ya lo emitió (RF-6.4).
+      required: [id, solicitudId, clienteUsuarioId, conductorUsuarioId, vehiculoId, origen, destino, estado, estimacion, creadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        solicitudId: {type: string, format: uuid}
+        clienteUsuarioId: {type: string, format: uuid}
+        conductorUsuarioId: {type: string, format: uuid}
+        vehiculoId: {type: string, format: uuid}
+        origen: {$ref: '#/components/schemas/PuntoDespacho'}
+        destino: {$ref: '#/components/schemas/PuntoDespacho'}
+        estado:
+          type: string
+          enum: [asignado, arribado, en_curso, finalizado, cancelado]
+        estimacion: {$ref: '#/components/schemas/EstimacionViaje'}
+        recorrido:
+          oneOf:
+            - {$ref: '#/components/schemas/RecorridoViaje'}
+            - {type: 'null'}
+        codigoEmitido: {type: boolean}
+        inicioBloqueado:
+          type: boolean
+          description: true cuando se agotaron los intentos y el pasajero debe emitir otro código.
+        arribadoEn: {type: [string, 'null'], format: date-time}
+        iniciadoEn: {type: [string, 'null'], format: date-time}
+        finalizadoEn: {type: [string, 'null'], format: date-time}
+        canceladoEn: {type: [string, 'null'], format: date-time}
+        canceladoPor: {type: [string, 'null'], enum: [cliente, conductor, operador, null]}
+        motivoCancelacion: {type: [string, 'null']}
+        cargoCancelacion:
+          oneOf:
+            - {$ref: '#/components/schemas/CargoCancelacion'}
+            - {type: 'null'}
+        creadoEn: {type: string, format: date-time}
+        actualizadoEn: {type: string, format: date-time}
+    CrearViajeEntrada:
+      type: object
+      additionalProperties: false
+      required: [solicitudId]
+      properties:
+        solicitudId:
+          type: string
+          format: uuid
+          description: Solicitud de M5 ya asignada a partir de la cual se abre el viaje.
+    RespuestaViaje:
+      type: object
+      required: [viaje]
+      properties:
+        viaje: {$ref: '#/components/schemas/Viaje'}
+    RespuestaViajeActivo:
+      type: object
+      required: [viaje]
+      properties:
+        viaje:
+          oneOf:
+            - {$ref: '#/components/schemas/Viaje'}
+            - {type: 'null'}
+    RespuestaCrearViaje:
+      type: object
+      required: [viaje, reutilizado]
+      properties:
+        viaje: {$ref: '#/components/schemas/Viaje'}
+        reutilizado:
+          type: boolean
+          description: true cuando la solicitud ya tenía un viaje abierto (idempotencia, Q-6).
+    RespuestaCodigoVerificacion:
+      type: object
+      required: [viaje, codigoVerificacion]
+      properties:
+        viaje: {$ref: '#/components/schemas/Viaje'}
+        codigoVerificacion:
+          type: string
+          pattern: '^[0-9]{6}$'
+          description: >-
+            Se entrega una única vez, acá. Sólo se guarda su hash, así que no existe ninguna
+            operación que permita volver a leerlo.
+    RespuestaCancelacionViaje:
+      type: object
+      required: [viaje, solicitudReabierta]
+      properties:
+        viaje: {$ref: '#/components/schemas/Viaje'}
+        solicitudReabierta:
+          type: boolean
+          description: true cuando la solicitud volvió al despacho para buscar otro conductor (RF-6.7).
+    InicioViajeEntrada:
+      type: object
+      additionalProperties: false
+      required: [codigoVerificacion]
+      properties:
+        codigoVerificacion: {type: string, pattern: '^[0-9]{6}$', example: '482913'}
+    FinalizacionViajeEntrada:
+      type: object
+      additionalProperties: false
+      required: [distanciaMetros]
+      properties:
+        distanciaMetros: {type: number, minimum: 0, maximum: 1000000, example: 2450}
+        duracionSegundos:
+          type: number
+          minimum: 0
+          maximum: 86400
+          description: Si se omite, se calcula desde el inicio del viaje.
+        observaciones: {type: [string, 'null'], maxLength: 500}
+    CancelacionViajeEntrada:
+      type: object
+      additionalProperties: false
+      required: [motivo]
+      properties:
+        motivo: {type: string, minLength: 5, maxLength: 300, example: 'Conseguí otro transporte'}
+    TransicionViaje:
+      type: object
+      required: [id, viajeId, secuencia, tipo, estadoNuevo, creadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        viajeId: {type: string, format: uuid}
+        secuencia:
+          type: integer
+          description: Monótona por viaje. Es el id de los eventos SSE y alimenta Last-Event-ID.
+        tipo:
+          type: string
+          enum: [viaje_creado, conductor_arribo, codigo_emitido, intento_fallido, viaje_iniciado, viaje_finalizado, viaje_cancelado]
+        estadoAnterior: {type: [string, 'null']}
+        estadoNuevo: {type: string}
+        actorUsuarioId: {type: [string, 'null'], format: uuid}
+        actorRol: {type: [string, 'null']}
+        motivo: {type: [string, 'null']}
+        datos: {type: object, additionalProperties: true}
+        creadoEn: {type: string, format: date-time}
+    ListaTransicionesViaje:
+      type: object
+      required: [transiciones]
+      properties:
+        transiciones:
+          type: array
+          items: {$ref: '#/components/schemas/TransicionViaje'}
   responses:
     Conductor200:
       description: Perfil e identidad del conductor
@@ -1036,6 +1201,44 @@ components:
     EventosDespacho200:
       description: Bitácora de despacho de la solicitud (RF-5.9)
       content: {application/json: {schema: {$ref: '#/components/schemas/ListaEventosDespacho'}}}
+    Viaje200:
+      description: Estado actual del viaje
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaViaje'}}}
+    ViajeActivo200:
+      description: Viaje activo del actor, o null si no tiene ninguno
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaViajeActivo'}}}
+    Viaje201:
+      description: Viaje abierto, o el ya existente para esa solicitud
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCrearViaje'}}}
+    CodigoVerificacion201:
+      description: Código de inicio emitido; se devuelve una sola vez
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCodigoVerificacion'}}}
+    CancelacionViaje200:
+      description: Viaje cancelado, con el cargo evaluado y el destino de la solicitud
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCancelacionViaje'}}}
+    TransicionesViaje200:
+      description: Historial no destructivo de transiciones del viaje (RF-6.8)
+      content: {application/json: {schema: {$ref: '#/components/schemas/ListaTransicionesViaje'}}}
+    EventosViaje200:
+      description: >-
+        Flujo Server-Sent Events del viaje. El primer evento es `snapshot` con el estado
+        actual; después llegan las transiciones. El `id` de cada evento es su número de
+        secuencia, que el cliente devuelve en `Last-Event-ID` al reconectar para recibir lo
+        que se perdió. Exige `Authorization: Bearer`, así que `EventSource` del navegador no
+        sirve tal cual: hay que usar `fetch` con streaming.
+      headers:
+        Content-Type:
+          schema: {type: string, example: 'text/event-stream; charset=utf-8'}
+      content:
+        text/event-stream:
+          schema: {type: string}
+          example: |
+            event: snapshot
+            data: {"id":"7b...","estado":"asignado"}
+
+            id: 2
+            event: conductor_arribo
+            data: {"viajeId":"7b...","secuencia":2,"estadoAnterior":"asignado","estadoNuevo":"arribado"}
 paths:
   /health:
     get:
@@ -2349,6 +2552,265 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         '200': {$ref: '#/components/responses/Solicitud200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+  /viajes:
+    post:
+      operationId: crearViaje
+      tags: [Viajes]
+      summary: Abrir el viaje a partir de una solicitud asignada
+      description: >-
+        RF-6.1. Lo llama el conductor asignado o un operador. Es idempotente respecto de
+        `solicitudId`, garantizado por un índice único: dos llamadas simultáneas producen un
+        único viaje y la segunda devuelve el existente con `reutilizado: true`.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CrearViajeEntrada'}}}
+      responses:
+        '201': {$ref: '#/components/responses/Viaje201'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+  /viajes/me/activo:
+    get:
+      operationId: obtenerViajeActivo
+      tags: [Viajes]
+      summary: Consultar mi viaje activo
+      description: >-
+        RF-6.2. Resuelve por rol: el pasajero ve el suyo, el conductor el que tiene
+        asignado.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/ViajeActivo200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /viajes/{viajeId}/codigo-verificacion:
+    post:
+      operationId: emitirCodigoVerificacion
+      tags: [Viajes]
+      summary: Emitir el código de inicio del viaje
+      description: >-
+        RF-6.4. Sólo el pasajero del viaje. Cada emisión invalida la anterior y reinicia el
+        contador de intentos fallidos, de modo que es el pasajero quien desbloquea un inicio
+        bloqueado. El código se devuelve una única vez en esta respuesta.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '201': {$ref: '#/components/responses/CodigoVerificacion201'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /viajes/{viajeId}/arribo:
+    post:
+      operationId: declararArribo
+      tags: [Viajes]
+      summary: Declarar el arribo al punto de retiro
+      description: RF-6.3. Sólo el conductor asignado, y sólo desde el estado `asignado`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200': {$ref: '#/components/responses/Viaje200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /viajes/{viajeId}/inicio:
+    post:
+      operationId: iniciarViaje
+      tags: [Viajes]
+      summary: Iniciar el viaje con el código del pasajero
+      description: >-
+        RF-6.4. Exige el estado `arribado` y un código emitido y vigente. Errores posibles:
+        409 `CODIGO_NO_EMITIDO` si el pasajero todavía no lo generó,
+        409 `CODIGO_VERIFICACION_INVALIDO` con los intentos restantes, y
+        409 `INICIO_BLOQUEADO` al agotarlos.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/InicioViajeEntrada'}}}
+      responses:
+        '200': {$ref: '#/components/responses/Viaje200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /viajes/{viajeId}/finalizacion:
+    post:
+      operationId: finalizarViaje
+      tags: [Viajes]
+      summary: Finalizar el viaje registrando el recorrido
+      description: RF-6.5. Sólo el conductor asignado, y sólo desde el estado `en_curso`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/FinalizacionViajeEntrada'}}}
+      responses:
+        '200': {$ref: '#/components/responses/Viaje200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /viajes/{viajeId}/cancelacion-cliente:
+    post:
+      operationId: cancelarViajePorCliente
+      tags: [Viajes]
+      summary: Cancelación del pasajero
+      description: >-
+        RF-6.6. Admitida en `asignado` y `arribado`, nunca con el viaje en curso. Corresponde
+        cargo si el conductor ya arribó o si pasó la ventana de gracia configurada.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CancelacionViajeEntrada'}}}
+      responses:
+        '200': {$ref: '#/components/responses/CancelacionViaje200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /viajes/{viajeId}/cancelacion-conductor:
+    post:
+      operationId: cancelarViajePorConductor
+      tags: [Viajes]
+      summary: Cancelación del conductor
+      description: >-
+        RF-6.7. Admitida antes del inicio. Devuelve la solicitud al despacho para que busque
+        otro conductor, lo que se informa en `solicitudReabierta`. No genera cargo al pasajero.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CancelacionViajeEntrada'}}}
+      responses:
+        '200': {$ref: '#/components/responses/CancelacionViaje200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /viajes/{viajeId}/cancelacion-operador:
+    post:
+      operationId: cancelarViajePorOperador
+      tags: [Viajes]
+      summary: Cancelación de operación
+      description: >-
+        RF-6.6. Es la única cancelación admitida con el viaje en curso. No genera cargo al
+        pasajero y no devuelve la solicitud al despacho si el viaje ya había comenzado.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CancelacionViajeEntrada'}}}
+      responses:
+        '200': {$ref: '#/components/responses/CancelacionViaje200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /viajes/{viajeId}/transiciones:
+    get:
+      operationId: listarTransicionesViaje
+      tags: [Viajes]
+      summary: Consultar el historial de transiciones
+      description: RF-6.8. Accesible al pasajero, al conductor asignado y a la operación.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: desdeSecuencia
+          in: query
+          required: false
+          schema: {type: integer, minimum: 0}
+          description: Devuelve sólo las transiciones posteriores a esta secuencia.
+      responses:
+        '200': {$ref: '#/components/responses/TransicionesViaje200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+  /viajes/{viajeId}/eventos:
+    get:
+      operationId: suscribirseEventosViaje
+      tags: [Viajes]
+      summary: Flujo de eventos del viaje en tiempo real (SSE)
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: {type: integer, minimum: 0}
+          description: Última secuencia recibida; el servidor reenvía lo posterior desde el historial.
+      responses:
+        '200': {$ref: '#/components/responses/EventosViaje200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+  /viajes/{viajeId}:
+    get:
+      operationId: obtenerViaje
+      tags: [Viajes]
+      summary: Consultar el estado y el resumen del viaje
+      description: RF-6.2. El código de verificación no se expone por esta operación.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200': {$ref: '#/components/responses/Viaje200'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
         '404': {$ref: '#/components/responses/Error404'}
