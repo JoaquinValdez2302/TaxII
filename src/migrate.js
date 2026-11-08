@@ -1,6 +1,7 @@
 import { cargarEntorno } from './config/entorno.js';
 import { crearPool } from './infra/db/pool.js';
 import { aplicarMigraciones } from './infra/db/migraciones.js';
+import { detallarError } from './infra/observabilidad/detallarError.js';
 
 let entorno;
 try {
@@ -21,7 +22,7 @@ try {
   const resultado = await aplicarMigraciones(pool);
   console.info(`Migraciones aplicadas: ${resultado.aplicadas} de ${resultado.total}.`);
 } catch (error) {
-  console.error(`Error durante las migraciones: ${error.message}`);
+  console.error(`Error durante las migraciones: ${detallarError(error)}`);
   process.exitCode = 1;
 } finally {
   await pool.end();

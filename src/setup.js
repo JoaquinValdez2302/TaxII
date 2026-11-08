@@ -3,6 +3,7 @@ import { crearPool } from './infra/db/pool.js';
 import { aplicarMigraciones } from './infra/db/migraciones.js';
 import { sembrarUsuarios } from './infra/db/semilla.js';
 import { crearHasherBcrypt } from './infra/seguridad/hasherBcrypt.js';
+import { detallarError } from './infra/observabilidad/detallarError.js';
 
 let entorno;
 try {
@@ -27,7 +28,7 @@ try {
   const sembrados = await sembrarUsuarios(pool, hasher);
   console.info(`Usuarios de prueba sembrados: ${sembrados}.`);
 } catch (error) {
-  console.error(`Error durante la preparación: ${error.message}`);
+  console.error(`Error durante la preparación: ${detallarError(error)}`);
   process.exitCode = 1;
 } finally {
   await pool.end();
