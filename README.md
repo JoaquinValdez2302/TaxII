@@ -32,8 +32,8 @@ El repositorio se construye por incrementos. Estado actual:
 | Módulo | Estado | Notas |
 |---|---|---|
 | M1 — Identidad y acceso | **Implementado** | Registro, login, JWT, refresh rotativo, roles, bloqueo, revocación y recuperación. Contrato en [`openapi.yaml`](openapi.yaml) y [`docs/api.md`](docs/api.md). |
-| M2 — Clientes | **Implementado** | Perfil, estado de cuenta, direcciones frecuentes, preferencias, historial y calificaciones. Historial/calificaciones usan el puerto `ServicioViajes`; el adaptador real responde `503` hasta integrar M6. |
-| M3 — Conductores y vehículos | **Implementado (integración con M6 pendiente)** | Perfil, autos/motos, documentos con vencimientos, habilitaciones auditadas, disponibilidad, reserva/ocupación atómicas y calificaciones de clientes. La calificación real responde `503` hasta integrar M6. |
+| M2 — Clientes | **Implementado** | Perfil, estado de cuenta, direcciones frecuentes, preferencias, historial y calificaciones. Historial/calificaciones usan el puerto `ServicioViajes`, ya cableado a M6. |
+| M3 — Conductores y vehículos | **Implementado** | Perfil, autos/motos, documentos con vencimientos, habilitaciones auditadas, disponibilidad, reserva/ocupación atómicas y calificaciones de clientes. La calificación real usa el puerto `ServicioViajes` de M6. |
 | M4 — Ubicación y disponibilidad | **Implementado** | Ingesta de posiciones (geohash + TTL), conductores cercanos como puerto interno de M5, ETA y geocodificación simulada, privacidad de coordenadas y retención del historial. Decisión en el ADR 5. |
 | M5 — Solicitud y despacho | **Implementado (sin la variante C)** | Estimación, solicitud inmediata y desde reserva, candidatos, ofertas con vencimiento, asignación única, cancelación, cierre por falta de conductores y bitácora. Estrategia de la carrera en el ADR 4. La variante C de viajes compartidos se construye sobre M6. |
 | M6 — Viajes y ciclo de vida | **Implementado (sin la variante C)** | Máquina de estados, arribo, inicio verificado por código de un solo uso, finalización, tres cancelaciones con política de cargo, historial no destructivo y eventos en tiempo real por SSE. Implementa el puerto `ServicioViajes`, con lo que M2 y M3 dejan de responder `503`. Decisiones en el ADR 8. |
@@ -422,15 +422,15 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 
 ### Decisiones existentes
 
-- [ADR 1 — Adopción de ESM](<docs/ADR 1_ Adopción de ECMAScript Modules (ESM) como sistema de módulos.pdf>).
-- [ADR 2 — PostgreSQL y SQL directo](<docs/ADR 2_ Estrategia de persistencia y acceso a datos con SQL puro sobre PostgreSQL.pdf>).
-- [ADR 3 — JWT y autorización por recurso](<docs/ADR 3_ Estrategia de autenticación con JWT y verificación de autorización por recurso.pdf>).
+- [ADR 1 — Adopción de ESM](<docs/adr/ADR 1_ Adopción de ECMAScript Modules (ESM) como sistema de módulos.pdf>).
+- [ADR 2 — PostgreSQL y SQL directo](<docs/adr/ADR 2_ Estrategia de persistencia y acceso a datos con SQL puro sobre PostgreSQL.pdf>).
+- [ADR 3 — JWT y autorización por recurso](<docs/adr/ADR 3_ Estrategia de autenticación con JWT y verificación de autorización por recurso.pdf>).
 - [ADR 4 — Resolución de la carrera de asignación](<docs/adr/ADR 4_ Resolución de la carrera de asignación.md>).
 - [ADR 5 — Búsqueda geográfica, retención y tarea pesada](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>).
-- ADR 6 — Arquitectura distribuida y operación: **aceptado, pero el archivo no está en el repositorio** (ver [`docs/adr/`](docs/adr/)).
+- [ADR 6 — Arquitectura distribuida y operación](<docs/adr/ADR 6_ Arquitectura distribuida del sistema.md>).
 - [ADR 7 — Sesiones revocables y refresh rotativo](<docs/adr/ADR 7_ Sesiones revocables y refresh rotativo.md>).
 - [ADR 8 — Ciclo de vida del viaje y verificación de inicio](<docs/adr/ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>).
-- [`docs/adr/`](docs/adr/) — índice y estado de los ADR pendientes.
+- [`docs/adr/`](docs/adr/) — índice y estado de los ADR.
 
 ### Documentos requeridos por la cátedra
 

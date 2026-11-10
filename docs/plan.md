@@ -6,7 +6,6 @@
 > ADR 4 (carrera de asignación), ADR 5 (búsqueda geográfica y tarea pesada) y ADR 8 (ciclo de
 > vida del viaje) aceptados. Carreras Q-1, Q-2, Q-3 y Q-6 demostradas en memoria y contra
 > PostgreSQL. M7–M9 y la variante C pendientes; con ella, Q-4 y Q-5.
-> El archivo del ADR 6 falta en el repositorio.
 > Responsables: Joaquín Rubén Valdez, Ian Gabriel Hakanson, Lucas Rabinovich.
 
 Este documento reconcilia los dos enunciados presentes en el repositorio y define el alcance, la
@@ -114,7 +113,7 @@ Se incorporan al alcance:
 | D-01 | ESM (`"type": "module"`) | Aceptada | ADR 1 |
 | D-02 | PostgreSQL con SQL puro mediante `pg` | Aceptada | ADR 2 |
 | D-03 | JWT + autorización por recurso en el servidor | Aceptada | ADR 3 |
-| D-04 | **Monolito modular** con nueve contextos y un único despliegue | Aceptada en este plan | ADR 6 (a escribir) |
+| D-04 | **Monolito modular** con nueve contextos y un único despliegue | Aceptada en este plan | ADR 6 |
 | D-05 | **Entrega núcleo primero**: M1–M6 + variante C en TP1 | Aceptada en este plan | Este documento |
 | D-06 | **Variante C obligatoria** en el alcance | Aceptada en este plan | `VC-*` |
 | D-07 | Un esquema PostgreSQL por módulo, sin joins entre esquemas | Aceptada en este plan | ADR 6 |
@@ -350,7 +349,7 @@ Prioridad: P0 bloqueante, P1 necesaria para la fase, P2 deseable.
 | T-002 | Migrar ADR 1–3 a Markdown en `docs/adr/` | — | 0 | P0 |
 | T-003 | ADR 4: asignación y orden de bloqueos | M5 | 0 | P0 — hecho |
 | T-004 | ADR 5: estrategia de tarea pesada | M4/M5 | 0 | P0 |
-| T-005 | ADR 6: monolito modular y propiedad de datos | — | 0 | P0 |
+| T-005 | ADR 6: monolito modular y propiedad de datos | — | 0 | P0 — hecho |
 | T-006 | Esqueleto de proyecto, lockfile y scripts | — | 1 | P0 |
 | T-007 | Configuración validada, health, ready, SIGTERM | — | 1 | P0 |
 | T-008 | Errores, logs JSON y correlation ID | — | 1 | P0 |
@@ -431,7 +430,7 @@ test; los tests de concurrencia verifican el dato final, no sólo que no hubo er
 
 ## 12. Próximos pasos
 
-1. Cerrar la Fase 0: documentación coherente y ADR 4–6.
+1. Cerrar la Fase 0: documentación coherente y ADR 4–6 (hecho).
 2. Confirmar con la cátedra las preguntas de la sección 11.
 3. Implementar el esqueleto del proyecto y M1 como primera porción vertical.
 4. Avanzar M2–M6 y variante C con sus pruebas de concurrencia.
