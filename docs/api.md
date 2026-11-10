@@ -776,8 +776,9 @@ identificador del actor autenticado, nunca contra un dato del cuerpo o de la URL
 ## Módulo M6: Viajes y ciclo de vida
 
 M6 es propietario de los viajes y de su historial de transiciones (esquema `viajes`). Consume
-a M5 por `obtenerAsignacion` y `reabrirSolicitud`, a M3 por `liberar`, y a M7 por el puerto
-`ServicioTarifas`, que hasta que exista M7 resuelve con un adaptador local y determinista.
+a M5 por `obtenerAsignacion` y `reabrirSolicitud`, a M3 por `liberar` y `obtenerCapacidadVehiculo`,
+y a M7 por el puerto `ServicioTarifas`, que hasta que exista M7 resuelve con un adaptador local y
+determinista.
 
 M6 es además quien implementa el puerto `ServicioViajes` que M2 y M3 ya consumían. Al entrar
 en funcionamiento, tres operaciones que respondían `503` pasan a funcionar sin que M2 ni M3
@@ -908,6 +909,68 @@ M6 pide a M5 que reabra la solicitud: vuelve a `buscando`, se limpian el conduct
 vehículo, se extiende la ventana de búsqueda y se emiten ofertas nuevas. El conductor que
 canceló no vuelve a recibir oferta, porque M5 ya descarta a los que tuvieron una. La reapertura
 queda en la bitácora de M5 como evento `solicitud_reabierta`.
+
+### Viajes compartidos (variante C)
+
+Un viaje nace con la capacidad del vehículo asignado, congelada en `capacidadPasajeros`
+(ADR 9, decisión 2). Esa capacidad incluye al pasajero principal: un auto de cuatro plazas
+admite hasta tres acompañantes. Los acompañantes no crean una solicitud nueva en M5; se
+registran en `viajes.pasajeros` y quedan asociados al mismo viaje y conductor.
+
+La cotización y la incorporación son sólo para usuarios con rol `pasajero`; el listado también
+está disponible para los participantes y el personal autorizado:
+
+| Endpoint | Efecto | Idempotencia |
+|---|---|---|
+| `POST /viajes/{viajeId}/pasajeros/cotizacion` | Cotiza desvío, demora y precio; no crea recursos | no la exige |
+| `POST /viajes/{viajeId}/pasajeros` | Incorpora al acompañante y registra su precio | acepta `Idempotency-Key` |
+| `GET /viajes/{viajeId}/pasajeros` | Lista al principal y a los acompañantes | — |
+
+La cotización y la incorporación reciben el mismo cuerpo:
+
+```json
+{
+  "origen": { "latitud": -34.6037, "longitud": -58.3816, "direccion": "Av. de Mayo 1370" },
+  "destino": { "latitud": -34.5889, "longitud": -58.3930, "direccion": "Av. Córdoba 1200" }
+}
+```
+
+La cotización responde `200 { "cotizacion" }` con `importe`, `moneda`, `origen`,
+`reglaReparto`, `desvioMetros`, `demoraSegundos`, `cantidadPasajeros` y
+`lugaresDisponibles`. La incorporación responde `201 { "pasajero" }`.
+
+La compatibilidad se calcula con `ServicioMapas` sobre la ruta
+`origen actual → nuevo origen → nuevo destino → destino actual`. El desvío es la diferencia de
+distancia contra la ruta actual y la demora es la diferencia de duración estimada. Los límites
+son `VIAJES_COMPARTIDO_DESVIO_MAXIMO_M` (2000 m) y `VIAJES_COMPARTIDO_DEMORA_MAXIMA_S`
+(600 s). Sólo se admite incorporar con el viaje en `asignado` o `arribado`.
+
+Mientras exista sólo el adaptador simulado de tarifas, el precio se calcula como base más costo
+por kilómetro y por minuto, dividido en partes iguales entre los pasajeros. La respuesta declara
+`origen: "tarifas-simulado"`: el importe **no proviene de una pasarela real** y M7 reemplazará
+el adaptador.
+
+Errores de la cotización y de la incorporación:
+
+| Código | Estado | Cuándo |
+|---|---:|---|
+| `INCORPORACION_NO_PERMITIDA` | 409 | El viaje ya está en curso o es terminal |
+| `RUTA_INCOMPATIBLE` | 409 | El desvío o la demora superan los máximos configurados |
+| `VIAJE_SIN_CAPACIDAD` | 409 | Ya no queda ningún lugar, incluso por una carrera |
+| `CLIENTE_CON_VIAJE_ACTIVO` | 409 | El cliente ya participa de otro viaje activo |
+| `YA_ES_PASAJERO` | 409 | El cliente es el principal o ya es acompañante de este viaje |
+| `MAPAS_NO_DISPONIBLE` | 409 | No hay adaptador de mapas configurado |
+
+La incorporación es atómica: en PostgreSQL bloquea la fila del viaje con `SELECT ... FOR UPDATE`
+y un índice único parcial impide que un cliente sea acompañante en dos viajes activos; la
+verificación de dominio cubre además al pasajero principal. Quedan dos límites de concurrencia
+documentados en el ADR 9, decisión 7: el precio se calcula antes del bloqueo y dos incorporaciones
+simultáneas pueden conservar el reparto de su cotización aunque cambie el conteo final, y los
+índices de viaje activo no cruzan las tablas `viajes.viajes` y `viajes.pasajeros`. Al finalizar
+el viaje, los acompañantes pasan a `finalizado`; al cancelarlo, a `cancelado`. En ambos casos
+dejan de ocupar el índice activo y quedan disponibles para otro viaje. El historial del cliente y
+`GET /viajes/me/activo` incluyen los viajes en los que participó como acompañante, y tanto el
+pasajero como el conductor pueden calificarse entre sí después de la finalización.
 
 ### Tiempo real: eventos del viaje
 

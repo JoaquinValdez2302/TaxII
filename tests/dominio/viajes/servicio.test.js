@@ -21,7 +21,7 @@ function relojControlable(inicio = new Date('2026-11-08T12:00:00.000Z')) {
   };
 }
 
-function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5 } = {}) {
+function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5, sinMapas = false } = {}) {
   const reloj = relojControlable();
   const repositorio = crearRepositorioViajesMemoria();
   const busEventos = crearBusEventosMemoria();
@@ -60,6 +60,15 @@ function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5 } = {}
       liberados.push(usuarioId);
       return true;
     },
+    async obtenerCapacidadVehiculo() {
+      return 4;
+    },
+  };
+
+  const servicioMapas = sinMapas ? null : {
+    async estimarRuta() {
+      return { distanciaMetros: 1_500, duracionSegundos: 300 };
+    },
   };
 
   const casos = crearCasosViajes({
@@ -67,9 +76,15 @@ function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5 } = {}
     servicioDespacho,
     servicioConductores,
     servicioTarifas: crearServicioTarifasSimulado(),
+    servicioMapas,
     busEventos,
     reloj,
-    configuracion: { graciaCancelacionMs, intentosCodigoMaximos },
+    configuracion: {
+      graciaCancelacionMs,
+      intentosCodigoMaximos,
+      compartidoDesvioMaximoM: 2_000,
+      compartidoDemoraMaximaS: 600,
+    },
   });
 
   return {
@@ -669,4 +684,19 @@ test('SSE: un suscriptor que falla no interrumpe la transición ni a los demás'
 
   assert.equal(arribado.estado, 'arribado');
   assert.equal(sanos.length, 1);
+});
+
+
+test('VC: sin servicio de mapas la incorporación responde MAPAS_NO_DISPONIBLE', async () => {
+  const contexto = armar({ sinMapas: true });
+  const viaje = await viajeCreado(contexto);
+
+  await assert.rejects(
+    () => contexto.casos.cotizarIncorporacion({
+      actor: { id: randomUUID(), rol: 'pasajero' },
+      viajeId: viaje.id,
+      datos: { origen: ORIGEN, destino: DESTINO },
+    }),
+    (error) => error.codigo === 'MAPAS_NO_DISPONIBLE' && error.estadoHttp === 409,
+  );
 });

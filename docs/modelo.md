@@ -3,7 +3,7 @@
 Este documento describe las entidades e invariantes implementadas. Se amplía en cada incremento.
 Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes**, **M3 — Conductores y
 vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho** y **M6 — Viajes y ciclo de
-vida**. La variante C de viajes compartidos no está implementada.
+vida**, incluida la **variante C de viajes compartidos** (ADR 9).
 
 ## Principios
 
@@ -305,6 +305,7 @@ Esquema `viajes`, tabla `viajes`.
 | `clienteUsuarioId` / `conductorUsuarioId` | UUID | Partes del viaje; únicos entre los viajes activos |
 | `vehiculoId` | UUID | Vehículo con el que se presta el servicio |
 | `estado` | enum | `asignado`, `arribado`, `en_curso`, `finalizado`, `cancelado` |
+| `capacidadPasajeros` | entero | Congelada desde M3 al abrir; incluye al pasajero principal |
 | `estimacion` | distancia y duración | Copiada de la solicitud al abrir el viaje |
 | `recorrido` | distancia, duración, observaciones | Sólo con estado `finalizado` |
 | `codigoHash` | texto | SHA-256 del código de inicio; **nunca el código en claro** |
@@ -323,6 +324,37 @@ Invariantes:
   anterior y reinicia el contador de intentos.
 - Las transiciones se autorizan contra la tabla `TRANSICIONES` del dominio, y el `UPDATE` es
   condicional, de modo que dos peticiones simultáneas no pueden ambas avanzar el viaje.
+- Los acompañantes activos no pueden superar `capacidadPasajeros`, y al cerrar el viaje pasan a
+  `finalizado` o `cancelado` según corresponda.
+
+### Pasajero de viaje compartido (variante C)
+
+Esquema `viajes`, tabla `pasajeros`; el pasajero principal sigue siendo
+`viajes.viajes.cliente_usuario_id`.
+
+| Campo | Tipo | Notas |
+|---|---|---|
+| `id` | UUID | Identidad de la incorporación |
+| `viajeId` / `clienteUsuarioId` | UUID | Viaje compartido y acompañante; único por viaje |
+| `origen` / `destino` | coordenadas y dirección | Puntos declarados por el acompañante |
+| `estado` | enum | `activo`, `finalizado`, `cancelado` |
+| `desvioMetros` / `demoraSegundos` | número | Diferencia contra la ruta principal al incorporarse |
+| `precio` | jsonb | Importe, moneda, origen y regla de reparto |
+| `incorporadoEn` | timestamptz | Instante de la incorporación |
+
+Invariantes:
+
+- Un cliente no participa en dos viajes activos, ni como principal ni como acompañante. La regla
+  se verifica en dominio, pero los índices únicos de principal y acompañante no cruzan ambas
+  tablas; el riesgo residual se documenta en el ADR 9, decisión 7.
+- Sólo se incorpora con el viaje en `asignado` o `arribado` y si la ruta es compatible.
+- La incorporación se serializa con la fila del viaje en PostgreSQL; el índice único parcial
+  sobre acompañantes `activo` es la última defensa de Q-4.
+- La capacidad se cuenta y se inserta en la misma sección crítica, pero el precio se calcula
+  antes: dos incorporaciones simultáneas pueden conservar el reparto cotizado aunque el conteo
+  final cambie (ADR 9, decisión 7).
+- Al finalizar o cancelar el viaje, sus acompañantes dejan de estar activos y quedan libres
+  para otro viaje.
 
 El historial (`viajes.transiciones`) es de sólo inserción: nunca se actualiza ni se borra.
 Cada fila lleva una `secuencia` monótona por viaje, que además es el identificador de los
@@ -411,8 +443,10 @@ usa el puerto `ServicioViajes` para historial y calificaciones. M4 consulta a M3
 `consultarEstadoOperativo` y `evaluarCandidato`, y usa el puerto `ServicioMapas` para ETA y
 geocodificación. M5 reclama conductores a M3 (`reservar`, `ocupar`, `liberarReserva`) y pide
 candidatos a M4. M6 lee la asignación de M5 (`obtenerAsignacion`), le pide reabrir la solicitud
-(`reabrirSolicitud`), libera al conductor en M3 y consulta el importe del cargo de cancelación
-al puerto `ServicioTarifas`. No hay claves foráneas ni joins entre esquemas.
+(`reabrirSolicitud`), libera al conductor en M3, obtiene de M3 la capacidad del vehículo
+(`obtenerCapacidadVehiculo`), calcula compatibilidad con `ServicioMapas` y consulta el importe
+del cargo o de la tarifa compartida al puerto `ServicioTarifas`. No hay claves foráneas ni joins
+entre esquemas.
 
 M6 es quien implementa `ServicioViajes`, de modo que M2 y M3 dependen de M6 y M6 depende de
 M3: es un ciclo real, que se rompe con una referencia diferida en el punto de composición y no
@@ -438,9 +472,7 @@ cancelar. La cancelación del conductor antes del inicio devuelve la solicitud a
 
 ## Próximos módulos
 
-M7 (tarifas), M8 (notificaciones), M9 (reservas) y la variante C de viajes compartidos se
-agregarán a este documento en sus respectivas fases, junto con sus invariantes y diagramas.
-
-Con la variante C, M6 pasará a ser dueño de la ocupación de plazas del viaje y de sus carreras
-de incorporación. El puerto `obtenerParticipantesViaje` ya devuelve `clienteUsuarioIds` como
-lista, previendo ese cambio.
+M7 (tarifas), M8 (notificaciones) y M9 (reservas) se agregarán a este documento en sus
+respectivas fases, junto con sus invariantes y diagramas. La variante C ya está implementada en
+M6: capacidad congelada, acompañantes, compatibilidad de ruta, precio simulado por
+`ServicioTarifas` y participantes compartidos en el historial y las calificaciones.

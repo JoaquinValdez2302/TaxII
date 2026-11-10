@@ -286,6 +286,17 @@ export function crearCasosConductores({ repositorio, servicioIdentidad, servicio
       };
     },
 
+    /** M6 congela este valor al abrir el viaje (ADR 9, decisión 2). */
+    async obtenerCapacidadVehiculo({ usuarioId, vehiculoId }) {
+      const perfil = await repositorio.buscarPerfilPorUsuario(usuarioId);
+      if (!perfil) return null;
+      const id = vehiculoId ?? perfil.vehiculoActivoId;
+      if (!id) return null;
+      const vehiculo = await repositorio.buscarVehiculo(id);
+      if (!vehiculo || vehiculo.conductorId !== perfil.id) return null;
+      return vehiculo.capacidadPasajeros;
+    },
+
     async liberar({ usuarioId }) {
       return repositorio.liberar({ usuarioId, ahora: ahora() });
     },

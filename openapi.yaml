@@ -947,7 +947,7 @@ components:
       description: >-
         El código de verificación nunca aparece acá, ni en claro ni hasheado. `codigoEmitido`
         indica si el pasajero ya lo emitió (RF-6.4).
-      required: [id, solicitudId, clienteUsuarioId, conductorUsuarioId, vehiculoId, origen, destino, estado, estimacion, creadoEn]
+      required: [id, solicitudId, clienteUsuarioId, conductorUsuarioId, vehiculoId, origen, destino, estado, capacidadPasajeros, estimacion, creadoEn]
       properties:
         id: {type: string, format: uuid}
         solicitudId: {type: string, format: uuid}
@@ -959,6 +959,12 @@ components:
         estado:
           type: string
           enum: [asignado, arribado, en_curso, finalizado, cancelado]
+        capacidadPasajeros:
+          type: integer
+          minimum: 1
+          description: >-
+            Capacidad congelada al abrir el viaje a partir del vehículo de M3. Incluye al
+            pasajero principal (ADR 9, decisión 2).
         estimacion: {$ref: '#/components/schemas/EstimacionViaje'}
         recorrido:
           oneOf:
@@ -980,6 +986,84 @@ components:
             - {type: 'null'}
         creadoEn: {type: string, format: date-time}
         actualizadoEn: {type: string, format: date-time}
+    PrecioPasajero:
+      type: object
+      description: >-
+        Precio efectivo registrado para el acompañante. Mientras `origen` sea
+        `tarifas-simulado`, el importe no proviene de una pasarela real (ADR 9, decisión 4).
+      required: [importe, moneda, origen, reglaReparto]
+      properties:
+        importe: {type: number, example: 920.5}
+        moneda: {type: string, example: 'ARS'}
+        origen: {type: string, example: 'tarifas-simulado'}
+        reglaReparto: {type: string, enum: [partes_iguales]}
+        detalle: {type: object, additionalProperties: true}
+    PasajeroViaje:
+      type: object
+      required: [id, viajeId, clienteUsuarioId, principal, origen, destino, estado, incorporadoEn]
+      properties:
+        id: {type: [string, 'null'], format: uuid, description: 'null para el pasajero principal.'}
+        viajeId: {type: string, format: uuid}
+        clienteUsuarioId: {type: string, format: uuid}
+        principal: {type: boolean}
+        origen: {$ref: '#/components/schemas/PuntoDespacho'}
+        destino: {$ref: '#/components/schemas/PuntoDespacho'}
+        estado: {type: string, enum: [activo, finalizado, cancelado]}
+        desvioMetros: {type: number, minimum: 0}
+        demoraSegundos: {type: number, minimum: 0}
+        precio:
+          oneOf:
+            - {$ref: '#/components/schemas/PrecioPasajero'}
+            - {type: 'null'}
+        incorporadoEn: {type: string, format: date-time}
+        creadoEn: {type: string, format: date-time}
+        actualizadoEn: {type: string, format: date-time}
+    IncorporacionEntrada:
+      type: object
+      additionalProperties: false
+      required: [origen, destino]
+      properties:
+        origen: {$ref: '#/components/schemas/PuntoDespacho'}
+        destino: {$ref: '#/components/schemas/PuntoDespacho'}
+    CotizacionIncorporacion:
+      type: object
+      required: [importe, moneda, origen, reglaReparto, cantidadPasajeros, capacidadPasajeros, lugaresDisponibles]
+      properties:
+        importe: {type: number, example: 920.5}
+        moneda: {type: string, example: 'ARS'}
+        origen: {type: string, example: 'tarifas-simulado'}
+        reglaReparto: {type: string, enum: [partes_iguales]}
+        detalle: {type: object, additionalProperties: true}
+        desvioMetros: {type: number, minimum: 0}
+        demoraSegundos: {type: number, minimum: 0}
+        cantidadPasajeros:
+          type: integer
+          minimum: 2
+          description: Total de pasajeros si la incorporación se confirma.
+        capacidadPasajeros: {type: integer, minimum: 1}
+        lugaresDisponibles:
+          type: integer
+          minimum: 0
+          description: Lugares que quedarían libres después de incorporar.
+    RespuestaCotizacionIncorporacion:
+      type: object
+      required: [cotizacion]
+      properties:
+        cotizacion: {$ref: '#/components/schemas/CotizacionIncorporacion'}
+    RespuestaPasajeroViaje:
+      type: object
+      required: [pasajero]
+      properties:
+        pasajero: {$ref: '#/components/schemas/PasajeroViaje'}
+    RespuestaPasajerosViaje:
+      type: object
+      required: [capacidadPasajeros, lugaresDisponibles, pasajeros]
+      properties:
+        capacidadPasajeros: {type: integer, minimum: 1}
+        lugaresDisponibles: {type: integer, minimum: 0}
+        pasajeros:
+          type: array
+          items: {$ref: '#/components/schemas/PasajeroViaje'}
     CrearViajeEntrada:
       type: object
       additionalProperties: false
@@ -1064,7 +1148,7 @@ components:
           description: Monótona por viaje. Es el id de los eventos SSE y alimenta Last-Event-ID.
         tipo:
           type: string
-          enum: [viaje_creado, conductor_arribo, codigo_emitido, intento_fallido, viaje_iniciado, viaje_finalizado, viaje_cancelado]
+          enum: [viaje_creado, conductor_arribo, codigo_emitido, intento_fallido, viaje_iniciado, viaje_finalizado, viaje_cancelado, pasajero_incorporado]
         estadoAnterior: {type: [string, 'null']}
         estadoNuevo: {type: string}
         actorUsuarioId: {type: [string, 'null'], format: uuid}
@@ -1216,6 +1300,15 @@ components:
     CancelacionViaje200:
       description: Viaje cancelado, con el cargo evaluado y el destino de la solicitud
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCancelacionViaje'}}}
+    CotizacionIncorporacion200:
+      description: Cotización de la incorporación, sin crear recursos
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCotizacionIncorporacion'}}}
+    PasajeroViaje201:
+      description: Acompañante incorporado, con su precio efectivo
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaPasajeroViaje'}}}
+    PasajerosViaje200:
+      description: Pasajero principal y acompañantes del viaje
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaPasajerosViaje'}}}
     TransicionesViaje200:
       description: Historial no destructivo de transiciones del viaje (RF-6.8)
       content: {application/json: {schema: {$ref: '#/components/schemas/ListaTransicionesViaje'}}}
@@ -2588,6 +2681,73 @@ paths:
         '200': {$ref: '#/components/responses/ViajeActivo200'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
+  /viajes/{viajeId}/pasajeros/cotizacion:
+    post:
+      operationId: cotizarIncorporacionPasajero
+      tags: [Viajes]
+      summary: Cotizar la incorporación de un acompañante
+      description: >-
+        VC-1, VC-2 y VC-4. Devuelve desvío, demora y precio antes de confirmar. No crea
+        recursos ni exige `Idempotency-Key`. Errores posibles: 409 `RUTA_INCOMPATIBLE`,
+        409 `VIAJE_SIN_CAPACIDAD`, 409 `YA_ES_PASAJERO`, 409 `CLIENTE_CON_VIAJE_ACTIVO`,
+        409 `INCORPORACION_NO_PERMITIDA` y `MAPAS_NO_DISPONIBLE`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/IncorporacionEntrada'}}}
+      responses:
+        '200': {$ref: '#/components/responses/CotizacionIncorporacion200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /viajes/{viajeId}/pasajeros:
+    post:
+      operationId: incorporarPasajero
+      tags: [Viajes]
+      summary: Incorporar un acompañante al viaje compartido
+      description: >-
+        VC-3, VC-5 y VC-6. La verificación de estado, capacidad y viaje activo se repite en
+        el repositorio bajo bloqueo de la fila del viaje. Acepta `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/IncorporacionEntrada'}}}
+      responses:
+        '201': {$ref: '#/components/responses/PasajeroViaje201'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+    get:
+      operationId: listarPasajerosViaje
+      tags: [Viajes]
+      summary: Listar los pasajeros del viaje
+      description: VC-7. Accesible al pasajero principal, a los acompañantes y a la operación.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: viajeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200': {$ref: '#/components/responses/PasajerosViaje200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
   /viajes/{viajeId}/codigo-verificacion:
     post:
       operationId: emitirCodigoVerificacion

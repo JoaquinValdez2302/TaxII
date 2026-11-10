@@ -94,7 +94,7 @@ async function crearUsuario(rol, etiqueta) {
   return { usuarioId: login.cuerpo.usuario.id, token: login.cuerpo.tokens.acceso };
 }
 
-async function conductorDisponible(adminToken, indice) {
+async function conductorDisponible(adminToken, indice, capacidadPasajeros = 4) {
   const chofer = await crearUsuario('chofer', `chofer${indice}`);
   await peticion(baseUrl, '/conductores/me', { method: 'PUT', token: chofer.token, body: {} });
 
@@ -102,7 +102,7 @@ async function conductorDisponible(adminToken, indice) {
     method: 'POST', token: chofer.token,
     body: {
       tipo: 'auto', patente: `V${randomUUID().replaceAll('-', '').slice(0, 7).toUpperCase()}`,
-      marca: 'Fiat', modelo: 'Cronos', anio: 2021, capacidadPasajeros: 4,
+      marca: 'Fiat', modelo: 'Cronos', anio: 2021, capacidadPasajeros,
     },
   });
   const vehiculoId = vehiculo.cuerpo.vehiculo.id;
@@ -134,9 +134,9 @@ async function conductorDisponible(adminToken, indice) {
   return { ...chofer, vehiculoId };
 }
 
-async function viajeAbierto(adminToken, indice) {
+async function viajeAbierto(adminToken, indice, { capacidadPasajeros = 4 } = {}) {
   const pasajero = await crearUsuario('pasajero', `pasajero${indice}`);
-  const conductor = await conductorDisponible(adminToken, indice);
+  const conductor = await conductorDisponible(adminToken, indice, capacidadPasajeros);
 
   const solicitud = await peticion(baseUrl, '/despacho/solicitudes', {
     method: 'POST', token: pasajero.token,
@@ -330,3 +330,154 @@ test('M6 PostgreSQL: el historial del cliente lee los viajes reales', async (t) 
   });
   assert.equal(calificacion.estado, 201, JSON.stringify(calificacion.cuerpo));
 });
+
+test('Q-4 PostgreSQL: dos acompañantes simultáneos no ocupan el mismo último lugar',
+  async (t) => {
+    if (!disponible) return t.skip('DATABASE_URL no disponible');
+
+    const admin = await crearUsuario('administrador', 'admin7');
+    const { viaje } = await viajeAbierto(admin.token, 7, { capacidadPasajeros: 2 });
+
+    const primero = await crearUsuario('pasajero', 'vc7a');
+    const segundo = await crearUsuario('pasajero', 'vc7b');
+
+    const cuerpo = { origen: ORIGEN, destino: DESTINO };
+    const respuestas = await Promise.all([
+      peticion(baseUrl, `/viajes/${viaje.id}/pasajeros`, {
+        method: 'POST', token: primero.token, body: cuerpo,
+      }),
+      peticion(baseUrl, `/viajes/${viaje.id}/pasajeros`, {
+        method: 'POST', token: segundo.token, body: cuerpo,
+      }),
+    ]);
+
+    assert.deepEqual(respuestas.map((r) => r.estado).sort(), [201, 409]);
+    const rechazada = respuestas.find((r) => r.estado === 409);
+    assert.equal(rechazada.cuerpo.error.codigo, 'VIAJE_SIN_CAPACIDAD');
+
+    const { rows } = await pool.query(
+      "SELECT count(*)::int AS total FROM viajes.pasajeros WHERE viaje_id = $1 AND estado = 'activo'",
+      [viaje.id],
+    );
+    assert.equal(rows[0].total, 1, 'el bloqueo de la fila evita el doble cupo');
+  });
+
+test('Q-5 PostgreSQL: no se incorpora un acompañante con el viaje ya iniciado', async (t) => {
+  if (!disponible) return t.skip('DATABASE_URL no disponible');
+
+  const admin = await crearUsuario('administrador', 'admin8');
+  const { pasajero, conductor, viaje } = await viajeAbierto(admin.token, 8);
+
+  await peticion(baseUrl, `/viajes/${viaje.id}/arribo`, {
+    method: 'POST', token: conductor.token,
+  });
+  const codigo = await peticion(baseUrl, `/viajes/${viaje.id}/codigo-verificacion`, {
+    method: 'POST', token: pasajero.token,
+  });
+  const inicio = await peticion(baseUrl, `/viajes/${viaje.id}/inicio`, {
+    method: 'POST', token: conductor.token,
+    body: { codigoVerificacion: codigo.cuerpo.codigoVerificacion },
+  });
+  assert.equal(inicio.estado, 200, JSON.stringify(inicio.cuerpo));
+
+  const acompanante = await crearUsuario('pasajero', 'vc8a');
+  const intento = await peticion(baseUrl, `/viajes/${viaje.id}/pasajeros`, {
+    method: 'POST', token: acompanante.token,
+    body: { origen: ORIGEN, destino: DESTINO },
+  });
+  assert.equal(intento.estado, 409, JSON.stringify(intento.cuerpo));
+  assert.equal(intento.cuerpo.error.codigo, 'INCORPORACION_NO_PERMITIDA');
+
+  const { rows } = await pool.query(
+    'SELECT count(*)::int AS total FROM viajes.pasajeros WHERE viaje_id = $1', [viaje.id],
+  );
+  assert.equal(rows[0].total, 0);
+});
+
+test('VC PostgreSQL: la incorporación persiste capacidad, precio y cobro simulado', async (t) => {
+  if (!disponible) return t.skip('DATABASE_URL no disponible');
+
+  const admin = await crearUsuario('administrador', 'admin9');
+  const { viaje } = await viajeAbierto(admin.token, 9, { capacidadPasajeros: 3 });
+
+  const acompanante = await crearUsuario('pasajero', 'vc9a');
+  const incorporacion = await peticion(baseUrl, `/viajes/${viaje.id}/pasajeros`, {
+    method: 'POST', token: acompanante.token,
+    body: { origen: ORIGEN, destino: DESTINO },
+  });
+  assert.equal(incorporacion.estado, 201, JSON.stringify(incorporacion.cuerpo));
+  assert.equal(incorporacion.cuerpo.pasajero.precio.origen, 'tarifas-simulado');
+  assert.equal(incorporacion.cuerpo.pasajero.precio.reglaReparto, 'partes_iguales');
+
+  const { rows: viajeFila } = await pool.query(
+    'SELECT capacidad_pasajeros FROM viajes.viajes WHERE id = $1', [viaje.id],
+  );
+  assert.equal(viajeFila[0].capacidad_pasajeros, 3);
+
+  const { rows } = await pool.query(
+    `SELECT cliente_usuario_id, estado, precio_importe, precio_origen, regla_reparto
+       FROM viajes.pasajeros WHERE viaje_id = $1`, [viaje.id],
+  );
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].cliente_usuario_id, acompanante.usuarioId);
+  assert.equal(rows[0].estado, 'activo');
+  assert.equal(rows[0].precio_origen, 'tarifas-simulado');
+  assert.equal(rows[0].regla_reparto, 'partes_iguales');
+  assert.ok(Number(rows[0].precio_importe) > 0);
+
+  const listado = await peticion(baseUrl, `/viajes/${viaje.id}/pasajeros`, {
+    token: acompanante.token,
+  });
+  assert.equal(listado.estado, 200, JSON.stringify(listado.cuerpo));
+  assert.equal(listado.cuerpo.pasajeros.length, 2);
+  assert.equal(listado.cuerpo.lugaresDisponibles, 1);
+});
+
+test('VC PostgreSQL: al finalizar, el acompañante queda finalizado y libre para otro viaje',
+  async (t) => {
+    if (!disponible) return t.skip('DATABASE_URL no disponible');
+
+    const admin = await crearUsuario('administrador', 'admin10');
+    const primero = await viajeAbierto(admin.token, 10);
+    const acompanante = await crearUsuario('pasajero', 'vc10a');
+
+    const incorporacion = await peticion(baseUrl, `/viajes/${primero.viaje.id}/pasajeros`, {
+      method: 'POST', token: acompanante.token,
+      body: { origen: ORIGEN, destino: DESTINO },
+    });
+    assert.equal(incorporacion.estado, 201, JSON.stringify(incorporacion.cuerpo));
+
+    await peticion(baseUrl, `/viajes/${primero.viaje.id}/arribo`, {
+      method: 'POST', token: primero.conductor.token,
+    });
+    const codigo = await peticion(baseUrl, `/viajes/${primero.viaje.id}/codigo-verificacion`, {
+      method: 'POST', token: primero.pasajero.token,
+    });
+    await peticion(baseUrl, `/viajes/${primero.viaje.id}/inicio`, {
+      method: 'POST', token: primero.conductor.token,
+      body: { codigoVerificacion: codigo.cuerpo.codigoVerificacion },
+    });
+    const fin = await peticion(baseUrl, `/viajes/${primero.viaje.id}/finalizacion`, {
+      method: 'POST', token: primero.conductor.token, body: { distanciaMetros: 1_700 },
+    });
+    assert.equal(fin.estado, 200, JSON.stringify(fin.cuerpo));
+
+    const { rows } = await pool.query(
+      'SELECT estado FROM viajes.pasajeros WHERE viaje_id = $1', [primero.viaje.id],
+    );
+    assert.equal(rows[0].estado, 'finalizado');
+
+    const historial = await peticion(baseUrl, '/clientes/me/viajes', {
+      token: acompanante.token,
+    });
+    assert.equal(historial.estado, 200, JSON.stringify(historial.cuerpo));
+    assert.equal(historial.cuerpo.viajes.length, 1);
+    assert.equal(historial.cuerpo.viajes[0].id, primero.viaje.id);
+
+    const segundo = await viajeAbierto(admin.token, 11);
+    const otraVez = await peticion(baseUrl, `/viajes/${segundo.viaje.id}/pasajeros`, {
+      method: 'POST', token: acompanante.token,
+      body: { origen: ORIGEN, destino: DESTINO },
+    });
+    assert.equal(otraVez.estado, 201, JSON.stringify(otraVez.cuerpo));
+  });

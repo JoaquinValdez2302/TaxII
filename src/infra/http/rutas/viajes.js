@@ -3,7 +3,7 @@ import { autorizar } from '../middlewares/autorizar.js';
 import { validar } from '../middlewares/validar.js';
 import {
   consultaTransiciones, esquemaCancelacionViaje, esquemaCrearViaje, esquemaFinalizacion,
-  esquemaInicio, parametroViaje,
+  esquemaIncorporacion, esquemaInicio, parametroViaje,
 } from './esquemasViajes.js';
 
 const LATIDO_MS = 15_000;
@@ -81,6 +81,34 @@ export function crearRutasViajes({ casos, autenticar, ejecutarIdempotente }) {
     mutar('viajes.cancelacion.operador', 200, (req) => casos.cancelarPorOperador({
       actor: req.usuario, viajeId: req.validado.params.viajeId, datos: req.validado.body,
     })));
+
+  /**
+   * Variante C (ADR 9): cotización sin efectos, incorporación idempotente y listado de
+   * pasajeros. La cotización no exige `Idempotency-Key` porque no crea recursos.
+   */
+  router.post('/:viajeId/pasajeros/cotizacion', ...cliente,
+    validar({ params: parametroViaje, body: esquemaIncorporacion }),
+    async (req, res) => {
+      res.json(await casos.cotizarIncorporacion({
+        actor: req.usuario,
+        viajeId: req.validado.params.viajeId,
+        datos: req.validado.body,
+      }));
+    });
+
+  router.post('/:viajeId/pasajeros', ...cliente,
+    validar({ params: parametroViaje, body: esquemaIncorporacion }),
+    mutar('viajes.pasajeros', 201, (req) => casos.incorporarPasajero({
+      actor: req.usuario, viajeId: req.validado.params.viajeId, datos: req.validado.body,
+    })));
+
+  router.get('/:viajeId/pasajeros', participante,
+    validar({ params: parametroViaje }),
+    async (req, res) => {
+      res.json(await casos.listarPasajeros({
+        actor: req.usuario, viajeId: req.validado.params.viajeId,
+      }));
+    });
 
   router.get('/:viajeId/transiciones', participante,
     validar({ params: parametroViaje, query: consultaTransiciones }),

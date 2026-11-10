@@ -5,9 +5,11 @@
  * Dependencias hacia otros módulos, siempre por puerto:
  * - M5 (`ServicioDespacho`): `obtenerAsignacion` para construir el viaje y `reabrirSolicitud`
  *   para devolverla al despacho cuando el conductor cancela (RF-6.7).
- * - M3 (`ServicioConductores`): `liberar` al cerrar el viaje.
- * - M7 (`ServicioTarifas`): importe del cargo de cancelación. Hasta que M7 exista, el
- *   adaptador es local y determinista (ADR 8, decisión 3).
+ * - M3 (`ServicioConductores`): `liberar` al cerrar el viaje y `obtenerCapacidadVehiculo`
+ *   para congelar la capacidad al abrirlo (ADR 9, decisión 2).
+ * - M4 (`ServicioMapas`): `estimarRuta` para evaluar el desvío y la demora de un acompañante.
+ * - M7 (`ServicioTarifas`): importe del cargo de cancelación y estimación de la tarifa
+ *   compartida. Hasta que M7 exista, el adaptador es local y determinista (ADR 8 y ADR 9).
  *
  * M6 es además el proveedor del puerto `ServicioViajes` que M2 y M3 consumen. Ese contrato
  * está declarado en `src/dominio/clientes/puertos.js` y lo implementa
@@ -38,6 +40,11 @@
  * @property {(transicion: object) => Promise<object>} registrarTransicion
  *   Asigna la secuencia monótona por viaje que alimenta `Last-Event-ID` del SSE.
  * @property {(datos: {viajeId: string, desdeSecuencia?: number}) => Promise<object[]>} listarTransiciones
+ * @property {(viajeId: string) => Promise<object[]>} listarPasajerosActivos
+ * @property {(datos: {viajeId: string, clienteUsuarioId: string}) => Promise<boolean>} esPasajeroActivo
+ * @property {(datos: {viajeId: string, pasajero: object, capacidadMaxima: number}) => Promise<{pasajero: object|null, motivo: string|null}>} incorporarPasajero
+ *   Verifica estado, capacidad y viaje activo del cliente dentro de una transacción con la
+ *   fila del viaje bloqueada. Devuelve `motivo` cuando rechaza, sin lanzar errores de dominio.
  *
  * @typedef {Object} ServicioDespacho
  * @property {(datos: {solicitudId: string}) => Promise<object|null>} obtenerAsignacion
@@ -45,6 +52,7 @@
  *
  * @typedef {Object} ServicioTarifas
  * @property {(datos: {viaje: object, motivo: string}) => Promise<{importe: number, moneda: string, origen: string}>} calcularCargoCancelacion
+ * @property {(datos: {viaje: object, ruta: object, cantidadPasajeros: number}) => Promise<{importe: number, moneda: string, origen: string, reglaReparto: string, detalle: object}>} estimarViajeCompartido
  *
  * @typedef {Object} BusEventos
  * @property {(viajeId: string, evento: object) => void} publicar
@@ -53,5 +61,7 @@
  * @typedef {Object} ConfiguracionViajes
  * @property {number} graciaCancelacionMs Ventana sin cargo desde la creación del viaje.
  * @property {number} intentosCodigoMaximos Intentos fallidos admitidos antes de bloquear.
+ * @property {number} compartidoDesvioMaximoM Desvío máximo admitido para incorporar (ADR 9).
+ * @property {number} compartidoDemoraMaximaS Demora máxima admitida para incorporar (ADR 9).
  */
 export {};

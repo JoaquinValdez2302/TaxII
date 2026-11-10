@@ -3,11 +3,13 @@ import {
   ErrorDeAutorizacion, ErrorDeConflicto, ErrorNoEncontrado,
 } from '../errores.js';
 import { ROLES } from '../identidad/Usuario.js';
-import { TRANSICIONES, TransicionViaje, Viaje } from './modelos.js';
+import {
+  PasajeroViaje, TRANSICIONES, TransicionViaje, Viaje,
+} from './modelos.js';
 import {
   codigoVerificacionValido, distanciaRecorrida, duracionRecorrida,
   evaluarCargoCancelacion, generarCodigoVerificacion, hashearCodigo,
-  motivo as validarMotivo, texto,
+  motivo as validarMotivo, puntoCompartido, recorridoCompartidoValido, texto,
 } from './valores.js';
 
 const LIMITE_HISTORIAL = 20;
@@ -21,6 +23,7 @@ export function crearCasosViajes({
   servicioDespacho,
   servicioConductores,
   servicioTarifas,
+  servicioMapas,
   busEventos,
   reloj,
   configuracion,
@@ -46,10 +49,15 @@ export function crearCasosViajes({
   }
 
   /** El rol nunca alcanza por sí solo: se exige además pertenencia al viaje. */
-  function exigirAcceso(actor, viaje) {
-    if (!viaje.participa(actor.id) && !esPersonal(actor)) {
-      throw new ErrorDeAutorizacion('VIAJE_AJENO', 'No tiene acceso a este viaje.');
+  async function exigirAcceso(actor, viaje) {
+    if (viaje.participa(actor.id) || esPersonal(actor)) {
+      return;
     }
+    if (actor.rol === ROLES.PASAJERO &&
+      await repositorio.esPasajero({ viajeId: viaje.id, clienteUsuarioId: actor.id })) {
+      return;
+    }
+    throw new ErrorDeAutorizacion('VIAJE_AJENO', 'No tiene acceso a este viaje.');
   }
 
   function exigirConductorDelViaje(actor, viaje) {
@@ -192,6 +200,154 @@ export function crearCasosViajes({
     return { viaje: cancelado.aPublico(), solicitudReabierta };
   }
 
+  function exigirClienteCompartido(actor) {
+    if (actor.rol !== ROLES.PASAJERO) {
+      throw new ErrorDeAutorizacion('USUARIO_NO_ES_CLIENTE', 'Se requiere el rol de pasajero.');
+    }
+  }
+
+  function redondear(valor) {
+    return Math.round(valor * 100) / 100;
+  }
+
+  /**
+   * Compatibilidad de la variante C (ADR 9, decisión 3): el desvío y la demora se miden
+   * contra el recorrido principal del viaje. El cálculo es determinista y no usa la posición
+   * del conductor, de modo que el pasajero puede cotizar antes de confirmar.
+   */
+  async function calcularCompatibilidad({ viaje, origen, destino }) {
+    if (!servicioMapas) {
+      conflicto('MAPAS_NO_DISPONIBLE', 'No hay servicio de mapas para evaluar la incorporación.');
+    }
+
+    const [base, haciaOrigen, tramo, haciaDestino] = await Promise.all([
+      servicioMapas.estimarRuta({ origen: viaje.origen, destino: viaje.destino }),
+      servicioMapas.estimarRuta({ origen: viaje.origen, destino: origen }),
+      servicioMapas.estimarRuta({ origen, destino }),
+      servicioMapas.estimarRuta({ origen: destino, destino: viaje.destino }),
+    ]);
+
+    const distanciaMetros = [haciaOrigen, tramo, haciaDestino]
+      .reduce((total, ruta) => total + (Number(ruta?.distanciaMetros) || 0), 0);
+    const duracionSegundos = [haciaOrigen, tramo, haciaDestino]
+      .reduce((total, ruta) => total + (Number(ruta?.duracionSegundos) || 0), 0);
+    const desvioMetros = Math.max(0, distanciaMetros - (Number(base?.distanciaMetros) || 0));
+    const demoraSegundos = Math.max(0, duracionSegundos - (Number(base?.duracionSegundos) || 0));
+
+    return {
+      ruta: { distanciaMetros, duracionSegundos },
+      desvioMetros: redondear(desvioMetros),
+      demoraSegundos: redondear(demoraSegundos),
+    };
+  }
+
+  async function validarIncorporacion({ actor, viaje, origen, destino }) {
+    exigirClienteCompartido(actor);
+
+    if (viaje.estado === 'en_curso') {
+      conflicto(
+        'INCORPORACION_NO_PERMITIDA',
+        'El viaje ya está en curso; no admite nuevos pasajeros.',
+      );
+    }
+    if (!['asignado', 'arribado'].includes(viaje.estado)) {
+      conflicto(
+        'INCORPORACION_NO_PERMITIDA',
+        `Un viaje en estado ${viaje.estado} no admite nuevos pasajeros.`,
+      );
+    }
+    if (viaje.esClientePrincipal(actor.id) ||
+      await repositorio.esPasajeroActivo({ viajeId: viaje.id, clienteUsuarioId: actor.id })) {
+      conflicto('YA_ES_PASAJERO', 'El cliente ya participa de este viaje.');
+    }
+    if (await repositorio.buscarActivoDeCliente(actor.id)) {
+      conflicto('CLIENTE_CON_VIAJE_ACTIVO', 'El cliente ya tiene otro viaje activo.');
+    }
+
+    const acompanantes = await repositorio.listarPasajerosActivos({ viajeId: viaje.id });
+    const ocupados = 1 + acompanantes.length;
+    if (ocupados >= viaje.capacidadPasajeros) {
+      conflicto(
+        'VIAJE_SIN_CAPACIDAD',
+        `El viaje no tiene lugares disponibles (${viaje.capacidadPasajeros} en total).`,
+      );
+    }
+
+    recorridoCompartidoValido({ origen, destino });
+    const compatibilidad = await calcularCompatibilidad({ viaje, origen, destino });
+
+    if (compatibilidad.desvioMetros > configuracion.compartidoDesvioMaximoM ||
+      compatibilidad.demoraSegundos > configuracion.compartidoDemoraMaximaS) {
+      conflicto(
+        'RUTA_INCOMPATIBLE',
+        'El recorrido se desvía más de lo admitido para compartir el viaje.',
+      );
+    }
+
+    return {
+      acompanantes,
+      compatibilidad,
+      cantidadPasajeros: ocupados + 1,
+    };
+  }
+
+  async function cotizarCompartido({ viaje, cantidadPasajeros, compatibilidad }) {
+    const estimacion = await servicioTarifas.estimarViajeCompartido({
+      viaje,
+      ruta: compatibilidad.ruta,
+      cantidadPasajeros,
+    });
+
+    return {
+      importe: estimacion.importe,
+      moneda: estimacion.moneda,
+      origen: estimacion.origen,
+      reglaReparto: estimacion.reglaReparto ?? 'partes_iguales',
+      detalle: estimacion.detalle ?? {},
+      desvioMetros: compatibilidad.desvioMetros,
+      demoraSegundos: compatibilidad.demoraSegundos,
+    };
+  }
+
+  function conflictoIncorporacion(motivo) {
+    switch (motivo) {
+      case 'sin_capacidad':
+        conflicto('VIAJE_SIN_CAPACIDAD', 'Otro pasajero ocupó el último lugar.');
+        break;
+      case 'cliente_ocupado':
+        conflicto('CLIENTE_CON_VIAJE_ACTIVO', 'El cliente ya tiene otro viaje activo.');
+        break;
+      case 'ya_es_pasajero':
+        conflicto('YA_ES_PASAJERO', 'El cliente ya participa de este viaje.');
+        break;
+      case 'no_encontrado':
+        throw new ErrorNoEncontrado('VIAJE_NO_ENCONTRADO', 'El viaje no existe.');
+      default:
+        conflicto(
+          'INCORPORACION_NO_PERMITIDA',
+          'El viaje cambió de estado mientras se procesaba la incorporación.',
+        );
+    }
+  }
+
+  function pasajeroPrincipal(viaje) {
+    return {
+      id: null,
+      viajeId: viaje.id,
+      clienteUsuarioId: viaje.clienteUsuarioId,
+      principal: true,
+      origen: viaje.origen,
+      destino: viaje.destino,
+      estado: 'activo',
+      desvioMetros: 0,
+      demoraSegundos: 0,
+      precio: null,
+      incorporadoEn: viaje.creadoEn,
+      creadoEn: viaje.creadoEn,
+      actualizadoEn: viaje.actualizadoEn,
+    };
+  }
+
   return {
     /**
      * RF-6.1. Crea el viaje a partir de una asignación de M5 (ADR 8, decisión 7).
@@ -222,6 +378,15 @@ export function crearCasosViajes({
         return { viaje: existente.aPublico(), reutilizado: true };
       }
 
+      // La capacidad se congela al abrir el viaje (ADR 9, decisión 2). Si el adaptador de M3
+      // todavía no expone la consulta, se conserva una sola plaza: nunca se inventa capacidad.
+      const capacidad = servicioConductores.obtenerCapacidadVehiculo
+        ? await servicioConductores.obtenerCapacidadVehiculo({
+          usuarioId: asignacion.conductorUsuarioId,
+          vehiculoId: asignacion.vehiculoId,
+        })
+        : 1;
+
       const instante = ahora();
       const viaje = new Viaje({
         id: randomUUID(),
@@ -234,6 +399,7 @@ export function crearCasosViajes({
         estado: 'asignado',
         estimacion: asignacion.estimacion,
         recorrido: null,
+        capacidadPasajeros: capacidad ?? 1,
         arribadoEn: null,
         iniciadoEn: null,
         finalizadoEn: null,
@@ -269,7 +435,7 @@ export function crearCasosViajes({
     /** RF-6.2. Estado actual y resumen del viaje, para cualquier parte autorizada. */
     async obtenerViaje({ actor, viajeId }) {
       const viaje = await viajeRequerido(viajeId);
-      exigirAcceso(actor, viaje);
+      await exigirAcceso(actor, viaje);
       return { viaje: viaje.aPublico() };
     },
 
@@ -290,7 +456,7 @@ export function crearCasosViajes({
     /** RF-6.8. Historial no destructivo de estados, actores, fechas y motivos. */
     async listarTransiciones({ actor, viajeId, desdeSecuencia }) {
       const viaje = await viajeRequerido(viajeId);
-      exigirAcceso(actor, viaje);
+      await exigirAcceso(actor, viaje);
       const transiciones = await repositorio.listarTransiciones({ viajeId, desdeSecuencia });
       return { transiciones: transiciones.map((transicion) => transicion.aPublico()) };
     },
@@ -492,7 +658,7 @@ export function crearCasosViajes({
      */
     async suscribirse({ actor, viajeId, desdeSecuencia, escucha }) {
       const viaje = await viajeRequerido(viajeId);
-      exigirAcceso(actor, viaje);
+      await exigirAcceso(actor, viaje);
 
       const perdidos = Number.isInteger(desdeSecuencia)
         ? await repositorio.listarTransiciones({ viajeId, desdeSecuencia })
@@ -502,6 +668,114 @@ export function crearCasosViajes({
         viaje: viaje.aPublico(),
         perdidos: perdidos.map((transicion) => transicion.aEvento()),
         cancelar: busEventos.suscribir(viajeId, escucha),
+      };
+    },
+
+    /**
+     * VC-1, VC-2 y VC-4. Cotiza la incorporación de un acompañante sin crear recursos:
+     * devuelve desvío, demora y precio antes de que el cliente confirme.
+     */
+    async cotizarIncorporacion({ actor, viajeId, datos }) {
+      const viaje = await viajeRequerido(viajeId);
+      const origen = puntoCompartido(datos.origen, 'origen');
+      const destino = puntoCompartido(datos.destino, 'destino');
+
+      const { compatibilidad, cantidadPasajeros } = await validarIncorporacion({
+        actor, viaje, origen, destino,
+      });
+      const precio = await cotizarCompartido({ viaje, cantidadPasajeros, compatibilidad });
+
+      return {
+        cotizacion: {
+          ...precio,
+          cantidadPasajeros,
+          capacidadPasajeros: viaje.capacidadPasajeros,
+          lugaresDisponibles: Math.max(0, viaje.capacidadPasajeros - cantidadPasajeros),
+        },
+      };
+    },
+
+    /**
+     * VC-3, VC-5 y VC-6. La verificación de capacidad y estado se repite dentro del
+     * repositorio, bajo el bloqueo de la fila del viaje: dos incorporaciones simultáneas no
+     * pueden ocupar el mismo último lugar (Q-4) ni entrar con el viaje ya en curso (Q-5).
+     */
+    async incorporarPasajero({ actor, viajeId, datos }) {
+      const viaje = await viajeRequerido(viajeId);
+      const origen = puntoCompartido(datos.origen, 'origen');
+      const destino = puntoCompartido(datos.destino, 'destino');
+
+      const { compatibilidad, cantidadPasajeros } = await validarIncorporacion({
+        actor, viaje, origen, destino,
+      });
+      const precio = await cotizarCompartido({ viaje, cantidadPasajeros, compatibilidad });
+
+      const instante = ahora();
+      const pasajero = new PasajeroViaje({
+        id: randomUUID(),
+        viajeId: viaje.id,
+        clienteUsuarioId: actor.id,
+        origen,
+        destino,
+        estado: 'activo',
+        desvioMetros: compatibilidad.desvioMetros,
+        demoraSegundos: compatibilidad.demoraSegundos,
+        precio: {
+          importe: precio.importe,
+          moneda: precio.moneda,
+          origen: precio.origen,
+          reglaReparto: precio.reglaReparto,
+          detalle: precio.detalle,
+        },
+        incorporadoEn: instante,
+        creadoEn: instante,
+        actualizadoEn: instante,
+      });
+
+      const resultado = await repositorio.incorporarPasajero({
+        viajeId: viaje.id,
+        pasajero,
+        capacidadMaxima: viaje.capacidadPasajeros,
+      });
+
+      if (!resultado?.pasajero) {
+        conflictoIncorporacion(resultado?.motivo);
+      }
+
+      await registrar({
+        viaje,
+        tipo: 'pasajero_incorporado',
+        estadoAnterior: viaje.estado,
+        estadoNuevo: viaje.estado,
+        actor,
+        datos: {
+          pasajeroId: resultado.pasajero.id,
+          clienteUsuarioId: actor.id,
+          desvioMetros: compatibilidad.desvioMetros,
+          demoraSegundos: compatibilidad.demoraSegundos,
+          precio: resultado.pasajero.precio,
+        },
+      });
+
+      return { pasajero: resultado.pasajero.aPublico() };
+    },
+
+    /** VC-7. Lista al pasajero principal y a los acompañantes activos del viaje. */
+    async listarPasajeros({ actor, viajeId }) {
+      const viaje = await viajeRequerido(viajeId);
+      await exigirAcceso(actor, viaje);
+
+      const pasajeros = await repositorio.listarPasajeros({ viajeId: viaje.id });
+      const activos = pasajeros.filter((pasajero) => pasajero.estado === 'activo').length;
+      return {
+        capacidadPasajeros: viaje.capacidadPasajeros,
+        lugaresDisponibles: viaje.estaActivo()
+          ? Math.max(0, viaje.capacidadPasajeros - (1 + activos))
+          : 0,
+        pasajeros: [
+          pasajeroPrincipal(viaje),
+          ...pasajeros.map((pasajero) => pasajero.aPublico()),
+        ],
       };
     },
 

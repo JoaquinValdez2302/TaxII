@@ -37,11 +37,18 @@ export function crearCalificarConductor({
       throw new ErrorNoEncontrado('VIAJE_NO_ENCONTRADO', 'El viaje no existe.');
     }
 
+    // El pasajero principal viene en `usuarioId`; los acompañantes de la variante C sólo
+    // aparecen en la lista de participantes (ADR 9, VC-7).
     if (viaje.usuarioId !== actor.id) {
-      throw new ErrorDeAutorizacion(
-        'VIAJE_NO_PERTENECE_AL_CLIENTE',
-        'El viaje no pertenece al cliente autenticado.',
-      );
+      const participantes = await servicioViajes.obtenerParticipantesViaje({
+        viajeId: datos.viajeId,
+      });
+      if (!participantes?.clienteUsuarioIds?.includes(actor.id)) {
+        throw new ErrorDeAutorizacion(
+          'VIAJE_NO_PERTENECE_AL_CLIENTE',
+          'El viaje no pertenece al cliente autenticado.',
+        );
+      }
     }
 
     if (viaje.estado !== 'finalizado') {

@@ -1,5 +1,5 @@
 import {
-  ESTADOS_VIAJE_ACTIVOS, TRANSICIONES, TransicionViaje, Viaje,
+  ESTADOS_VIAJE_ACTIVOS, PasajeroViaje, TRANSICIONES, TransicionViaje, Viaje,
 } from '../../../dominio/viajes/modelos.js';
 
 /**
@@ -12,15 +12,34 @@ import {
  */
 export function crearRepositorioViajesMemoria() {
   const viajes = new Map();
+  const pasajeros = new Map();
   const codigos = new Map();
   const transiciones = [];
   const secuencias = new Map();
 
   const clonar = (viaje) => new Viaje({ ...viaje });
+  const clonarPasajero = (pasajero) => pasajero && new PasajeroViaje(structuredClone(pasajero));
+
+  function pasajerosDelViaje(viajeId) {
+    return [...pasajeros.values()]
+      .filter((pasajero) => pasajero.viajeId === viajeId)
+      .sort((a, b) => a.incorporadoEn - b.incorporadoEn);
+  }
+
+  function activosDelViaje(viajeId) {
+    return pasajerosDelViaje(viajeId).filter((pasajero) => pasajero.estado === 'activo');
+  }
 
   function activoDe(campo, usuarioId) {
     return [...viajes.values()].find(
       (viaje) => viaje[campo] === usuarioId && ESTADOS_VIAJE_ACTIVOS.includes(viaje.estado),
+    ) ?? null;
+  }
+
+  function clienteEnViajeActivo(clienteUsuarioId) {
+    return activoDe('clienteUsuarioId', clienteUsuarioId) ?? [...viajes.values()].find(
+      (viaje) => ESTADOS_VIAJE_ACTIVOS.includes(viaje.estado) &&
+        activosDelViaje(viaje.id).some((pasajero) => pasajero.clienteUsuarioId === clienteUsuarioId),
     ) ?? null;
   }
 
@@ -49,7 +68,7 @@ export function crearRepositorioViajesMemoria() {
     },
 
     async buscarActivoDeCliente(clienteUsuarioId) {
-      const viaje = activoDe('clienteUsuarioId', clienteUsuarioId);
+      const viaje = clienteEnViajeActivo(clienteUsuarioId);
       return viaje ? clonar(viaje) : null;
     },
 
@@ -60,7 +79,8 @@ export function crearRepositorioViajesMemoria() {
 
     async listarPorCliente({ clienteUsuarioId, limite, desplazamiento = 0 }) {
       const propios = [...viajes.values()]
-        .filter((viaje) => viaje.clienteUsuarioId === clienteUsuarioId)
+        .filter((viaje) => viaje.clienteUsuarioId === clienteUsuarioId ||
+          pasajerosDelViaje(viaje.id).some((pasajero) => pasajero.clienteUsuarioId === clienteUsuarioId))
         .sort((a, b) => b.creadoEn - a.creadoEn);
       return {
         viajes: propios.slice(desplazamiento, desplazamiento + limite).map(clonar),
@@ -76,6 +96,51 @@ export function crearRepositorioViajesMemoria() {
         .map(clonar);
     },
 
+    async listarPasajerosActivos({ viajeId }) {
+      return activosDelViaje(viajeId).map(clonarPasajero);
+    },
+
+    async listarPasajeros({ viajeId }) {
+      return pasajerosDelViaje(viajeId).map(clonarPasajero);
+    },
+
+    async esPasajeroActivo({ viajeId, clienteUsuarioId }) {
+      return activosDelViaje(viajeId)
+        .some((pasajero) => pasajero.clienteUsuarioId === clienteUsuarioId);
+    },
+
+    async esPasajero({ viajeId, clienteUsuarioId }) {
+      return pasajerosDelViaje(viajeId)
+        .some((pasajero) => pasajero.clienteUsuarioId === clienteUsuarioId);
+    },
+
+    /**
+     * Sección crítica sin `await` intermedio: la verificación de estado, capacidad y viaje
+     * activo no se puede intercalar con otra incorporación (Q-4 y Q-5 en memoria).
+     */
+    async incorporarPasajero({ viajeId, pasajero, capacidadMaxima }) {
+      const viaje = viajes.get(viajeId);
+      if (!viaje) return { pasajero: null, motivo: 'no_encontrado' };
+      if (!['asignado', 'arribado'].includes(viaje.estado)) {
+        return { pasajero: null, motivo: 'estado_no_permitido' };
+      }
+
+      const activos = activosDelViaje(viajeId);
+      if (1 + activos.length >= capacidadMaxima) {
+        return { pasajero: null, motivo: 'sin_capacidad' };
+      }
+      if (viaje.clienteUsuarioId === pasajero.clienteUsuarioId ||
+        activos.some((existente) => existente.clienteUsuarioId === pasajero.clienteUsuarioId)) {
+        return { pasajero: null, motivo: 'ya_es_pasajero' };
+      }
+      if (clienteEnViajeActivo(pasajero.clienteUsuarioId)) {
+        return { pasajero: null, motivo: 'cliente_ocupado' };
+      }
+
+      pasajeros.set(pasajero.id, pasajero);
+      return { pasajero: clonarPasajero(pasajero), motivo: null };
+    },
+
     async aplicarTransicion({ viajeId, transicion, estadoNuevo, campos, ahora }) {
       // Sección crítica: la verificación y la escritura no se separan con un `await`.
       const viaje = viajes.get(viajeId);
@@ -89,6 +154,21 @@ export function crearRepositorioViajesMemoria() {
         actualizadoEn: ahora,
       });
       viajes.set(viajeId, actualizado);
+
+      // Un viaje terminal no puede seguir reteniendo acompañantes activos: el índice único
+      // parcial les impediría incorporarse a otro viaje (ADR 9, decisión 5).
+      if (['finalizado', 'cancelado'].includes(estadoNuevo)) {
+        for (const [pasajeroId, pasajero] of pasajeros) {
+          if (pasajero.viajeId === viajeId && pasajero.estado === 'activo') {
+            pasajeros.set(pasajeroId, new PasajeroViaje({
+              ...pasajero,
+              estado: estadoNuevo === 'finalizado' ? 'finalizado' : 'cancelado',
+              actualizadoEn: ahora,
+            }));
+          }
+        }
+      }
+
       return clonar(actualizado);
     },
 

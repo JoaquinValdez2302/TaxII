@@ -14,5 +14,7 @@
  * @property {(datos: {usuarioId:string}) => Promise<boolean>} liberar
  * @property {(datos: {usuarioId:string}) => Promise<boolean>} liberarReserva
  * @property {(datos: {usuarioId:string}) => Promise<{usuarioId:string, estadoOperativo:string, vehiculoActivoId:string|null}|null>} consultarEstadoOperativo
+ * @property {(datos: {usuarioId:string, vehiculoId?:string}) => Promise<number|null>} obtenerCapacidadVehiculo
+ *   Capacidad congelada del vehículo activo o del indicado. M6 la guarda al abrir el viaje.
  */
 export {};

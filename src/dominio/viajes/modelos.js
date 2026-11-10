@@ -4,9 +4,11 @@ export const ESTADOS_VIAJE = Object.freeze([
 export const ESTADOS_VIAJE_ACTIVOS = Object.freeze(['asignado', 'arribado', 'en_curso']);
 export const ESTADOS_VIAJE_TERMINALES = Object.freeze(['finalizado', 'cancelado']);
 export const ORIGENES_CANCELACION = Object.freeze(['cliente', 'conductor', 'operador']);
+export const ESTADOS_PASAJERO = Object.freeze(['activo', 'finalizado', 'cancelado']);
+export const REGLAS_REPARTO = Object.freeze(['partes_iguales']);
 export const TIPOS_TRANSICION = Object.freeze([
   'viaje_creado', 'conductor_arribo', 'codigo_emitido', 'intento_fallido',
-  'viaje_iniciado', 'viaje_finalizado', 'viaje_cancelado',
+  'viaje_iniciado', 'viaje_finalizado', 'viaje_cancelado', 'pasajero_incorporado',
 ]);
 
 /**
@@ -71,6 +73,10 @@ export class Viaje {
     return this.clienteUsuarioId === usuarioId || this.conductorUsuarioId === usuarioId;
   }
 
+  esClientePrincipal(usuarioId) {
+    return this.clienteUsuarioId === usuarioId;
+  }
+
   /**
    * El código de verificación nunca sale por acá, ni en claro ni hasheado: se entrega una
    * sola vez al cliente que lo emite (RF-6.4, ADR 8). `codigoEmitido` e `inicioBloqueado`
@@ -79,15 +85,35 @@ export class Viaje {
   aPublico() {
     const {
       id, solicitudId, clienteUsuarioId, conductorUsuarioId, vehiculoId,
-      origen, destino, estado, estimacion, recorrido, arribadoEn, iniciadoEn,
-      finalizadoEn, canceladoEn, canceladoPor, motivoCancelacion, cargoCancelacion,
-      codigoEmitido, inicioBloqueado, creadoEn, actualizadoEn,
+      origen, destino, estado, estimacion, recorrido, capacidadPasajeros,
+      arribadoEn, iniciadoEn, finalizadoEn, canceladoEn, canceladoPor,
+      motivoCancelacion, cargoCancelacion, codigoEmitido, inicioBloqueado,
+      creadoEn, actualizadoEn,
     } = this;
     return {
       id, solicitudId, clienteUsuarioId, conductorUsuarioId, vehiculoId,
-      origen, destino, estado, estimacion, recorrido, arribadoEn, iniciadoEn,
-      finalizadoEn, canceladoEn, canceladoPor, motivoCancelacion, cargoCancelacion,
-      codigoEmitido, inicioBloqueado, creadoEn, actualizadoEn,
+      origen, destino, estado, estimacion, recorrido, capacidadPasajeros,
+      arribadoEn, iniciadoEn, finalizadoEn, canceladoEn, canceladoPor,
+      motivoCancelacion, cargoCancelacion, codigoEmitido, inicioBloqueado,
+      creadoEn, actualizadoEn,
+    };
+  }
+}
+
+/** Acompañante de un viaje compartido (VC-7). El pasajero principal vive en `Viaje`. */
+export class PasajeroViaje {
+  constructor(datos) {
+    Object.assign(this, datos);
+  }
+
+  aPublico() {
+    const {
+      id, viajeId, clienteUsuarioId, origen, destino, estado, desvioMetros,
+      demoraSegundos, precio, incorporadoEn, creadoEn, actualizadoEn,
+    } = this;
+    return {
+      id, viajeId, clienteUsuarioId, principal: false, origen, destino, estado,
+      desvioMetros, demoraSegundos, precio, incorporadoEn, creadoEn, actualizadoEn,
     };
   }
 }

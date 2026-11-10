@@ -35,8 +35,8 @@ El repositorio se construye por incrementos. Estado actual:
 | M2 — Clientes | **Implementado** | Perfil, estado de cuenta, direcciones frecuentes, preferencias, historial y calificaciones. Historial/calificaciones usan el puerto `ServicioViajes`, ya cableado a M6. |
 | M3 — Conductores y vehículos | **Implementado** | Perfil, autos/motos, documentos con vencimientos, habilitaciones auditadas, disponibilidad, reserva/ocupación atómicas y calificaciones de clientes. La calificación real usa el puerto `ServicioViajes` de M6. |
 | M4 — Ubicación y disponibilidad | **Implementado** | Ingesta de posiciones (geohash + TTL), conductores cercanos como puerto interno de M5, ETA y geocodificación simulada, privacidad de coordenadas y retención del historial. Decisión en el ADR 5. |
-| M5 — Solicitud y despacho | **Implementado (sin la variante C)** | Estimación, solicitud inmediata y desde reserva, candidatos, ofertas con vencimiento, asignación única, cancelación, cierre por falta de conductores y bitácora. Estrategia de la carrera en el ADR 4. La variante C de viajes compartidos se construye sobre M6. |
-| M6 — Viajes y ciclo de vida | **Implementado (sin la variante C)** | Máquina de estados, arribo, inicio verificado por código de un solo uso, finalización, tres cancelaciones con política de cargo, historial no destructivo y eventos en tiempo real por SSE. Implementa el puerto `ServicioViajes`, con lo que M2 y M3 dejan de responder `503`. Decisiones en el ADR 8. |
+| M5 — Solicitud y despacho | **Implementado** | Estimación, solicitud inmediata y desde reserva, candidatos, ofertas con vencimiento, asignación única, cancelación, cierre por falta de conductores y bitácora. Estrategia de la carrera en el ADR 4. |
+| M6 — Viajes y ciclo de vida | **Implementado, con variante C** | Máquina de estados, arribo, inicio verificado por código de un solo uso, finalización, tres cancelaciones con política de cargo, historial no destructivo y eventos en tiempo real por SSE. Incluye acompañantes, capacidad congelada, compatibilidad de ruta, cotización y reparto simulado. Implementa el puerto `ServicioViajes`, con lo que M2 y M3 dejan de responder `503`. Decisiones en los ADR 8 y 9. |
 | M7 — Tarifas y pagos | Pendiente | — |
 | M8 — Notificaciones y soporte | Pendiente | — |
 | M9 — Reservas | Pendiente | — |
@@ -278,6 +278,10 @@ requisitos RF-5.1 a RF-5.9 y las carreras Q-1 a Q-3 y Q-6, en
 7. `GET /viajes/{id}/transiciones` devuelve el historial no destructivo, y
    `GET /viajes/{id}/eventos` publica las transiciones en vivo por SSE, con recuperación por
    `Last-Event-ID`.
+8. `POST /viajes/{id}/pasajeros/cotizacion` y `POST /viajes/{id}/pasajeros` permiten que un
+   acompañante consulte desvío, demora y precio, y se incorpore al viaje compartido. La
+   capacidad del vehículo se congela al abrir el viaje y `GET /viajes/{id}/pasajeros` lista a
+   todos los participantes.
 
 Al entrar en funcionamiento M6, tres operaciones que respondían `503` empiezan a funcionar sin
 cambios en su dominio: el historial de viajes del cliente (RF-2.5) y las calificaciones en
@@ -285,8 +289,9 @@ ambos sentidos (RF-2.6 y RF-3.7).
 
 Las decisiones —estados, verificación de inicio, política de cargo, SSE y cómo se rompe el
 ciclo de dependencias entre módulos— están en el
-[ADR 8](<docs/adr/ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>), y los
-requisitos RF-6.1 a RF-6.8 en [`docs/trazabilidad.md`](docs/trazabilidad.md).
+[ADR 8](<docs/adr/ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>); las de viajes
+compartidos, en el [ADR 9](<docs/adr/ADR 9_ Viajes compartidos, capacidad y reparto.md>). Los
+requisitos RF-6.1 a RF-6.8 y VC-1 a VC-7, en [`docs/trazabilidad.md`](docs/trazabilidad.md).
 
 ### Probar la aplicación de punta a punta
 

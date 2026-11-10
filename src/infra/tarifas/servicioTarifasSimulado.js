@@ -11,6 +11,9 @@ export function crearServicioTarifasSimulado({
   cargoCancelacionBase = 500,
   cargoCancelacionPorKm = 50,
   cargoCancelacionMaximo = 3_000,
+  viajeBase = 800,
+  viajePorKm = 300,
+  viajePorMinuto = 50,
   moneda = 'ARS',
 } = {}) {
   return {
@@ -29,6 +32,34 @@ export function crearServicioTarifasSimulado({
           kilometrosEstimados: Math.round(kilometros * 100) / 100,
           tope: cargoCancelacionMaximo,
           motivo,
+        },
+      };
+    },
+
+    /**
+     * Estimación provisional de la variante C (ADR 9, decisión 4). El importe se reparte en
+     * partes iguales entre los pasajeros que viajarán. M7 reemplazará sólo este adaptador.
+     */
+    async estimarViajeCompartido({ ruta, cantidadPasajeros }) {
+      const pasajeros = Math.max(1, Number(cantidadPasajeros) || 1);
+      const kilometros = (Number(ruta?.distanciaMetros) || 0) / 1_000;
+      const minutos = (Number(ruta?.duracionSegundos) || 0) / 60;
+      const total = viajeBase + kilometros * viajePorKm + minutos * viajePorMinuto;
+      const importe = Math.round((total / pasajeros) * 100) / 100;
+
+      return {
+        importe,
+        moneda,
+        origen: 'tarifas-simulado',
+        reglaReparto: 'partes_iguales',
+        detalle: {
+          totalEstimado: Math.round(total * 100) / 100,
+          cantidadPasajeros: pasajeros,
+          base: viajeBase,
+          porKm: viajePorKm,
+          porMinuto: viajePorMinuto,
+          kilometrosEstimados: Math.round(kilometros * 100) / 100,
+          minutosEstimados: Math.round(minutos * 100) / 100,
         },
       };
     },

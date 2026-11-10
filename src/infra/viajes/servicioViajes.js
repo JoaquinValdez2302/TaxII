@@ -20,6 +20,7 @@ function aVistaDeViaje(viaje) {
     destino: viaje.destino,
     estimacion: viaje.estimacion,
     recorrido: viaje.recorrido,
+    capacidadPasajeros: viaje.capacidadPasajeros,
     creadoEn: viaje.creadoEn,
     finalizadoEn: viaje.finalizadoEn,
   };
@@ -54,11 +55,15 @@ export function crearServicioViajes({ repositorio }) {
       if (!viaje) {
         return null;
       }
+      const acompanantes = await repositorio.listarPasajeros({ viajeId });
       return {
         estado: viaje.estado,
         conductorId: viaje.conductorUsuarioId,
-        // Lista, no escalar: la variante C agregará acompañantes sin cambiar este contrato.
-        clienteUsuarioIds: [viaje.clienteUsuarioId],
+        // Los acompañantes activos se suman al pasajero principal (VC-7, ADR 9).
+        clienteUsuarioIds: [...new Set([
+          viaje.clienteUsuarioId,
+          ...acompanantes.map((pasajero) => pasajero.clienteUsuarioId),
+        ])],
       };
     },
   };

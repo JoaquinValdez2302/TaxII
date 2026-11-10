@@ -1,11 +1,13 @@
-import { TRANSICIONES, TransicionViaje, Viaje } from '../../../dominio/viajes/modelos.js';
+import {
+  PasajeroViaje, TRANSICIONES, TransicionViaje, Viaje,
+} from '../../../dominio/viajes/modelos.js';
 
 const VIOLACION_UNICIDAD = '23505';
 
 const VIAJE = `id, solicitud_id, cliente_usuario_id, conductor_usuario_id, vehiculo_id,
   origen_latitud, origen_longitud, origen_direccion,
   destino_latitud, destino_longitud, destino_direccion,
-  estado, distancia_estimada_m, duracion_estimada_s,
+  estado, capacidad_pasajeros, distancia_estimada_m, duracion_estimada_s,
   distancia_recorrida_m, duracion_recorrida_s, observaciones,
   codigo_emitido, intentos_codigo, inicio_bloqueado,
   arribado_en, iniciado_en, finalizado_en, cancelado_en, cancelado_por,
@@ -13,6 +15,28 @@ const VIAJE = `id, solicitud_id, cliente_usuario_id, conductor_usuario_id, vehic
 
 const TRANSICION = `id, viaje_id, secuencia, tipo, estado_anterior, estado_nuevo,
   actor_usuario_id, actor_rol, motivo, datos, creado_en`;
+
+const PASAJERO = `id, viaje_id, cliente_usuario_id,
+  origen_latitud, origen_longitud, origen_direccion,
+  destino_latitud, destino_longitud, destino_direccion,
+  estado, desvio_metros, demora_segundos,
+  precio_importe, precio_moneda, precio_origen, regla_reparto, precio_detalle,
+  incorporado_en, creado_en, actualizado_en`;
+
+async function transaccion(pool, ejecutar) {
+  const cliente = await pool.connect();
+  try {
+    await cliente.query('BEGIN');
+    const resultado = await ejecutar(cliente);
+    await cliente.query('COMMIT');
+    return resultado;
+  } catch (error) {
+    await cliente.query('ROLLBACK');
+    throw error;
+  } finally {
+    cliente.release();
+  }
+}
 
 /** `codigo_hash` queda deliberadamente fuera de la proyección: nunca sale de la base. */
 function mapearViaje(fila) {
@@ -33,6 +57,7 @@ function mapearViaje(fila) {
       direccion: fila.destino_direccion,
     },
     estado: fila.estado,
+    capacidadPasajeros: fila.capacidad_pasajeros,
     estimacion: {
       distanciaMetros: fila.distancia_estimada_m,
       duracionSegundos: fila.duracion_estimada_s,
@@ -73,6 +98,37 @@ function mapearTransicion(fila) {
   });
 }
 
+function mapearPasajero(fila) {
+  return fila && new PasajeroViaje({
+    id: fila.id,
+    viajeId: fila.viaje_id,
+    clienteUsuarioId: fila.cliente_usuario_id,
+    origen: {
+      latitud: fila.origen_latitud,
+      longitud: fila.origen_longitud,
+      direccion: fila.origen_direccion,
+    },
+    destino: {
+      latitud: fila.destino_latitud,
+      longitud: fila.destino_longitud,
+      direccion: fila.destino_direccion,
+    },
+    estado: fila.estado,
+    desvioMetros: fila.desvio_metros,
+    demoraSegundos: fila.demora_segundos,
+    precio: {
+      importe: Number(fila.precio_importe),
+      moneda: fila.precio_moneda,
+      origen: fila.precio_origen,
+      reglaReparto: fila.regla_reparto,
+      detalle: fila.precio_detalle,
+    },
+    incorporadoEn: fila.incorporado_en,
+    creadoEn: fila.creado_en,
+    actualizadoEn: fila.actualizado_en,
+  });
+}
+
 const ACTIVOS = "('asignado', 'arribado', 'en_curso')";
 
 export function crearRepositorioViajesPg(pool) {
@@ -82,14 +138,16 @@ export function crearRepositorioViajesPg(pool) {
         const { rows } = await pool.query(
           `INSERT INTO viajes.viajes (${VIAJE})
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                   $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+                   $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29,
+                   $30)
            RETURNING ${VIAJE}`,
           [
             viaje.id, viaje.solicitudId, viaje.clienteUsuarioId, viaje.conductorUsuarioId,
             viaje.vehiculoId,
             viaje.origen.latitud, viaje.origen.longitud, viaje.origen.direccion,
             viaje.destino.latitud, viaje.destino.longitud, viaje.destino.direccion,
-            viaje.estado, viaje.estimacion.distanciaMetros, viaje.estimacion.duracionSegundos,
+            viaje.estado, viaje.capacidadPasajeros ?? 1,
+            viaje.estimacion.distanciaMetros, viaje.estimacion.duracionSegundos,
             null, null, null,
             false, 0, false,
             null, null, null, null, null,
@@ -121,8 +179,14 @@ export function crearRepositorioViajesPg(pool) {
 
     async buscarActivoDeCliente(clienteUsuarioId) {
       const { rows } = await pool.query(
-        `SELECT ${VIAJE} FROM viajes.viajes
-          WHERE cliente_usuario_id = $1 AND estado IN ${ACTIVOS}`,
+        `SELECT ${VIAJE} FROM viajes.viajes v
+          WHERE v.estado IN ${ACTIVOS}
+            AND (v.cliente_usuario_id = $1 OR EXISTS (
+              SELECT 1 FROM viajes.pasajeros p
+               WHERE p.viaje_id = v.id AND p.cliente_usuario_id = $1
+                 AND p.estado = 'activo'
+            ))
+          LIMIT 1`,
         [clienteUsuarioId],
       );
       return rows[0] ? mapearViaje(rows[0]) : null;
@@ -139,9 +203,12 @@ export function crearRepositorioViajesPg(pool) {
 
     async listarPorCliente({ clienteUsuarioId, limite, desplazamiento = 0 }) {
       const { rows } = await pool.query(
-        `SELECT ${VIAJE}, count(*) OVER () AS total FROM viajes.viajes
-          WHERE cliente_usuario_id = $1
-          ORDER BY creado_en DESC LIMIT $2 OFFSET $3`,
+        `SELECT ${VIAJE}, count(*) OVER () AS total FROM viajes.viajes v
+          WHERE v.cliente_usuario_id = $1 OR EXISTS (
+            SELECT 1 FROM viajes.pasajeros p
+             WHERE p.viaje_id = v.id AND p.cliente_usuario_id = $1
+          )
+          ORDER BY v.creado_en DESC LIMIT $2 OFFSET $3`,
         [clienteUsuarioId, limite, desplazamiento],
       );
       return {
@@ -159,6 +226,117 @@ export function crearRepositorioViajesPg(pool) {
       return rows.map(mapearViaje);
     },
 
+    async listarPasajerosActivos({ viajeId }) {
+      const { rows } = await pool.query(
+        `SELECT ${PASAJERO} FROM viajes.pasajeros
+          WHERE viaje_id = $1 AND estado = 'activo'
+          ORDER BY incorporado_en ASC`,
+        [viajeId],
+      );
+      return rows.map(mapearPasajero);
+    },
+
+    async listarPasajeros({ viajeId }) {
+      const { rows } = await pool.query(
+        `SELECT ${PASAJERO} FROM viajes.pasajeros
+          WHERE viaje_id = $1
+          ORDER BY incorporado_en ASC`,
+        [viajeId],
+      );
+      return rows.map(mapearPasajero);
+    },
+
+    async esPasajeroActivo({ viajeId, clienteUsuarioId }) {
+      const { rows } = await pool.query(
+        `SELECT 1 FROM viajes.pasajeros
+          WHERE viaje_id = $1 AND cliente_usuario_id = $2 AND estado = 'activo'
+          LIMIT 1`,
+        [viajeId, clienteUsuarioId],
+      );
+      return Boolean(rows[0]);
+    },
+
+    async esPasajero({ viajeId, clienteUsuarioId }) {
+      const { rows } = await pool.query(
+        `SELECT 1 FROM viajes.pasajeros
+          WHERE viaje_id = $1 AND cliente_usuario_id = $2
+          LIMIT 1`,
+        [viajeId, clienteUsuarioId],
+      );
+      return Boolean(rows[0]);
+    },
+
+    /**
+     * Incorporación atómica (ADR 9, decisión 5). Bloquea la fila del viaje antes de contar,
+     * así dos incorporaciones simultáneas no pueden ocupar el mismo último lugar (Q-4) ni
+     * entrar con el viaje ya iniciado (Q-5).
+     */
+    async incorporarPasajero({ viajeId, pasajero, capacidadMaxima }) {
+      try {
+        return await transaccion(pool, async (cliente) => {
+          const { rows: viajes } = await cliente.query(
+            `SELECT estado, capacidad_pasajeros, cliente_usuario_id
+               FROM viajes.viajes WHERE id = $1 FOR UPDATE`,
+            [viajeId],
+          );
+          const viaje = viajes[0];
+          if (!viaje) return { pasajero: null, motivo: 'no_encontrado' };
+          if (!['asignado', 'arribado'].includes(viaje.estado)) {
+            return { pasajero: null, motivo: 'estado_no_permitido' };
+          }
+          if (viaje.cliente_usuario_id === pasajero.clienteUsuarioId) {
+            return { pasajero: null, motivo: 'ya_es_pasajero' };
+          }
+
+          const { rows: conteo } = await cliente.query(
+            `SELECT count(*)::int AS total FROM viajes.pasajeros
+              WHERE viaje_id = $1 AND estado = 'activo'`,
+            [viajeId],
+          );
+          const capacidad = capacidadMaxima ?? viaje.capacidad_pasajeros;
+          if (1 + conteo[0].total >= capacidad) {
+            return { pasajero: null, motivo: 'sin_capacidad' };
+          }
+
+          const { rows: ocupados } = await cliente.query(
+            `SELECT 1 FROM viajes.viajes
+              WHERE cliente_usuario_id = $1 AND estado IN ${ACTIVOS}
+             UNION ALL
+             SELECT 1 FROM viajes.pasajeros
+              WHERE cliente_usuario_id = $1 AND estado = 'activo'
+             LIMIT 1`,
+            [pasajero.clienteUsuarioId],
+          );
+          if (ocupados[0]) return { pasajero: null, motivo: 'cliente_ocupado' };
+
+          const { rows } = await cliente.query(
+            `INSERT INTO viajes.pasajeros (${PASAJERO})
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                     $15, $16, $17, $18, $19, $20)
+             RETURNING ${PASAJERO}`,
+            [
+              pasajero.id, pasajero.viajeId, pasajero.clienteUsuarioId,
+              pasajero.origen.latitud, pasajero.origen.longitud, pasajero.origen.direccion,
+              pasajero.destino.latitud, pasajero.destino.longitud, pasajero.destino.direccion,
+              pasajero.estado, pasajero.desvioMetros, pasajero.demoraSegundos,
+              pasajero.precio.importe, pasajero.precio.moneda, pasajero.precio.origen,
+              pasajero.precio.reglaReparto, JSON.stringify(pasajero.precio.detalle ?? {}),
+              pasajero.incorporadoEn, pasajero.creadoEn, pasajero.actualizadoEn,
+            ],
+          );
+          return { pasajero: mapearPasajero(rows[0]), motivo: null };
+        });
+      } catch (error) {
+        if (error.code === VIOLACION_UNICIDAD) {
+          const motivo = error.constraint === 'pasajeros_cliente_activo_idx'
+            ? 'cliente_ocupado'
+            : 'ya_es_pasajero';
+          return { pasajero: null, motivo };
+        }
+        throw error;
+      }
+    },
+
     /**
      * Transición condicional: el `WHERE` exige que el estado actual sea uno de los que la
      * tabla `TRANSICIONES` autoriza. Dos peticiones simultáneas no pueden ambas avanzar el
@@ -168,21 +346,32 @@ export function crearRepositorioViajesPg(pool) {
       const permitidos = TRANSICIONES[transicion].desde;
       const recorrido = campos.recorrido ?? null;
       const { rows } = await pool.query(
-        `UPDATE viajes.viajes
-            SET estado = $2,
-                actualizado_en = $3,
-                arribado_en = COALESCE($4, arribado_en),
-                iniciado_en = COALESCE($5, iniciado_en),
-                finalizado_en = COALESCE($6, finalizado_en),
-                cancelado_en = COALESCE($7, cancelado_en),
-                cancelado_por = COALESCE($8, cancelado_por),
-                motivo_cancelacion = COALESCE($9, motivo_cancelacion),
-                cargo_cancelacion = COALESCE($10::jsonb, cargo_cancelacion),
-                distancia_recorrida_m = COALESCE($11, distancia_recorrida_m),
-                duracion_recorrida_s = COALESCE($12, duracion_recorrida_s),
-                observaciones = COALESCE($13, observaciones)
-          WHERE id = $1 AND estado = ANY($14::text[])
-          RETURNING ${VIAJE}`,
+        `WITH actualizado AS (
+           UPDATE viajes.viajes
+              SET estado = $2,
+                  actualizado_en = $3,
+                  arribado_en = COALESCE($4, arribado_en),
+                  iniciado_en = COALESCE($5, iniciado_en),
+                  finalizado_en = COALESCE($6, finalizado_en),
+                  cancelado_en = COALESCE($7, cancelado_en),
+                  cancelado_por = COALESCE($8, cancelado_por),
+                  motivo_cancelacion = COALESCE($9, motivo_cancelacion),
+                  cargo_cancelacion = COALESCE($10::jsonb, cargo_cancelacion),
+                  distancia_recorrida_m = COALESCE($11, distancia_recorrida_m),
+                  duracion_recorrida_s = COALESCE($12, duracion_recorrida_s),
+                  observaciones = COALESCE($13, observaciones)
+            WHERE id = $1 AND estado = ANY($14::text[])
+            RETURNING ${VIAJE}
+         ), cerrados AS (
+           UPDATE viajes.pasajeros p
+              SET estado = CASE WHEN a.estado = 'finalizado' THEN 'finalizado' ELSE 'cancelado' END,
+                  actualizado_en = $3
+             FROM actualizado a
+            WHERE p.viaje_id = a.id AND p.estado = 'activo'
+              AND a.estado IN ('finalizado', 'cancelado')
+            RETURNING 1
+         )
+         SELECT ${VIAJE} FROM actualizado`,
         [
           viajeId, estadoNuevo, ahora,
           campos.arribadoEn ?? null,

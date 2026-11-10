@@ -357,6 +357,9 @@ export async function crearAplicacion({
       cargoCancelacionBase: entorno.TARIFAS_CARGO_CANCELACION_BASE,
       cargoCancelacionPorKm: entorno.TARIFAS_CARGO_CANCELACION_POR_KM,
       cargoCancelacionMaximo: entorno.TARIFAS_CARGO_CANCELACION_MAXIMO,
+      viajeBase: entorno.TARIFAS_VIAJE_BASE,
+      viajePorKm: entorno.TARIFAS_VIAJE_POR_KM,
+      viajePorMinuto: entorno.TARIFAS_VIAJE_POR_MINUTO,
       moneda: entorno.TARIFAS_MONEDA,
     });
 
@@ -365,11 +368,14 @@ export async function crearAplicacion({
     servicioDespacho: casosDespacho,
     servicioConductores: casosConductores,
     servicioTarifas,
+    servicioMapas,
     busEventos: busEventosViajes,
     reloj: relojSistema,
     configuracion: Object.freeze({
       graciaCancelacionMs: entorno.VIAJES_GRACIA_CANCELACION_MS,
       intentosCodigoMaximos: entorno.VIAJES_INTENTOS_CODIGO_MAXIMOS,
+      compartidoDesvioMaximoM: entorno.VIAJES_COMPARTIDO_DESVIO_MAXIMO_M,
+      compartidoDemoraMaximaS: entorno.VIAJES_COMPARTIDO_DEMORA_MAXIMA_S,
     }),
   });
 
@@ -411,10 +417,10 @@ export async function crearAplicacion({
       return true;
     }
     const { rows } = await pool.query(
-      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho, to_regclass('viajes.viajes') AS viajes",
+      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho, to_regclass('viajes.viajes') AS viajes, to_regclass('viajes.pasajeros') AS pasajeros",
     );
     return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores &&
-      rows[0]?.ubicacion && rows[0]?.despacho && rows[0]?.viajes);
+      rows[0]?.ubicacion && rows[0]?.despacho && rows[0]?.viajes && rows[0]?.pasajeros);
   };
 
   const app = crearApp({

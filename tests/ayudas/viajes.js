@@ -32,7 +32,7 @@ export async function sesionPasajero(app) {
 }
 
 /** Conductor habilitado, disponible y con posición vigente sobre el origen. */
-export async function conductorListo(app, adminToken, posicion = ORIGEN) {
+export async function conductorListo(app, adminToken, posicion = ORIGEN, { capacidadPasajeros = 4 } = {}) {
   const sesion = await registrarYEntrar(app, {
     email: `chofer-${randomUUID()}@test.local`, rol: 'chofer',
   });
@@ -45,7 +45,7 @@ export async function conductorListo(app, adminToken, posicion = ORIGEN) {
     method: 'POST', token: sesion.token,
     body: {
       tipo: 'auto', patente: patenteUnica(), marca: 'Toyota', modelo: 'Etios',
-      anio: 2020, capacidadPasajeros: 4, accesible: false,
+      anio: 2020, capacidadPasajeros, accesible: false,
     },
   });
   assert.equal(vehiculo.estado, 201, JSON.stringify(vehiculo.cuerpo));

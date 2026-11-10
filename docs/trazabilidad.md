@@ -62,6 +62,12 @@ los demás módulos se incorporarán durante las siguientes fases.
 | RF-6.6 | `POST /viajes/{viajeId}/cancelacion-cliente`, `.../cancelacion-operador` | `evaluarCargoCancelacion` + puerto `ServicioTarifas`; sólo el operador cancela en curso | `tests/dominio/viajes/servicio.test.js` (con y sin cargo); `tests/integracion/viajes.test.js` |
 | RF-6.7 | `POST /viajes/{viajeId}/cancelacion-conductor` | `cancelarPorConductor` + `reabrirSolicitud` de M5; evento `solicitud_reabierta` | `tests/dominio/viajes/servicio.test.js`; `tests/integracion/viajes.test.js`; `tests/integracion/viajes-pg.test.js` |
 | RF-6.8 | `GET /viajes/{viajeId}/transiciones` | `registrarTransicion`: tabla de sólo inserción, secuencia monótona por viaje | `tests/dominio/viajes/servicio.test.js` (secuencia e intentos fallidos); `tests/integracion/viajes-pg.test.js` |
+| VC-1 y VC-2 | `POST /viajes/{id}/pasajeros/cotizacion` | `calcularCompatibilidad` con `ServicioMapas`: desvío y demora con límites configurables | `tests/integracion/viajes-compartidos.test.js` (ruta incompatible) |
+| VC-3 | `POST /viajes/{id}/pasajeros` | Capacidad congelada al abrir el viaje y conteo bajo `SELECT ... FOR UPDATE` | `tests/integracion/viajes-compartidos.test.js`; `tests/integracion/viajes-pg.test.js` (Q-4) |
+| VC-4 | Cotización e incorporación | `ServicioTarifas.estimarViajeCompartido`: base + km + minuto, reparto en partes iguales | `tests/integracion/viajes-compartidos.test.js`; `tests/integracion/viajes-pg.test.js` |
+| VC-5 | `POST /viajes/{id}/pasajeros` | Sólo `asignado` o `arribado`; `en_curso` responde `INCORPORACION_NO_PERMITIDA` | `tests/integracion/viajes-compartidos.test.js`; `tests/integracion/viajes-pg.test.js` (Q-5) |
+| VC-6 | `POST /viajes/{id}/pasajeros` | `Idempotency-Key` con alcance por viaje | `tests/integracion/viajes-compartidos.test.js` (reintento no duplica) |
+| VC-7 | `GET /viajes/{id}/pasajeros`, historial y calificaciones | Principal más acompañantes; participantes y viaje activo incluyen al acompañante | `tests/integracion/viajes-compartidos.test.js` |
 
 ### Requisitos de otros módulos que M6 desbloquea
 
@@ -103,10 +109,15 @@ Prueba: `tests/integracion/viajes.test.js`, caso «M6 desbloquea M2 y M3».
   porque el camino de aceptación atraviesa más puntos de espera. Los invariantes se verifican
   igual, los dos órdenes posibles se cubren con pruebas deterministas, y la variante
   PostgreSQL ejercita el entrelazado real.
-- La carrera del **último asiento compartido** (Q-4) y el ingreso con el vehículo en camino
-  (Q-5) pertenecen a la variante C, que **no está implementada**: M6 cubre RF-6.1 a RF-6.8
-  para un pasajero por viaje. El contrato de `obtenerParticipantesViaje` ya devuelve
-  `clienteUsuarioIds` como lista, de modo que incorporar acompañantes no cambiará ese puerto.
+- **Cerradas:** la carrera del **último asiento compartido** (Q-4) y el ingreso con el
+  vehículo en camino (Q-5) se prueban en `tests/integracion/viajes-compartidos.test.js` y
+  contra PostgreSQL real en `tests/integracion/viajes-pg.test.js`. El bloqueo de la fila del
+  viaje y el índice único parcial de acompañantes activos son las dos defensas de Q-4.
+- **Riesgo residual de la variante C:** el precio se calcula antes del bloqueo que cuenta los
+  acompañantes, por lo que dos incorporaciones simultáneas pueden mantener el reparto de su
+  cotización aunque cambie el conteo final. Además, los índices únicos de viaje activo no cruzan
+  `viajes.viajes` y `viajes.pasajeros`; el detalle y las opciones de cierre están en el ADR 9,
+  decisión 7.
 - El importe del **cargo de cancelación es simulado** hasta que exista M7. El campo
   `cargoCancelacion.origen` vale `tarifas-simulado` y lo declara en cada respuesta.
 - El **bus de eventos del SSE es en proceso**: con varias instancias, un suscriptor sólo

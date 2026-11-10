@@ -45,11 +45,12 @@ zona crítica.
 ### 3. Compatibilidad por desvío y demora máximos
 
 Para incorporar a un pasajero se calcula la ruta `origen actual → nuevo origen → nuevo destino →
-destino actual` con el puerto `ServicioMapas`. El desvío es la diferencia contra la ruta actual y
-la demora es ese desvío dividido por la velocidad promedio configurada. La incorporación se acepta
-sólo si el desvío no supera `COMPARTIDO_DESVIO_MAXIMO_M` y la demora no supera
-`COMPARTIDO_DEMORA_MAXIMA_S`. Ambos valores son configurables por entorno. Los puntos actuales se
-toman del viaje; por eso la regla es determinista y no depende de la posición del conductor.
+destino actual` con el puerto `ServicioMapas`. El desvío es la diferencia de distancia contra la
+ruta actual y la demora es la diferencia de duración estimada entre ambas rutas. La incorporación
+se acepta sólo si el desvío no supera `VIAJES_COMPARTIDO_DESVIO_MAXIMO_M` y la demora no supera
+`VIAJES_COMPARTIDO_DEMORA_MAXIMA_S`. Ambos valores son configurables por entorno y sus valores por
+omisión son 2000 m y 600 s. Los puntos actuales se toman del viaje; por eso la regla es
+determinista y no depende de la posición del conductor.
 
 Sólo se admite incorporar con el viaje en `asignado` o `arribado`. En `en_curso` se responde
 `409 INCORPORACION_NO_PERMITIDA` (VC-5 y Q-5). Si el viaje ya está terminal, tampoco se admite.
@@ -74,8 +75,10 @@ sin información para aceptar el viaje compartido.
 En PostgreSQL la incorporación se ejecuta en una transacción que bloquea la fila del viaje con
 `SELECT ... FOR UPDATE`, verifica el estado, cuenta los pasajeros activos, comprueba que el cliente
 no tenga otro viaje activo y recién entonces inserta. Un índice único parcial sobre
-`viajes.pasajeros(cliente_usuario_id) WHERE estado = 'activo'` impide que el mismo pasajero esté en
-dos viajes. En memoria la operación equivalente es síncrona, porque Node ejecuta un solo hilo.
+`viajes.pasajeros(cliente_usuario_id) WHERE estado = 'activo'` impide que el mismo cliente sea
+acompañante en dos viajes activos; la comprobación de dominio cubre además el caso de que sea
+principal en otro viaje. En memoria la operación equivalente es síncrona, porque Node ejecuta un
+solo hilo.
 
 La incorporación HTTP acepta `Idempotency-Key`; la cotización no crea recursos y no la exige. Las
 carreras Q-4 (dos pasajeros por el último lugar) y Q-5 (incorporación con el vehículo en camino) se
@@ -88,17 +91,41 @@ la capacidad.
 ### 6. Historial y participantes incluyen a los acompañantes
 
 `obtenerParticipantesViaje`, el historial del cliente y el viaje activo del pasajero se calculan
-como la unión del pasajero principal y los acompañantes activos. El contrato de
-`obtenerParticipantesViaje` ya devolvía `clienteUsuarioIds` como lista, de modo que M2 y M3 no
-cambian su dominio. El historial conserva qué pasajeros compartieron cada viaje y con qué regla de
-reparto (VC-7).
+como la unión del pasajero principal y sus acompañantes. Mientras el viaje está abierto cuentan los
+activos; al finalizar pasan a `finalizado` y al cancelarse a `cancelado`, para conservarlos en el
+historial y permitir las calificaciones sin que el índice único los siga bloqueando. M2 consulta
+`obtenerParticipantesViaje` sólo cuando el actor no es el pasajero principal, de modo que un
+acompañante también puede calificar al conductor. M3 ya recibía `clienteUsuarioIds` como lista y
+no cambia su dominio. El historial conserva qué pasajeros compartieron cada viaje y con qué regla
+de reparto (VC-7).
+
+### 7. Límites conocidos de concurrencia
+
+La protección atómica cubre la capacidad y el estado del viaje, pero quedan dos bordes que este
+incremento documenta en lugar de resolver:
+
+- **El precio no se recalcula en la misma sección crítica que el cupo.** La cotización y el precio
+  persistido se calculan antes de que el repositorio bloquee la fila del viaje y cuente los
+  acompañantes. Si dos clientes distintos se incorporan a la vez, ambos pueden cotizar sobre la
+  misma cantidad previa y pagar una fracción mayor que la que corresponde al conteo final. La
+  capacidad sigue siendo correcta porque el conteo y la inserción sí son atómicos. M7 o una
+  revisión de VC-4 deberá decidir si el reparto se congela por cotización o se recalcula bajo la
+  misma transacción.
+- **La exclusión de viaje activo no cruza las dos tablas.** El índice parcial
+  `pasajeros_cliente_activo_idx` impide que un cliente sea acompañante en dos viajes activos y el
+  índice `viajes_cliente_activo_idx` impide que sea principal en dos, pero no existe una
+  restricción única común entre `viajes.viajes` y `viajes.pasajeros`. La comprobación de dominio
+  detecta un viaje principal ya existente al incorporar al acompañante; no cubre por sí sola que
+  ese cliente pase a ser principal de otro viaje justo después. Cerrar ese caso exige una tabla
+  única de participantes activos, un bloqueo por cliente o un trigger; Q-4 (el último asiento)
+  sigue cubierta por el bloqueo y el índice parcial.
 
 ## Consecuencias
 
 - **Gana el sistema:** un viaje compartido con capacidad verificable, precio conocido antes de
   confirmar y una regla de compatibilidad explícita y testeable.
-- **Pierde el sistema:** una tabla y una migración nuevas, más una consulta de ruta por
-  incorporación.
+- **Pierde el sistema:** dos tablas/columnas y dos migraciones nuevas, más una consulta de ruta
+  por incorporación.
 - **Queda más difícil:** mantener la coherencia entre la capacidad congelada y el vehículo real, y
   reemplazar el adaptador simulado de tarifas sin cambiar el contrato.
 

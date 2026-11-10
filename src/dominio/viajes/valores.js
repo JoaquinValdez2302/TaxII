@@ -90,3 +90,28 @@ export function evaluarCargoCancelacion({ viaje, origenCancelacion, ahora, graci
   }
   return { aplica: false, motivo: 'La cancelación ocurrió dentro de la ventana de gracia.' };
 }
+
+export function puntoCompartido(valor, campo) {
+  if (!valor || typeof valor !== 'object') {
+    invalido(campo, 'Debe indicar latitud y longitud.');
+  }
+  const { latitud, longitud } = valor;
+  if (!Number.isFinite(latitud) || latitud < -90 || latitud > 90) {
+    invalido(`${campo}.latitud`, 'La latitud debe estar entre -90 y 90.');
+  }
+  if (!Number.isFinite(longitud) || longitud < -180 || longitud > 180) {
+    invalido(`${campo}.longitud`, 'La longitud debe estar entre -180 y 180.');
+  }
+  return {
+    latitud,
+    longitud,
+    direccion: texto(valor.direccion, `${campo}.direccion`, 200),
+  };
+}
+
+export function recorridoCompartidoValido({ origen, destino }) {
+  if (origen.latitud === destino.latitud && origen.longitud === destino.longitud) {
+    invalido('destino', 'El destino debe ser distinto del origen.');
+  }
+  return true;
+}
