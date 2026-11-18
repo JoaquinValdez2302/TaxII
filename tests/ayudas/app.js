@@ -7,6 +7,8 @@ import { crearNotificadorMemoria } from '../../src/infra/memoria/notificadorMemo
 import { Usuario } from '../../src/dominio/identidad/Usuario.js';
 
 process.env.LOG_LEVEL = 'error';
+process.env.OTEL_HABILITADO = 'false';
+process.env.OTEL_SDK_DISABLED = 'true';
 
 export async function crearAppDePrueba(overrides = {}, dependenciasExtra = {}) {
   const entorno = validarEntorno({

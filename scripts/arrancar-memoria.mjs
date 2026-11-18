@@ -75,4 +75,5 @@ if (fijados.length > 0) {
 }
 console.info('Los datos se pierden al cerrar el proceso.\n');
 
+await import('../src/infra/observabilidad/otel-registro.mjs');
 await import('../src/servidor.js');

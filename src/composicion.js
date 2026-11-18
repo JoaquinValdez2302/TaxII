@@ -32,6 +32,7 @@ import { crearServicioMapasHaversine } from './infra/externos/mapas/servicioMapa
 import { crearLimpiezaUbicacion } from './infra/ubicacion/limpieza.js';
 import { crearVencimientosDespacho } from './infra/despacho/vencimientos.js';
 import { logger } from './infra/observabilidad/logger.js';
+import { instrumentarCasos } from './infra/observabilidad/instrumentarCasos.js';
 import { crearNotificadorLog, crearNotificadorMemoria } from './infra/memoria/notificadorMemoria.js';
 import { crearServicioIdentidad } from './infra/clientes/servicioIdentidad.js';
 import { crearServicioViajesNoDisponible } from './infra/clientes/servicioViajesNoDisponible.js';
@@ -195,7 +196,7 @@ export async function crearAplicacion({
   });
   const ejecutarIdempotente = crearEjecutorIdempotente({ servicioIdempotencia });
 
-  const casos = {
+  const casosBase = {
     registrarUsuario: crearRegistrarUsuario({
       repositorioUsuarios: repositorios.usuarios,
       hasher,
@@ -252,8 +253,9 @@ export async function crearAplicacion({
       reloj: relojSistema,
     }),
   };
+  const casos = instrumentarCasos('identidad', casosBase);
 
-  const casosClientes = {
+  const casosClientesBase = {
     crearOActualizarPerfil: crearOActualizarPerfil({
       repositorioClientes: repositorios.clientes.perfiles,
       servicioIdentidad,
@@ -306,13 +308,14 @@ export async function crearAplicacion({
       repositorioCalificaciones: repositorios.clientes.calificaciones,
     }),
   };
+  const casosClientes = instrumentarCasos('clientes', casosClientesBase);
 
-  const casosConductores = crearCasosConductores({
+  const casosConductores = instrumentarCasos('conductores', crearCasosConductores({
     repositorio: repositorios.conductores,
     servicioIdentidad,
     servicioViajes,
     reloj: relojSistema,
-  });
+  }));
 
   const servicioMapas =
     dependencias.servicioMapas ??
@@ -327,15 +330,15 @@ export async function crearAplicacion({
     geohashPrecision: entorno.GEOHASH_PRECISION,
   });
 
-  const casosUbicacion = crearCasosUbicacion({
+  const casosUbicacion = instrumentarCasos('ubicacion', crearCasosUbicacion({
     repositorio: repositorios.ubicacion,
     servicioConductores: casosConductores,
     servicioMapas,
     reloj: relojSistema,
     configuracion: configuracionUbicacion,
-  });
+  }));
 
-  const casosDespacho = crearCasosDespacho({
+  const casosDespacho = instrumentarCasos('despacho', crearCasosDespacho({
     repositorio: repositorios.despacho,
     servicioConductores: casosConductores,
     servicioUbicacion: casosUbicacion,
@@ -347,7 +350,7 @@ export async function crearAplicacion({
       ofertasSimultaneas: entorno.DESPACHO_OFERTAS_SIMULTANEAS,
       radioBusquedaM: entorno.DESPACHO_RADIO_BUSQUEDA_M ?? entorno.UBICACION_RADIO_BUSQUEDA_M,
     }),
-  });
+  }));
 
   const busEventosViajes = dependencias.busEventosViajes ?? crearBusEventosMemoria({ logger });
 
@@ -363,7 +366,7 @@ export async function crearAplicacion({
       moneda: entorno.TARIFAS_MONEDA,
     });
 
-  const casosViajes = crearCasosViajes({
+  const casosViajes = instrumentarCasos('viajes', crearCasosViajes({
     repositorio: repositorios.viajes,
     servicioDespacho: casosDespacho,
     servicioConductores: casosConductores,
@@ -377,7 +380,7 @@ export async function crearAplicacion({
       compartidoDesvioMaximoM: entorno.VIAJES_COMPARTIDO_DESVIO_MAXIMO_M,
       compartidoDemoraMaximaS: entorno.VIAJES_COMPARTIDO_DEMORA_MAXIMA_S,
     }),
-  });
+  }), { tarifasSimuladas: entorno.TARIFAS_ADAPTADOR === 'simulado' });
 
   // Cierre del ciclo: desde acá, el historial y las calificaciones de M2 y M3 dejan de
   // responder 503 y pasan a leer los viajes reales de M6.

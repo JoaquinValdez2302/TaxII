@@ -78,8 +78,9 @@ command -v node >/dev/null 2>&1 || { error "Node.js no está instalado."; exit 1
 command -v npm >/dev/null 2>&1 || { error "npm no está instalado."; exit 1; }
 
 NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  error "Se requiere Node.js 22 o superior. Versión actual: $(node -v)."
+NODE_MINOR="$(node -p 'process.versions.node.split(".")[1]')"
+if [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -lt 15 ]; }; then
+  error "Se requiere Node.js 22.15.0 o superior. Versión actual: $(node -v)."
   exit 1
 fi
 

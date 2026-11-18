@@ -1,6 +1,9 @@
+import { trace } from '@opentelemetry/api';
 import { cargarEntorno } from './config/entorno.js';
 import { crearAplicacion } from './composicion.js';
 import { logger } from './infra/observabilidad/logger.js';
+import { marcarErrorEnSpan } from './infra/observabilidad/spanErrores.js';
+import { detenerTelemetria, telemetriaHabilitada } from './infra/observabilidad/cicloTelemetria.js';
 
 let entorno;
 try {
@@ -16,6 +19,7 @@ const servidor = aplicacion.app.listen(entorno.PORT, () => {
     puerto: entorno.PORT,
     entorno: entorno.NODE_ENV,
     persistencia: entorno.PERSISTENCIA,
+    telemetria: telemetriaHabilitada(),
   });
 });
 
@@ -45,17 +49,32 @@ async function apagar(motivo) {
       logger.error('error al cerrar dependencias', { error: errorCierre.message });
     }
     logger.info('apagado completado');
+    try {
+      await detenerTelemetria();
+    } catch (errorTelemetria) {
+      logger.error('error al cerrar telemetría', { error: errorTelemetria.message });
+    }
     process.exit(error ? 1 : 0);
   });
 }
 
 process.on('SIGTERM', () => apagar('SIGTERM'));
 process.on('SIGINT', () => apagar('SIGINT'));
+function registrarFatal(error, motivo) {
+  const span = trace.getTracer('taxii').startSpan('taxii.process.fatal', {
+    attributes: { 'taxii.process.event': motivo },
+  });
+  marcarErrorEnSpan(span, error);
+  span.end();
+}
+
 process.on('unhandledRejection', (error) => {
+  registrarFatal(error, 'unhandledRejection');
   logger.error('promesa rechazada sin manejar', { error: error?.message, stack: error?.stack });
   apagar('unhandledRejection');
 });
 process.on('uncaughtException', (error) => {
+  registrarFatal(error, 'uncaughtException');
   logger.error('excepción no controlada', { error: error.message, stack: error.stack });
   apagar('uncaughtException');
 });

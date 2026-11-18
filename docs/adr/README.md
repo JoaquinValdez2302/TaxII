@@ -20,9 +20,16 @@ Markdown y, cuando corresponde, su PDF.
 | 7 | [Sesiones revocables y refresh rotativo](<ADR 7_ Sesiones revocables y refresh rotativo.md>) | Aceptado |
 | 8 | [Ciclo de vida del viaje y verificación de inicio](<ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>) | Aceptado |
 | 9 | [Viajes compartidos: capacidad, compatibilidad y reparto](<ADR 9_ Viajes compartidos, capacidad y reparto.md>) | Aceptado |
+| 10 | [Observabilidad con OpenTelemetry y Grafana Cloud](<ADR 10_ Observabilidad con OpenTelemetry y Grafana Cloud.md>) | Aceptado e implementado |
 
-Los ADR 4, 5, 6, 7, 8 y 9 tienen fuente Markdown en este directorio; 5, 6 y 7 además
+Los ADR 4, 5, 6, 7, 8, 9 y 10 tienen fuente Markdown en este directorio; 5, 6 y 7 además
 tienen PDF.
+
+El ADR 10 actualiza la sección 5 del ADR 6: reemplaza el endpoint Prometheus y la adopción
+futura de OpenTelemetry por exportación OTLP directa a Grafana Cloud.
 
 El ADR 4 se escribió antes de implementar M5, según lo acordado en
 [`docs/plan.md`](../plan.md).
+
+La evidencia de implementación de las decisiones del ADR 6 se mantiene en
+[`docs/implementacion-adr-6.md`](../implementacion-adr-6.md).

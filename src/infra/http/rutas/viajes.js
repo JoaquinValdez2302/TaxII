@@ -1,6 +1,9 @@
 import { Router } from 'express';
+import { context, trace } from '@opentelemetry/api';
 import { autorizar } from '../middlewares/autorizar.js';
 import { validar } from '../middlewares/validar.js';
+import { marcarErrorEnSpan } from '../../observabilidad/spanErrores.js';
+import { registrarSseConexion, registrarSseEvento } from '../../observabilidad/metricas.js';
 import {
   consultaTransiciones, esquemaCancelacionViaje, esquemaCrearViaje, esquemaFinalizacion,
   esquemaIncorporacion, esquemaInicio, parametroViaje,
@@ -134,17 +137,29 @@ export function crearRutasViajes({ casos, autenticar, ejecutarIdempotente }) {
     async (req, res, next) => {
       const { viajeId } = req.validado.params;
       const ultimoVisto = Number.parseInt(req.get('last-event-id') ?? '', 10);
+      const tracer = trace.getTracer('taxii');
+      const span = tracer.startSpan('taxii.sse.subscribe', {
+        attributes: { 'taxii.viaje.id': viajeId },
+      });
 
       let suscripcion;
       try {
-        suscripcion = await casos.suscribirse({
-          actor: req.usuario,
-          viajeId,
-          desdeSecuencia: Number.isInteger(ultimoVisto) ? ultimoVisto : undefined,
-          escucha: (evento) => enviar(evento.tipo, evento.datos, evento.id),
-        });
+        suscripcion = await context.with(
+          trace.setSpan(context.active(), span),
+          () => casos.suscribirse({
+            actor: req.usuario,
+            viajeId,
+            desdeSecuencia: Number.isInteger(ultimoVisto) ? ultimoVisto : undefined,
+            escucha: (evento) => enviar(evento.tipo, evento.datos, evento.id),
+          }),
+        );
+        span.setAttribute('taxii.sse.replayed', suscripcion.perdidos.length);
       } catch (error) {
+        marcarErrorEnSpan(span, error, { esperado: Boolean(error?.esErrorDeDominio) });
         return next(error);
+      } finally {
+        span.setAttribute('taxii.result', suscripcion ? 'ok' : 'error');
+        span.end();
       }
 
       res.writeHead(200, {
@@ -153,6 +168,7 @@ export function crearRutasViajes({ casos, autenticar, ejecutarIdempotente }) {
         connection: 'keep-alive',
         'x-accel-buffering': 'no',
       });
+      registrarSseConexion(1);
 
       function enviar(tipo, datos, id) {
         if (res.writableEnded) {
@@ -163,6 +179,7 @@ export function crearRutasViajes({ casos, autenticar, ejecutarIdempotente }) {
         }
         res.write(`event: ${tipo}\n`);
         res.write(`data: ${JSON.stringify(datos)}\n\n`);
+        registrarSseEvento(tipo);
       }
 
       enviar('snapshot', suscripcion.viaje);
@@ -178,9 +195,15 @@ export function crearRutasViajes({ casos, autenticar, ejecutarIdempotente }) {
       }, LATIDO_MS);
       latido.unref?.();
 
+      let cerrada = false;
       const cerrar = () => {
+        if (cerrada) {
+          return;
+        }
+        cerrada = true;
         clearInterval(latido);
         suscripcion.cancelar();
+        registrarSseConexion(-1);
       };
       req.on('close', cerrar);
       res.on('close', cerrar);

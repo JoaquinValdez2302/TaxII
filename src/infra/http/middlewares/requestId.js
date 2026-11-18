@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { trace } from '@opentelemetry/api';
 import { almacenContexto } from '../../observabilidad/contexto.js';
 import { logger } from '../../observabilidad/logger.js';
 
@@ -11,6 +12,7 @@ export function requestId(req, res, next) {
 
   almacenContexto.run({ requestId: identificador }, () => {
     res.setHeader('x-request-id', identificador);
+    trace.getActiveSpan()?.setAttribute('taxii.request_id', identificador);
     const inicio = Date.now();
     const ruta = req.originalUrl.split('?')[0];
 
