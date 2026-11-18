@@ -1,3 +1,5 @@
+import { logger } from '../observabilidad/logger.js';
+
 export function crearNotificadorMemoria() {
   const enviados = [];
 
@@ -20,13 +22,7 @@ export function crearNotificadorMemoria() {
 export function crearNotificadorLog() {
   return {
     async enviar() {
-      console.info(
-        JSON.stringify({
-          fecha: new Date().toISOString(),
-          nivel: 'info',
-          mensaje: 'Notificación de recuperación generada',
-        }),
-      );
+      logger.info('Notificación de recuperación generada');
     },
   };
 }

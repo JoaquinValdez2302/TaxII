@@ -1,4 +1,5 @@
 import { ErrorDeTasa } from '../../../dominio/errores.js';
+import { registrarRateLimit } from '../../observabilidad/metricas.js';
 
 export function crearLimitadorTasa({ maximo, ventanaMs, reloj = () => Date.now() }) {
   const registros = new Map();
@@ -33,6 +34,7 @@ export function crearLimitadorTasa({ maximo, ventanaMs, reloj = () => Date.now()
     res.setHeader('x-ratelimit-reset', String(Math.ceil(registro.reinicioEn / 1000)));
 
     if (registro.cantidad > maximo) {
+      registrarRateLimit(`${req.baseUrl}${req.path}`);
       const segundos = Math.max(1, Math.ceil((registro.reinicioEn - ahora) / 1000));
       res.setHeader('retry-after', String(segundos));
       return next(

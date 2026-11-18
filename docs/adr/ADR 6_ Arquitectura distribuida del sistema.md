@@ -199,6 +199,12 @@ recorrido crítico.
 
 ## 5. Logs, métricas y trazas distribuidas
 
+> **Actualización (ADR 10).** Esta sección conserva el análisis histórico. La decisión vigente
+> reemplaza el endpoint Prometheus y la adopción futura de OpenTelemetry por instrumentación
+> OpenTelemetry y exportación OTLP/HTTP directa a Grafana Cloud. Ver
+> [ADR 10](<ADR 10_ Observabilidad con OpenTelemetry y Grafana Cloud.md>) y
+> [`docs/observabilidad.md`](../observabilidad.md).
+
 ### Opciones consideradas
 
 - **Logs de texto y medición manual.** Es lo más barato, pero no permite correlacionar pedidos,

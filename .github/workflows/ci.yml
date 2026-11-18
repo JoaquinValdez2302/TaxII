@@ -26,6 +26,8 @@ jobs:
 
     env:
       NODE_ENV: test
+      OTEL_HABILITADO: "false"
+      OTEL_SDK_DISABLED: "true"
       PERSISTENCIA: postgres
       DATABASE_URL: postgres://taxii:taxii@localhost:5432/taxii
       JWT_SECRET: secreto-de-integracion-continua-con-mas-de-32-caracteres
@@ -46,7 +48,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.15.0
           cache: npm
 
       - run: npm ci

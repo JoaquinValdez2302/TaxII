@@ -38,7 +38,7 @@ otros módulos y la variante de viajes compartidos, cumpliendo a la vez:
 
 No hay conflicto en estos puntos:
 
-- Node.js 22 LTS, Express y PostgreSQL, con Docker Compose.
+- Node.js 22.15+, Express y PostgreSQL, con Docker Compose.
 - Arquitectura hexagonal: dominio aislado, puertos, adaptadores reales y falsos, composición única.
 - JWT, roles, autorización por recurso verificada en el servidor.
 - Validación de entrada con esquema y rechazo de campos desconocidos.
@@ -313,7 +313,7 @@ Mediciones exigidas:
 - Endpoint de solicitud: p50, p95 y p99.
 - Tiempo hasta la asignación.
 - Pedidos por segundo.
-- Lag del event loop: máximo y p99 (`monitorEventLoopDelay`).
+- Lag del event loop: máximo y p99 (métricas de runtime de OpenTelemetry o `monitorEventLoopDelay` en la medición).
 - Memoria.
 - Tres repeticiones de al menos 30 segundos por escenario.
 

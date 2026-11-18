@@ -10,7 +10,7 @@ arquitectura hexagonal y medición del rendimiento en Node.js.
 - El viaje tiene una máquina de estados, tarifa calculada en el servidor y seguimiento en tiempo real.
 - La variante del grupo es **viajes compartidos**: varios pasajeros pueden compartir un vehículo compatible.
 - La asignación debe ser consistente aun con aceptaciones, cancelaciones y solicitudes simultáneas.
-- La API se ejecuta con Node.js 22, Express, PostgreSQL y Docker Compose.
+- La API se ejecuta con Node.js 22.15+, Express, PostgreSQL y Docker Compose, con telemetría OpenTelemetry opcional.
 
 ## Identificación del trabajo
 
@@ -70,7 +70,7 @@ existen y corren contra PostgreSQL real cuando `DATABASE_URL` está definida.
 
 ### Requisitos previos
 
-- **Modo en memoria:** Node.js **22 LTS** y Git. Nada más.
+- **Modo en memoria:** Node.js **22.15+** y Git. Nada más.
 - **Modo PostgreSQL:** lo anterior, más Docker y Docker Compose.
 
 ### Arranque sin ninguna tecnología externa
@@ -116,7 +116,7 @@ Desde un clon limpio, un solo comando prepara y arranca todo:
 
 El script:
 
-1. Verifica Node.js 22 y npm.
+1. Verifica Node.js 22.15+ y npm.
 2. Crea `.env` desde `.env.example` si falta.
 3. Detecta Docker (o Podman en su defecto) y levanta PostgreSQL.
 4. Espera a que la base acepte conexiones.
@@ -311,6 +311,9 @@ el propio arranque; contra PostgreSQL los carga `npm run seed`. La demo abre una
 participante, así que `RATE_LIMIT_LOGIN_MAX` tiene que ser mayor que la cantidad de
 conductores más dos; si no lo es, el script lo dice y explica qué corregir.
 
+El guion completo, las pruebas manuales y la evidencia en base están en
+[`docs/demostracion.md`](docs/demostracion.md).
+
 La búsqueda geográfica, la política de retención y la estrategia de la tarea pesada están
 documentadas en [`docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md`](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>)
 y los requisitos RF-4.1 a RF-4.7 en [`docs/trazabilidad.md`](docs/trazabilidad.md).
@@ -404,13 +407,14 @@ el entorno, los comandos reproducibles, las tablas y las conclusiones están en
 - Consultas SQL parametrizadas y `npm audit` sin vulnerabilidades altas o críticas sin justificar.
 - Middleware único de errores, formato de error uniforme, correlation/request ID y sin stack traces
   ni mensajes crudos de la base de datos en las respuestas.
-- Logs estructurados en JSON con el identificador propagado mediante `AsyncLocalStorage`.
+- Logs estructurados en JSON con `requestId`, `trace_id` y `span_id`, propagados mediante `AsyncLocalStorage` y OpenTelemetry.
+- Telemetría OpenTelemetry opcional por OTLP/HTTP hacia Grafana Cloud: trazas, métricas y logs, con redacción de datos sensibles y muestreo configurable. Ver [`docs/observabilidad.md`](docs/observabilidad.md).
 - `/health` informa que el proceso está vivo y `/ready` que puede atender pedidos.
 - Configuración validada al arrancar y apagado ordenado ante `SIGTERM`.
 
 ## Arquitectura y tecnología
 
-- **Runtime:** Node.js 22 LTS.
+- **Runtime:** Node.js 22.15+ con OpenTelemetry JS opcional.
 - **HTTP:** Express.
 - **Base de datos:** PostgreSQL.
 - **Acceso a datos:** SQL directo mediante `pg`, con consultas parametrizadas.
@@ -435,6 +439,9 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 - [ADR 6 — Arquitectura distribuida y operación](<docs/adr/ADR 6_ Arquitectura distribuida del sistema.md>).
 - [ADR 7 — Sesiones revocables y refresh rotativo](<docs/adr/ADR 7_ Sesiones revocables y refresh rotativo.md>).
 - [ADR 8 — Ciclo de vida del viaje y verificación de inicio](<docs/adr/ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>).
+- [ADR 9 — Viajes compartidos](<docs/adr/ADR 9_ Viajes compartidos, capacidad y reparto.md>).
+- [ADR 10 — Observabilidad con OpenTelemetry y Grafana Cloud](<docs/adr/ADR 10_ Observabilidad con OpenTelemetry y Grafana Cloud.md>).
+- [Implementación y evidencia del ADR 6](docs/implementacion-adr-6.md) — qué decisiones están implementadas, cuáles son objetivo de TP2/TP3 y qué brechas quedan.
 - [`docs/adr/`](docs/adr/) — índice y estado de los ADR.
 
 ### Documentos requeridos por la cátedra
@@ -446,6 +453,8 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 - [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.
 - [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado y respuestas a hallazgos.
 - [`docs/modelo.md`](docs/modelo.md) — entidades, invariantes, estados y diagrama del dominio.
+- [`docs/demostracion.md`](docs/demostracion.md) — guion de demostración, pruebas y evidencia.
+- [`docs/observabilidad.md`](docs/observabilidad.md) — activación, Grafana Cloud, dashboards, troubleshooting y rollback.
 
 ### Planificación y enunciados
 

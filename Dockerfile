@@ -1,4 +1,4 @@
-FROM node:22-alpine
+FROM node:22.15-alpine
 
 ENV NODE_ENV=production
 
@@ -11,4 +11,4 @@ COPY src ./src
 
 EXPOSE 3000
 
-CMD ["node", "src/servidor.js"]
+CMD ["node", "--import", "./src/infra/observabilidad/otel-registro.mjs", "src/servidor.js"]
