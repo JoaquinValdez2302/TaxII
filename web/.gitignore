@@ -1,0 +1,11 @@
+node_modules/
+.svelte-kit/
+build/
+coverage/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+vite.config.ts.timestamp-*

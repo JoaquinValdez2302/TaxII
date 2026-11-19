@@ -165,6 +165,38 @@ Para eliminar también los volúmenes locales de la base de datos:
 docker compose down -v
 ```
 
+## Frontend web
+
+El cliente SPA vive en [`web/`](web/) y usa SvelteKit 2 + Svelte 5 + TypeScript, Tailwind CSS,
+Bits UI/shadcn-svelte, TanStack Query y Leaflet. Consume la API por `/api`: Vite la proxya al
+backend en desarrollo y Nginx lo hará en producción.
+
+```bash
+# Terminal 1: backend sin Docker
+npm run dev:memoria
+
+# Terminal 2: frontend
+cd web
+npm ci
+npm run dev
+```
+
+Abrir `http://localhost:5173`. Para probar dos roles a la vez (pasajero y chofer) conviene usar
+dos pestañas o contextos de navegador separados: la sesión usa `sessionStorage` por pestaña.
+
+Comandos del frontend:
+
+```bash
+npm run check        # svelte-check + TypeScript estricto
+npm run lint         # ESLint
+npm run test         # Vitest + Testing Library + MSW
+npm run build        # build estático en web/build/
+npm run api:types    # regenera los tipos desde ../openapi.yaml
+```
+
+La documentación del cliente, sus decisiones de F0 y la estructura están en
+[`web/README.md`](web/README.md).
+
 ## Comandos del proyecto
 
 | Comando | Propósito |
