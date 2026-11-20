@@ -106,7 +106,8 @@ export function crearApp({
   app.use(
     '/admin',
     crearRutasAdministracion({
-      casos: casosConductores,
+      casosIdentidad: casos,
+      casosConductores,
       autenticar,
     }),
   );

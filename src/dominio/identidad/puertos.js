@@ -7,6 +7,9 @@
  * @property {(id: string) => Promise<import('./Usuario.js').Usuario|null>} buscarPorId
  * @property {(ids: string[]) => Promise<import('./Usuario.js').Usuario[]>} buscarPorIds
  *   Lectura en lote para que otros módulos compongan listados sin consultar este esquema.
+ * @property {(filtros: {rol: string|null, estado: string|null, buscar: string|null, limite: number, desplazamiento: number}) => Promise<{usuarios: import('./Usuario.js').Usuario[], total: number}>} listarAdministracion
+ *   Página y total del listado administrativo de cuentas. `buscar` ya llega normalizado
+ *   (sin espacios sobrantes o `null`); los adaptadores tratan `%`, `_` y `\` como literales.
  * @property {(usuario: import('./Usuario.js').Usuario) => Promise<void>} guardar
  * @property {(id: string, hashContrasena: string, fecha: Date) => Promise<void>} actualizarHashContrasena
  * @property {(id: string, estado: string, fecha: Date) => Promise<void>} actualizarEstado

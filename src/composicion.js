@@ -57,6 +57,7 @@ import {
 } from './dominio/identidad/casos-uso/sesiones.js';
 import {
   crearCambiarEstadoUsuario,
+  crearListarUsuariosAdministracion,
   crearObtenerUsuario,
 } from './dominio/identidad/casos-uso/usuarios.js';
 import {
@@ -238,6 +239,9 @@ export async function crearAplicacion({
       repositorioUsuarios: repositorios.usuarios,
       repositorioSesiones: repositorios.sesiones,
       reloj: relojSistema,
+    }),
+    listarUsuariosAdministracion: crearListarUsuariosAdministracion({
+      repositorioUsuarios: repositorios.usuarios,
     }),
     solicitarRecuperacion: crearSolicitarRecuperacion({
       repositorioUsuarios: repositorios.usuarios,

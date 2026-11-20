@@ -33,6 +33,18 @@ Invariantes:
 - Un usuario bloqueado no puede iniciar sesión, refrescar ni usar un token vigente.
 - La contraseña cumple longitud 8–72 y contiene mayúscula, minúscula y número.
 
+### Listado administrativo de cuentas
+
+`GET /admin/usuarios` es una vista de lectura de `identidad.usuarios`, no una entidad nueva.
+M1 aplica los filtros `rol`, `estado` y `buscar` (email o nombre, sin distinguir mayúsculas y
+con `%`, `_` y `\` tratados como literales mediante `ILIKE ... ESCAPE '\'`) y ordena por
+`creadoEn DESC` con `id DESC` como desempate estable. `total` cuenta todas las coincidencias,
+no sólo la página, y el cursor es un desplazamiento en texto. La proyección de administración
+incluye `actualizadoEn` y nunca `hashContrasena`, sesiones ni tokens. Los índices
+`identidad_usuarios_cola_idx` e `identidad_usuarios_rol_estado_cola_idx` de la migración
+`016_identidad_usuarios_cola_administracion.sql` cubren el orden y los filtros frecuentes; la
+búsqueda con comodín inicial se acepta acotada al volumen actual.
+
 ### Sesión
 
 Representa un refresh token emitido.

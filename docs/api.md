@@ -174,6 +174,68 @@ Sólo administrador. Bloquea o reactiva una cuenta.
 
 Bloquear una cuenta invalida de inmediato sus tokens de acceso y refresco.
 
+### `GET /admin/usuarios`
+
+Sólo rol `administrador`. Lista las cuentas para bloqueo, reactivación y auditoría sin
+necesitar conocer UUIDs de antemano:
+
+```text
+GET /admin/usuarios?rol=pasajero&estado=activo&buscar=passenger&limite=20&cursor=0
+Authorization: Bearer <token-de-administrador>
+```
+
+Respuesta `200`:
+
+```json
+{
+  "usuarios": [
+    {
+      "id": "uuid",
+      "email": "passenger1@taxii.test",
+      "nombre": "Pasajero Uno",
+      "rol": "pasajero",
+      "estado": "activo",
+      "creadoEn": "2026-11-20T10:00:00.000Z",
+      "actualizadoEn": "2026-11-20T10:00:00.000Z"
+    }
+  ],
+  "siguienteCursor": null,
+  "total": 6
+}
+```
+
+Reglas:
+
+- `rol` (`pasajero`, `chofer`, `operador`, `administrador`), `estado` (`activo`,
+  `bloqueado`), `buscar`, `limite` y `cursor` son opcionales. Los campos desconocidos se
+  rechazan con `400 DATOS_INVALIDOS`.
+- `buscar` se aplica a email o nombre sin distinguir mayúsculas. El texto es literal: `%`,
+  `_` y `\` se buscan como caracteres y no como comodines, de modo que buscar `%` no
+  devuelve todas las cuentas. Un valor vacío o sólo con espacios equivale a no filtrar.
+  La consulta usa SQL parametrizado (`ILIKE` con `%` sólo alrededor del valor y
+  `ESCAPE '\'`), nunca concatenación de SQL.
+- El orden es `creadoEn DESC` con `id DESC` como desempate estable.
+- `limite` es un entero entre 1 y 100 (por defecto 20). `cursor` es un desplazamiento en
+  texto (`0`, `20`, `40`...); un cursor mal formado responde `400 CURSOR_INVALIDO` y un
+  límite fuera de rango, `400 LIMITE_INVALIDO`.
+- `siguienteCursor` es `string | null`. `total` cuenta todas las cuentas que cumplen los
+  filtros, no sólo la página; un cursor más allá del final sigue informando el total real.
+- La respuesta no expone `hashContrasena`, sesiones, tokens ni otros campos internos. La
+  gestión de estado sigue usando `PATCH /auth/usuarios/:id/estado`.
+- Es una lectura acotada (máximo 100 filas, con índices de orden y de rol/estado) sin
+  efectos externos, por lo que no exige `Idempotency-Key`. No se agrega un rate limit
+  específico: el costo está acotado por la paginación y el endpoint queda detrás de
+  autenticación y autorización.
+
+| Código | Descripción |
+|---|---|
+| `200` | Página del listado de cuentas |
+| `400` | `DATOS_INVALIDOS`, `CURSOR_INVALIDO`, `LIMITE_INVALIDO` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `administrador` |
+
+Roles: `pasajero` ❌, `chofer` ❌, `operador` ❌, `administrador` ✅.
+
 ### `POST /auth/revocar`
 
 Requiere autenticación. Sin cuerpo revoca las sesiones propias; con `usuarioId` requiere rol
@@ -234,6 +296,7 @@ Al confirmar se revocan todas las sesiones del usuario.
 | `GET /auth/usuarios/:id` propio | — | ✅ | ✅ | ✅ | ✅ |
 | `GET /auth/usuarios/:id` ajeno | — | ❌ | ❌ | ❌ | ✅ |
 | `PATCH /auth/usuarios/:id/estado` | — | ❌ | ❌ | ❌ | ✅ |
+| `GET /admin/usuarios` | — | ❌ | ❌ | ❌ | ✅ |
 | Revocar sesiones ajenas | — | ❌ | ❌ | ❌ | ✅ |
 
 El rol `operador` no tiene permisos adicionales en M1; en M2 puede consultar perfiles de clientes.

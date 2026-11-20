@@ -58,4 +58,21 @@ export class Usuario {
       creadoEn: this.creadoEn,
     };
   }
+
+  /**
+   * Vista de administración de cuentas (`GET /admin/usuarios`). A diferencia de `aPublico()`
+   * incluye `actualizadoEn`, que es el dato de auditoría que necesita la pantalla de cuentas.
+   * No expone el hash de la contraseña ni ningún otro campo interno.
+   */
+  aPublicoAdministracion() {
+    return {
+      id: this.id,
+      email: this.email,
+      nombre: this.nombre,
+      rol: this.rol,
+      estado: this.estado,
+      creadoEn: this.creadoEn,
+      actualizadoEn: this.actualizadoEn,
+    };
+  }
 }

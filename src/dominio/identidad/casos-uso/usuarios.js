@@ -2,8 +2,10 @@ import {
   ErrorDeAutorizacion,
   ErrorDeConflicto,
   ErrorNoEncontrado,
+  ErrorDeValidacion,
 } from '../../errores.js';
-import { ESTADOS_USUARIO_VALIDOS, ROLES } from '../Usuario.js';
+import { ESTADOS_USUARIO_VALIDOS, ROLES, ROLES_VALIDOS } from '../Usuario.js';
+import { desplazamientoDeCursor, limiteDePagina } from '../../paginacion.js';
 
 export function crearObtenerUsuario({ repositorioUsuarios }) {
   return async function obtenerUsuario({ actor, usuarioId }) {
@@ -59,5 +61,64 @@ export function crearCambiarEstadoUsuario({
     }
 
     return { ...usuario.aPublico(), estado };
+  };
+}
+
+/**
+ * Listado administrativo de cuentas (`GET /admin/usuarios`). Es una lectura del esquema
+ * propio de M1: filtra por rol, estado y texto, pagina por desplazamiento y devuelve el
+ * total de coincidencias, no sólo la página. El actor debe ser administrador también fuera
+ * de HTTP; el middleware ya responde `403 ROL_INSUFICIENTE` antes de llegar acá.
+ *
+ * `buscar` se compara como texto literal (`%`, `_` y `\` no son comodines) y un valor vacío
+ * o sólo con espacios equivale a no filtrar. La proyección usa la vista de administración
+ * del `Usuario`, que no incluye el hash de la contraseña.
+ */
+export function crearListarUsuariosAdministracion({ repositorioUsuarios }) {
+  return async function listarUsuariosAdministracion({
+    actor, rol, estado, buscar, limite, cursor,
+  }) {
+    if (actor.rol !== ROLES.ADMINISTRADOR) {
+      throw new ErrorDeAutorizacion(
+        'SOLO_ADMINISTRADOR',
+        'Sólo un administrador puede consultar las cuentas.',
+      );
+    }
+
+    if (rol !== undefined && rol !== null && !ROLES_VALIDOS.includes(rol)) {
+      throw new ErrorDeValidacion('DATOS_INVALIDOS', 'El rol no es válido.', [
+        { campo: 'rol', mensaje: `Valores permitidos: ${ROLES_VALIDOS.join(', ')}.` },
+      ]);
+    }
+
+    if (estado !== undefined && estado !== null && !ESTADOS_USUARIO_VALIDOS.includes(estado)) {
+      throw new ErrorDeValidacion('DATOS_INVALIDOS', 'El estado no es válido.', [
+        {
+          campo: 'estado',
+          mensaje: `Valores permitidos: ${ESTADOS_USUARIO_VALIDOS.join(', ')}.`,
+        },
+      ]);
+    }
+
+    const limiteNumerico = limiteDePagina(limite);
+    const desplazamiento = desplazamientoDeCursor(cursor);
+    const busqueda = typeof buscar === 'string' ? buscar.trim() : '';
+
+    const { usuarios, total } = await repositorioUsuarios.listarAdministracion({
+      rol: rol ?? null,
+      estado: estado ?? null,
+      buscar: busqueda === '' ? null : busqueda,
+      limite: limiteNumerico,
+      desplazamiento,
+    });
+
+    return {
+      usuarios: usuarios.map((usuario) => usuario.aPublicoAdministracion()),
+      siguienteCursor:
+        desplazamiento + limiteNumerico < total
+          ? String(desplazamiento + limiteNumerico)
+          : null,
+      total,
+    };
   };
 }

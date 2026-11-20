@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores y ubicación
-  version: 0.8.0
+  version: 0.9.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -11,7 +11,8 @@ info:
     La búsqueda de conductores cercanos es una operación interna de M5; por HTTP sólo la
     consultan operadores y administradores (privacidad RF-4.7). Los listados
     `GET /admin/conductores` y `GET /admin/vehiculos` componen identidad de M1 y datos de
-    M3 exclusivamente por puertos, sin JOIN entre esquemas. `GET /operador/viajes` lee el
+    M3 exclusivamente por puertos, sin JOIN entre esquemas. `GET /admin/usuarios` es una
+    lectura administrativa del esquema propio de M1. `GET /operador/viajes` lee el
     esquema `viajes` de M6 y no consulta `despacho` ni ningún otro esquema.
   license:
     name: Uso académico
@@ -138,6 +139,42 @@ components:
       description: Cantidad de vehículos por página. Fuera del rango responde LIMITE_INVALIDO.
       schema: {type: integer, minimum: 1, maximum: 100, default: 20}
     CursorVehiculos:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+        `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+      schema: {type: string, pattern: '^[0-9]+$'}
+    RolUsuarioAdministracion:
+      name: rol
+      in: query
+      required: false
+      description: Filtra el listado de cuentas por rol.
+      schema: {type: string, enum: [pasajero, chofer, operador, administrador]}
+    EstadoUsuarioAdministracion:
+      name: estado
+      in: query
+      required: false
+      description: Filtra el listado de cuentas por estado de la cuenta.
+      schema: {type: string, enum: [activo, bloqueado]}
+    BuscarUsuarioAdministracion:
+      name: buscar
+      in: query
+      required: false
+      description: |
+        Busca por email o nombre sin distinguir mayúsculas. El texto se compara como
+        literal: `%`, `_` y `\` no funcionan como comodines. Un valor vacío o sólo con
+        espacios equivale a no filtrar. La consulta usa SQL parametrizado con `ILIKE` y
+        `ESCAPE '\'`; nunca se concatena el texto recibido al SQL.
+      schema: {type: string, maxLength: 100}
+    LimiteUsuariosAdministracion:
+      name: limite
+      in: query
+      required: false
+      description: Cantidad de cuentas por página. Fuera del rango responde LIMITE_INVALIDO.
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    CursorUsuariosAdministracion:
       name: cursor
       in: query
       required: false
@@ -818,6 +855,33 @@ components:
           type: integer
           minimum: 0
           description: Total de vehículos que cumplen los filtros, no sólo la página.
+    UsuarioAdministracion:
+      type: object
+      description: |
+        Vista de administración de una cuenta. No incluye `hashContrasena`, sesiones,
+        tokens ni otros campos internos.
+      required: [id, email, nombre, rol, estado, creadoEn, actualizadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        nombre: {type: string}
+        rol: {$ref: '#/components/schemas/Rol'}
+        estado: {$ref: '#/components/schemas/EstadoUsuario'}
+        creadoEn: {type: string, format: date-time}
+        actualizadoEn: {type: string, format: date-time}
+    ListaUsuariosAdministracion:
+      type: object
+      required: [usuarios, siguienteCursor, total]
+      properties:
+        usuarios:
+          type: array
+          items: {$ref: '#/components/schemas/UsuarioAdministracion'}
+        siguienteCursor:
+          type: [string, 'null']
+        total:
+          type: integer
+          minimum: 0
+          description: Total de cuentas que cumplen los filtros, no sólo la página.
     DocumentoConductorEntrada:
       type: object
       additionalProperties: false
@@ -1447,6 +1511,9 @@ components:
     VehiculosAdministracion200:
       description: Página de la cola de vehículos con identidad y vigencia documental
       content: {application/json: {schema: {$ref: '#/components/schemas/ListaVehiculosAdministracion'}}}
+    UsuariosAdministracion200:
+      description: Página del listado administrativo de cuentas
+      content: {application/json: {schema: {$ref: '#/components/schemas/ListaUsuariosAdministracion'}}}
     Documento200:
       description: Metadatos documentales actualizados
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaDocumento'}}}
@@ -2671,6 +2738,35 @@ paths:
         - $ref: '#/components/parameters/CursorVehiculos'
       responses:
         '200': {$ref: '#/components/responses/VehiculosAdministracion200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /admin/usuarios:
+    get:
+      operationId: listarUsuariosAdministracion
+      tags: [Usuarios]
+      summary: Listado administrativo de cuentas
+      description: |
+        Sólo rol `administrador`. Devuelve las cuentas ordenadas por `creadoEn DESC` con
+        `id DESC` como desempate estable. Los filtros `rol`, `estado` y `buscar` son
+        opcionales; `buscar` compara email o nombre sin distinguir mayúsculas y trata
+        `%`, `_` y `\` como literales (SQL parametrizado con `ILIKE ... ESCAPE '\'`), por
+        lo que buscar `%` no devuelve todas las cuentas. Un `buscar` vacío o sólo con
+        espacios no filtra. `total` cuenta todas las cuentas que cumplen los filtros, no
+        sólo la página; un cursor más allá del final sigue informando el total real. La
+        paginación usa un cursor de texto que representa un desplazamiento; un cursor mal
+        formado responde `CURSOR_INVALIDO` y un límite fuera de 1..100, `LIMITE_INVALIDO`.
+        La respuesta no incluye `hashContrasena`, sesiones ni tokens. Endpoint de sólo
+        lectura: no crea recursos y no usa `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/RolUsuarioAdministracion'
+        - $ref: '#/components/parameters/EstadoUsuarioAdministracion'
+        - $ref: '#/components/parameters/BuscarUsuarioAdministracion'
+        - $ref: '#/components/parameters/LimiteUsuariosAdministracion'
+        - $ref: '#/components/parameters/CursorUsuariosAdministracion'
+      responses:
+        '200': {$ref: '#/components/responses/UsuariosAdministracion200'}
         '400': {$ref: '#/components/responses/Error400'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
