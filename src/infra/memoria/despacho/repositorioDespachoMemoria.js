@@ -114,11 +114,11 @@ export function crearRepositorioDespachoMemoria() {
       if (!oferta || oferta.estado !== 'ofrecida' || oferta.solicitudId !== solicitudId) {
         return null;
       }
-      // No se mira si el conductor ya tuvo otra solicitud `asignada`: al finalizar el viaje
-      // esa solicitud queda `asignada` para siempre como historial y no debe impedir un viaje
-      // nuevo. Q-3 ya queda cubierta por `servicioConductores.reservar`, que exige al conductor
-      // en `disponible`, y por los índices únicos de viajes activos. El adaptador PostgreSQL
-      // tampoco inspecciona el historial de solicitudes acá.
+      // No se mira si el conductor ya tuvo otra solicitud: al terminar el viaje la solicitud
+      // queda `completada` (o `cancelada`), fuera de los índices parciales, y no debe impedir
+      // un viaje nuevo. Q-3 ya queda cubierta por `servicioConductores.reservar`, que exige al
+      // conductor en `disponible`, y por los índices únicos de viajes activos. El adaptador
+      // PostgreSQL tampoco inspecciona el historial de solicitudes acá.
       const asignada = new SolicitudDespacho({
         ...solicitud,
         estado: 'asignada',
@@ -164,6 +164,23 @@ export function crearRepositorioDespachoMemoria() {
       }
 
       return clonarSolicitud(cancelada);
+    },
+
+    async completar({ solicitudId, ahora }) {
+      // Sección crítica: compite con `cancelar` y `reabrir` sobre la misma solicitud.
+      const solicitud = solicitudes.get(solicitudId);
+      if (!solicitud || solicitud.estado !== 'asignada') {
+        return null;
+      }
+      const completada = new SolicitudDespacho({
+        ...solicitud,
+        estado: 'completada',
+        cerradaEn: ahora,
+        motivoCierre: 'Viaje finalizado.',
+        actualizadoEn: ahora,
+      });
+      solicitudes.set(solicitudId, completada);
+      return clonarSolicitud(completada);
     },
 
     async reabrir({ solicitudId, buscaHasta, ahora }) {

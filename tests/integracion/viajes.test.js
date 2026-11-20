@@ -11,7 +11,7 @@ test('flujo M6 completo: apertura, arribo, inicio verificado y finalización', a
   const app = await crearAppDePrueba();
   t.after(() => app.cerrar());
 
-  const { cliente, conductor, viaje } = await viajeAsignado(app);
+  const { cliente, conductor, solicitudId, viaje } = await viajeAsignado(app);
   assert.equal(viaje.estado, 'asignado');
   assert.equal(viaje.codigoEmitido, false);
 
@@ -53,6 +53,19 @@ test('flujo M6 completo: apertura, arribo, inicio verificado y finalización', a
   // Al finalizar, el conductor queda fuera de servicio hasta volver a anunciarse.
   const perfil = await peticion(app.baseUrl, '/conductores/me', { token: conductor.token });
   assert.equal(perfil.cuerpo.perfil.estadoOperativo, 'no_disponible');
+
+  // M6 cierra la solicitud de M5 como completada, fuera del índice de solicitudes activas.
+  const solicitud = await peticion(app.baseUrl, `/despacho/solicitudes/${solicitudId}`, {
+    token: cliente.token,
+  });
+  assert.equal(solicitud.estado, 200, JSON.stringify(solicitud.cuerpo));
+  assert.equal(solicitud.cuerpo.solicitud.estado, 'completada');
+  assert.ok(solicitud.cuerpo.solicitud.cerradaEn);
+
+  const eventos = await peticion(app.baseUrl, `/despacho/solicitudes/${solicitudId}/eventos`, {
+    token: cliente.token,
+  });
+  assert.ok(eventos.cuerpo.eventos.some((evento) => evento.tipo === 'solicitud_completada'));
 });
 
 test('M6 desbloquea M2 y M3: historial y ambas calificaciones dejan de responder 503',
@@ -159,7 +172,7 @@ test('RF-6.6: la cancelación del cliente registra el cargo y su origen simulado
   const app = await crearAppDePrueba({ VIAJES_GRACIA_CANCELACION_MS: '0' });
   t.after(() => app.cerrar());
 
-  const { cliente, viaje } = await viajeAsignado(app);
+  const { cliente, solicitudId, viaje } = await viajeAsignado(app);
 
   const cancelacion = await peticion(app.baseUrl, `/viajes/${viaje.id}/cancelacion-cliente`, {
     method: 'POST', token: cliente.token, body: { motivo: 'Conseguí otro transporte' },
@@ -171,6 +184,13 @@ test('RF-6.6: la cancelación del cliente registra el cargo y su origen simulado
   assert.ok(cancelacion.cuerpo.viaje.cargoCancelacion.importe > 0);
   assert.equal(cancelacion.cuerpo.viaje.cargoCancelacion.origen, 'tarifas-simulado');
   assert.equal(cancelacion.cuerpo.solicitudReabierta, false);
+
+  // El viaje cancelado por el cliente cierra la solicitud como cancelada, no la reabre.
+  const solicitud = await peticion(app.baseUrl, `/despacho/solicitudes/${solicitudId}`, {
+    token: cliente.token,
+  });
+  assert.equal(solicitud.cuerpo.solicitud.estado, 'cancelada');
+  assert.equal(solicitud.cuerpo.solicitud.motivoCierre, 'Conseguí otro transporte');
 });
 
 test('RF-6.6: con ventana de gracia amplia la cancelación del cliente no tiene cargo',
@@ -185,6 +205,64 @@ test('RF-6.6: con ventana de gracia amplia la cancelación del cliente no tiene 
 
     assert.equal(cancelacion.cuerpo.viaje.cargoCancelacion.aplica, false);
     assert.equal(cancelacion.cuerpo.viaje.cargoCancelacion.importe, 0);
+  });
+
+test('M5/M6: la cancelación del operador con el viaje en curso cierra la solicitud',
+  async (t) => {
+    const app = await crearAppDePrueba();
+    t.after(() => app.cerrar());
+
+    const contexto = await viajeAsignado(app);
+    await iniciarViaje(app, contexto);
+    const operador = await sesionOperador(app);
+
+    const cancelacion = await peticion(app.baseUrl,
+      `/viajes/${contexto.viaje.id}/cancelacion-operador`, {
+        method: 'POST', token: operador.token, body: { motivo: 'Incidente en la vía' },
+      });
+    assert.equal(cancelacion.estado, 200, JSON.stringify(cancelacion.cuerpo));
+    assert.equal(cancelacion.cuerpo.solicitudReabierta, false);
+
+    const solicitud = await peticion(app.baseUrl,
+      `/despacho/solicitudes/${contexto.solicitudId}`, {
+        token: contexto.cliente.token,
+      });
+    assert.equal(solicitud.cuerpo.solicitud.estado, 'cancelada');
+    assert.equal(solicitud.cuerpo.solicitud.motivoCierre, 'Incidente en la vía');
+  });
+
+test('M5/M6: tras finalizar, el mismo conductor toma otro viaje sin cerrar la solicitud a mano',
+  async (t) => {
+    const app = await crearAppDePrueba();
+    t.after(() => app.cerrar());
+
+    const primero = await viajeAsignado(app);
+    await iniciarViaje(app, primero);
+    const fin = await peticion(app.baseUrl, `/viajes/${primero.viaje.id}/finalizacion`, {
+      method: 'POST', token: primero.conductor.token, body: { distanciaMetros: 1_800 },
+    });
+    assert.equal(fin.estado, 200, JSON.stringify(fin.cuerpo));
+
+    // Vuelve a anunciarse: finalizar lo deja `no_disponible`, igual que en la operación real.
+    const disponibilidad = await peticion(app.baseUrl, '/conductores/me/disponibilidad', {
+      method: 'PUT', token: primero.conductor.token,
+      body: {
+        conectado: true,
+        disponible: true,
+        vehiculoId: primero.conductor.vehiculoId,
+      },
+    });
+    assert.equal(disponibilidad.estado, 200, JSON.stringify(disponibilidad.cuerpo));
+
+    const segundoPasajero = await sesionPasajero(app);
+    const segundo = await viajeAsignado(app, {
+      admin: primero.administrador,
+      pasajero: segundoPasajero,
+      chofer: primero.conductor,
+    });
+
+    assert.notEqual(segundo.viaje.id, primero.viaje.id);
+    assert.equal(segundo.viaje.conductorUsuarioId, primero.conductor.usuario.id);
   });
 
 test('RF-6.4: el inicio exige código emitido, y los intentos fallidos bloquean', async (t) => {

@@ -222,19 +222,15 @@ async function viajeFinalizado(conductor, etiqueta) {
   await iniciar(abierto);
   await finalizar(abierto);
 
-  /**
-   * M5 conserva la solicitud en `asignada` después de que el viaje termina, y el índice
-   * único `despacho_conductor_asignado_idx` impide asignar otra solicitud al mismo
-   * conductor. Para poder encadenar un segundo viaje real se cierra la solicitud anterior
-   * con el endpoint de cancelación; el viaje ya está `finalizado` y no cambia de estado.
-   * Es una limitación del modelo actual de M5, no del historial de M3.
-   */
-  const cierre = await peticion(baseUrl,
-    `/despacho/solicitudes/${abierto.solicitudId}/cancelacion`, {
-      method: 'POST', token: abierto.pasajero.token,
-      body: { motivo: 'Cierre de la solicitud ya completada' },
+  // La finalización cierra la solicitud en M5 (estado `completada`), así que el índice
+  // parcial del conductor deja de retenerla. No hace falta cancelarla a mano para encadenar
+  // el segundo y el tercer viaje: ésa es la regresión que cubre esta prueba.
+  const solicitud = await peticion(baseUrl,
+    `/despacho/solicitudes/${abierto.solicitudId}`, {
+      token: abierto.pasajero.token,
     });
-  assert.equal(cierre.estado, 200, JSON.stringify(cierre.cuerpo));
+  assert.equal(solicitud.estado, 200, JSON.stringify(solicitud.cuerpo));
+  assert.equal(solicitud.cuerpo.solicitud.estado, 'completada');
 
   await volverADisponible(conductor);
   return abierto;

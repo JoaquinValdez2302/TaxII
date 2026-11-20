@@ -310,8 +310,8 @@ Esquema `despacho`, tabla `solicitudes`.
 | `origen` / `destino` | punto | Latitud, longitud y dirección opcional |
 | `tipoVehiculo` | enum \| nulo | `auto` o `moto`; nulo significa cualquiera habilitado |
 | `plazas` | entero | 1 a 6; una moto admite una sola |
-| `estado` | enum | `buscando`, `asignada`, `cancelada`, `sin_conductores` |
-| `conductorUsuarioId` / `vehiculoId` | UUID | Sólo con estado `asignada` |
+| `estado` | enum | `buscando`, `asignada`, `cancelada`, `sin_conductores`, `completada` |
+| `conductorUsuarioId` / `vehiculoId` | UUID | Obligatorios con estado `asignada`; se conservan como historial al cerrar |
 | `buscaHasta` | timestamptz | Fin de la ventana de búsqueda |
 
 Invariantes, sostenidos también por índices únicos parciales:
@@ -320,11 +320,18 @@ Invariantes, sostenidos también por índices únicos parciales:
 - Un conductor no figura asignado a dos solicitudes a la vez.
 - Una solicitud tiene a lo sumo una oferta `aceptada`.
 - La asignación es única ante respuestas concurrentes (ADR 4).
+- Una solicitud `asignada` termina como `completada` al finalizar el viaje o como `cancelada`
+  al cancelarlo. M6 fija el cierre a través del puerto de M5, nunca con SQL sobre este esquema.
+
+`completada` y `cancelada` son terminales y quedan fuera de los índices únicos parciales
+(`despacho_solicitud_activa_idx` y `despacho_conductor_asignado_idx`), de modo que el cliente y
+el conductor pueden volver a operar de inmediato. La cancelación del conductor antes de que el
+viaje comience es la excepción: la solicitud vuelve a `buscando` mediante `reabrirSolicitud`.
 
 Las ofertas (`despacho.ofertas`) tienen vigencia propia y vencen por una tarea periódica, con
 independencia de que el conductor tenga la aplicación abierta. La bitácora
 (`despacho.eventos`) registra búsqueda, oferta, rechazo, vencimiento, aceptación, cancelación,
-agotamiento y reapertura.
+agotamiento, reapertura y cierre por finalización (`solicitud_completada`).
 
 ## Viaje (M6)
 

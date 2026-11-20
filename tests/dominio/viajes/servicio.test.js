@@ -34,6 +34,8 @@ function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5, sinMa
 
   const liberados = [];
   const reaperturas = [];
+  const completadas = [];
+  const cancelaciones = [];
 
   const servicioDespacho = {
     async obtenerAsignacion({ solicitudId: pedido }) {
@@ -52,6 +54,14 @@ function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5, sinMa
     async reabrirSolicitud(datos) {
       reaperturas.push(datos);
       return { solicitud: { id: datos.solicitudId, estado: 'buscando' }, ofertasEmitidas: 1 };
+    },
+    async completarSolicitud(datos) {
+      completadas.push(datos);
+      return { id: datos.solicitudId, estado: 'completada' };
+    },
+    async cancelarSolicitudDesdeViaje(datos) {
+      cancelaciones.push(datos);
+      return { id: datos.solicitudId, estado: 'cancelada' };
     },
   };
 
@@ -88,8 +98,9 @@ function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5, sinMa
   });
 
   return {
-    casos, repositorio, busEventos, reloj,
+    casos, repositorio, busEventos, reloj, servicioDespacho,
     cliente, conductor, operador, solicitudId, liberados, reaperturas,
+    completadas, cancelaciones,
   };
 }
 
@@ -381,6 +392,31 @@ test('RF-6.5: la finalización registra recorrido y libera al conductor', async 
   assert.equal(finalizado.recorrido.duracionSegundos, 600);
   assert.equal(finalizado.recorrido.observaciones, 'Sin novedades');
   assert.deepEqual(contexto.liberados, [contexto.conductor.id]);
+  assert.deepEqual(contexto.completadas, [{ solicitudId: contexto.solicitudId }]);
+});
+
+test('RF-6.5: finalizar no falla si la solicitud ya estaba cerrada', async () => {
+  const contexto = armar();
+  contexto.servicioDespacho.completarSolicitud = async () => null;
+  const viaje = await hastaEnCurso(contexto);
+
+  const { viaje: finalizado } = await contexto.casos.finalizarViaje({
+    actor: contexto.conductor, viajeId: viaje.id, datos: { distanciaMetros: 1_000 },
+  });
+
+  assert.equal(finalizado.estado, 'finalizado');
+});
+
+test('RF-6.6: cancelar no falla si la solicitud ya estaba cerrada', async () => {
+  const contexto = armar();
+  contexto.servicioDespacho.cancelarSolicitudDesdeViaje = async () => null;
+  const viaje = await viajeCreado(contexto);
+
+  const { viaje: cancelado } = await contexto.casos.cancelarPorCliente({
+    actor: contexto.cliente, viajeId: viaje.id, datos: { motivo: 'Ya no lo necesito' },
+  });
+
+  assert.equal(cancelado.estado, 'cancelado');
 });
 
 test('RF-6.5: no se puede finalizar un viaje que no está en curso', async () => {
@@ -421,6 +457,12 @@ test('RF-6.6: dentro de la ventana de gracia la cancelación del cliente no tien
   assert.equal(cancelado.cargoCancelacion.aplica, false);
   assert.equal(cancelado.cargoCancelacion.importe, 0);
   assert.deepEqual(contexto.liberados, [contexto.conductor.id]);
+  assert.deepEqual(contexto.cancelaciones, [{
+    solicitudId: contexto.solicitudId,
+    motivo: 'Cambié de planes',
+    actorUsuarioId: contexto.cliente.id,
+    origen: 'cliente',
+  }]);
 });
 
 test('RF-6.6: fuera de la ventana de gracia se registra el cargo y su origen', async () => {
@@ -488,6 +530,9 @@ test('RF-6.6: el operador sí puede cancelar un viaje en curso', async () => {
   assert.equal(cancelado.estado, 'cancelado');
   assert.equal(cancelado.canceladoPor, 'operador');
   assert.equal(cancelado.cargoCancelacion.aplica, false);
+  assert.equal(contexto.cancelaciones.length, 1);
+  assert.equal(contexto.cancelaciones[0].origen, 'operador');
+  assert.equal(contexto.cancelaciones[0].actorUsuarioId, contexto.operador.id);
 });
 
 test('RF-6.6: el motivo de cancelación es obligatorio', async () => {
@@ -516,6 +561,7 @@ test('RF-6.7: la cancelación del conductor devuelve la solicitud al despacho', 
   assert.equal(resultado.solicitudReabierta, true);
   assert.equal(contexto.reaperturas.length, 1);
   assert.equal(contexto.reaperturas[0].solicitudId, contexto.solicitudId);
+  assert.equal(contexto.cancelaciones.length, 0, 'la reapertura no debe cerrar la solicitud');
   assert.deepEqual(contexto.liberados, [contexto.conductor.id]);
 });
 
@@ -528,6 +574,8 @@ test('RF-6.7: un viaje cancelado por el operador en curso no vuelve al despacho'
   });
 
   assert.equal(contexto.reaperturas.length, 0);
+  assert.equal(contexto.cancelaciones.length, 1);
+  assert.equal(contexto.cancelaciones[0].origen, 'operador');
 });
 
 test('RF-6.8: el historial conserva estados, actores, fechas y motivos', async () => {

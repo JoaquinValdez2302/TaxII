@@ -211,14 +211,27 @@ export function crearCasosViajes({
     // El conductor queda fuera de servicio hasta volver a anunciarse, igual que al finalizar.
     await servicioConductores.liberar({ usuarioId: cancelado.conductorUsuarioId });
 
-    // RF-6.7: la solicitud vuelve al despacho sólo si el viaje no había comenzado.
+    /**
+     * Cierre de la solicitud cruzando a M5. Es secuencial e idempotente por estado
+     * condicional, no una transacción distribuida: igual que `liberar`, si la solicitud ya
+     * fue cerrada por otra operación el puerto devuelve `null` y el viaje no falla (Q-2).
+     */
     let solicitudReabierta = false;
     if (origenCancelacion === 'conductor' && estadoPrevio !== 'en_curso') {
+      // RF-6.7: antes de comenzar, la solicitud vuelve al despacho y busca otro conductor.
       const reabierta = await servicioDespacho.reabrirSolicitud({
         solicitudId: cancelado.solicitudId,
         motivo: `El conductor canceló el viaje: ${razon}`,
       });
       solicitudReabierta = Boolean(reabierta);
+    } else {
+      // Cliente, operación y conductor ya iniciado cierran la solicitud como cancelada.
+      await servicioDespacho.cancelarSolicitudDesdeViaje({
+        solicitudId: cancelado.solicitudId,
+        motivo: razon,
+        actorUsuarioId: actor.id,
+        origen: origenCancelacion,
+      });
     }
 
     return { viaje: cancelado.aPublico(), solicitudReabierta };
@@ -640,6 +653,11 @@ export function crearCasosViajes({
       });
 
       await servicioConductores.liberar({ usuarioId: finalizado.conductorUsuarioId });
+
+      // La solicitud se completa después de la transición del viaje. Igual que `liberar`, el
+      // cierre cruza a M5 de forma secuencial y su idempotencia es el estado condicional: si
+      // la solicitud ya era terminal, el puerto devuelve `null` y la finalización no falla.
+      await servicioDespacho.completarSolicitud({ solicitudId: finalizado.solicitudId });
 
       return { viaje: finalizado.aPublico() };
     },

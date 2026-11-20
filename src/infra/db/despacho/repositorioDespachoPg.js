@@ -278,6 +278,22 @@ export function crearRepositorioDespachoPg(pool) {
       });
     },
 
+    /**
+     * Cierre por finalización del viaje. Condicional a `asignada`, igual que `cancelar` y
+     * `reabrir`: si otra operación ya cerró la solicitud, la fila no cambia y M6 continúa.
+     */
+    async completar({ solicitudId, ahora }) {
+      const { rows } = await pool.query(
+        `UPDATE despacho.solicitudes
+            SET estado = 'completada', cerrada_en = $2, motivo_cierre = 'Viaje finalizado.',
+                actualizado_en = $2
+          WHERE id = $1 AND estado = 'asignada'
+          RETURNING ${SOLICITUD}`,
+        [solicitudId, ahora],
+      );
+      return rows[0] ? mapearSolicitud(rows[0]) : null;
+    },
+
     async reabrir({ solicitudId, buscaHasta, ahora }) {
       const { rows } = await pool.query(
         `UPDATE despacho.solicitudes

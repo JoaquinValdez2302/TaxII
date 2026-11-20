@@ -1063,7 +1063,7 @@ components:
         accesible: {type: boolean}
         estado:
           type: string
-          enum: [buscando, asignada, cancelada, sin_conductores]
+          enum: [buscando, asignada, cancelada, sin_conductores, completada]
         conductorUsuarioId: {type: [string, 'null'], format: uuid}
         vehiculoId: {type: [string, 'null'], format: uuid}
         estimacion: {$ref: '#/components/schemas/EstimacionRecorrido'}
@@ -1156,7 +1156,7 @@ components:
         solicitudId: {type: string, format: uuid}
         tipo:
           type: string
-          enum: [solicitud_creada, busqueda_iniciada, oferta_emitida, oferta_aceptada, oferta_rechazada, oferta_vencida, solicitud_asignada, solicitud_cancelada, busqueda_agotada]
+          enum: [solicitud_creada, busqueda_iniciada, oferta_emitida, oferta_aceptada, oferta_rechazada, oferta_vencida, solicitud_asignada, solicitud_cancelada, busqueda_agotada, solicitud_reabierta, solicitud_completada]
         actorUsuarioId: {type: [string, 'null'], format: uuid}
         datos: {type: object, additionalProperties: true}
         creadoEn: {type: string, format: date-time}
@@ -3039,7 +3039,10 @@ paths:
       operationId: obtenerSolicitudViaje
       tags: [Despacho]
       summary: Consultar el estado de una solicitud
-      description: RF-5.8. El estado `sin_conductores` indica que la ventana de búsqueda se agotó.
+      description: >-
+        RF-5.8. El estado `sin_conductores` indica que la ventana de búsqueda se agotó.
+        `completada` indica que el viaje terminó y `cancelada` que se canceló; ambas son
+        terminales y las fija M6 al cerrar el viaje.
       security: [{bearerAuth: []}]
       parameters:
         - name: solicitudId
@@ -3224,7 +3227,9 @@ paths:
       operationId: finalizarViaje
       tags: [Viajes]
       summary: Finalizar el viaje registrando el recorrido
-      description: RF-6.5. Sólo el conductor asignado, y sólo desde el estado `en_curso`.
+      description: >-
+        RF-6.5. Sólo el conductor asignado, y sólo desde el estado `en_curso`. Cierra la
+        solicitud de M5 como `completada`.
       security: [{bearerAuth: []}]
       parameters:
         - name: viajeId
@@ -3249,7 +3254,8 @@ paths:
       summary: Cancelación del pasajero
       description: >-
         RF-6.6. Admitida en `asignado` y `arribado`, nunca con el viaje en curso. Corresponde
-        cargo si el conductor ya arribó o si pasó la ventana de gracia configurada.
+        cargo si el conductor ya arribó o si pasó la ventana de gracia configurada. Cierra la
+        solicitud de M5 como `cancelada`.
       security: [{bearerAuth: []}]
       parameters:
         - name: viajeId
@@ -3299,7 +3305,7 @@ paths:
       summary: Cancelación de operación
       description: >-
         RF-6.6. Es la única cancelación admitida con el viaje en curso. No genera cargo al
-        pasajero y no devuelve la solicitud al despacho si el viaje ya había comenzado.
+        pasajero. Cierra la solicitud de M5 como `cancelada`; no la reabre.
       security: [{bearerAuth: []}]
       parameters:
         - name: viajeId

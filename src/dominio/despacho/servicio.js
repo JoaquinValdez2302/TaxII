@@ -496,6 +496,52 @@ export function crearCasosDespacho({
       return { solicitud: reabierta.aPublico(), ofertasEmitidas: ofertas.length };
     },
 
+    /**
+     * Puerto interno para M6 (RF-6.5): cierra la solicitud como `completada` cuando el viaje
+     * termina. La transición es condicional a `asignada`; si la solicitud ya era terminal
+     * (por ejemplo, una cancelación concurrente) devuelve `null` y M6 no falla.
+     */
+    async completarSolicitud({ solicitudId }) {
+      const completada = await repositorio.completar({ solicitudId, ahora: ahora() });
+      if (!completada) {
+        return null;
+      }
+
+      await registrarEvento({
+        solicitudId,
+        tipo: 'solicitud_completada',
+        datos: { motivo: completada.motivoCierre },
+      });
+
+      return completada.aPublico();
+    },
+
+    /**
+     * Puerto interno para M6 (RF-6.6): cierra la solicitud como `cancelada` cuando el viaje
+     * asignado se cancela por el cliente, la operación o el conductor ya iniciado. No libera
+     * al conductor: M6 ya llamó a M3. Si la solicitud ya era terminal, devuelve `null`.
+     */
+    async cancelarSolicitudDesdeViaje({ solicitudId, motivo: razon, actorUsuarioId, origen }) {
+      const cancelada = await repositorio.cancelar({
+        solicitudId,
+        motivo: razon,
+        actorUsuarioId,
+        ahora: ahora(),
+      });
+      if (!cancelada) {
+        return null;
+      }
+
+      await registrarEvento({
+        solicitudId,
+        tipo: 'solicitud_cancelada',
+        actorUsuarioId,
+        datos: { motivo: razon, origen },
+      });
+
+      return cancelada.aPublico();
+    },
+
     /** Puerto interno para M6: datos de la asignación con la que se crea el viaje. */
     async obtenerAsignacion({ solicitudId }) {
       const solicitud = await repositorio.buscarSolicitud(solicitudId);

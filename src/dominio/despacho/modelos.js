@@ -1,5 +1,5 @@
 export const ESTADOS_SOLICITUD = Object.freeze([
-  'buscando', 'asignada', 'cancelada', 'sin_conductores',
+  'buscando', 'asignada', 'cancelada', 'sin_conductores', 'completada',
 ]);
 export const ESTADOS_SOLICITUD_ACTIVOS = Object.freeze(['buscando', 'asignada']);
 export const ESTADOS_OFERTA = Object.freeze([
@@ -10,7 +10,7 @@ export const ORIGENES_SOLICITUD = Object.freeze(['inmediata', 'reserva']);
 export const TIPOS_EVENTO = Object.freeze([
   'solicitud_creada', 'busqueda_iniciada', 'oferta_emitida', 'oferta_aceptada',
   'oferta_rechazada', 'oferta_vencida', 'solicitud_asignada', 'solicitud_cancelada',
-  'busqueda_agotada', 'solicitud_reabierta',
+  'busqueda_agotada', 'solicitud_reabierta', 'solicitud_completada',
 ]);
 
 export class SolicitudDespacho {

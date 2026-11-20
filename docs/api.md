@@ -838,8 +838,11 @@ M5 es propietario de las solicitudes de viaje, las ofertas y la bitácora de des
 adquisición de recursos y la justificación de la asignación única están en el
 [ADR 4](<adr/ADR 4_ Resolución de la carrera de asignación.md>).
 
-Estados de una solicitud: `buscando` → `asignada`, o bien `cancelada` o `sin_conductores`.
-Los tres últimos son terminales dentro de M5; la continuación del viaje corresponde a M6.
+Estados de una solicitud: `buscando` → `asignada` → `completada` (viaje finalizado) o
+`cancelada` (viaje cancelado). Una búsqueda agotada termina en `sin_conductores`, y la
+cancelación del conductor antes del inicio la devuelve a `buscando`. `completada`, `cancelada`
+y `sin_conductores` son terminales; M6 cierra o reabre la solicitud a través del puerto de M5,
+nunca con SQL sobre el esquema `despacho`.
 
 ### Estimación previa
 
@@ -940,8 +943,8 @@ ajena, `403 SOLICITUD_AJENA`.
 - `GET /despacho/clientes/{usuarioId}/solicitudes`: lo mismo, para la operación.
 - `GET /despacho/solicitudes/{solicitudId}/eventos`: bitácora de despacho (RF-5.9), con los
   tipos `solicitud_creada`, `busqueda_iniciada`, `oferta_emitida`, `oferta_aceptada`,
-  `oferta_rechazada`, `oferta_vencida`, `solicitud_asignada`, `solicitud_cancelada` y
-  `busqueda_agotada`.
+  `oferta_rechazada`, `oferta_vencida`, `solicitud_asignada`, `solicitud_cancelada`,
+  `busqueda_agotada`, `solicitud_reabierta` y `solicitud_completada`.
 - `POST /despacho/solicitudes/{solicitudId}/ofertas`: fuerza una nueva ronda; sólo operación,
   y sólo sobre solicitudes que siguen en `buscando`.
 
@@ -976,9 +979,9 @@ identificador del actor autenticado, nunca contra un dato del cuerpo o de la URL
 ## Módulo M6: Viajes y ciclo de vida
 
 M6 es propietario de los viajes y de su historial de transiciones (esquema `viajes`). Consume
-a M5 por `obtenerAsignacion` y `reabrirSolicitud`, a M3 por `liberar` y `obtenerCapacidadVehiculo`,
-y a M7 por el puerto `ServicioTarifas`, que hasta que exista M7 resuelve con un adaptador local y
-determinista.
+a M5 por `obtenerAsignacion`, `completarSolicitud`, `cancelarSolicitudDesdeViaje` y
+`reabrirSolicitud`, a M3 por `liberar` y `obtenerCapacidadVehiculo`, y a M7 por el puerto
+`ServicioTarifas`, que hasta que exista M7 resuelve con un adaptador local y determinista.
 
 M6 es además quien implementa el puerto `ServicioViajes` que M2 y M3 ya consumían. Al entrar
 en funcionamiento, tres operaciones que respondían `503` pasan a funcionar sin que M2 ni M3
@@ -1073,17 +1076,19 @@ fallo queda registrado como `intento_fallido` en el historial.
 ```
 
 `duracionSegundos` es opcional: si se omite, se calcula desde el inicio del viaje. Al finalizar,
-el conductor queda `no_disponible` hasta volver a anunciarse, igual que al cancelar.
+el conductor queda `no_disponible` hasta volver a anunciarse, igual que al cancelar. La solicitud
+de M5 pasa a `completada`, que es terminal y queda fuera de los índices parciales: el conductor
+puede recibir otra solicitud apenas vuelva a anunciarse, sin cerrar la anterior a mano.
 
 ### Cancelaciones
 
 Hay tres endpoints, uno por actor, porque las reglas difieren:
 
-| Endpoint | Actor | Estados admitidos | Cargo | Reabre la solicitud |
+| Endpoint | Actor | Estados admitidos | Cargo | Solicitud de M5 |
 |---|---|---|---|---|
-| `POST /viajes/{id}/cancelacion-cliente` | pasajero dueño | `asignado`, `arribado` | según política | no |
-| `POST /viajes/{id}/cancelacion-conductor` | conductor asignado | `asignado`, `arribado` | nunca | **sí** |
-| `POST /viajes/{id}/cancelacion-operador` | operador o administrador | los tres activos | nunca | no |
+| `POST /viajes/{id}/cancelacion-cliente` | pasajero dueño | `asignado`, `arribado` | según política | `cancelada` |
+| `POST /viajes/{id}/cancelacion-conductor` | conductor asignado | `asignado`, `arribado` | nunca | vuelve a `buscando` |
+| `POST /viajes/{id}/cancelacion-operador` | operador o administrador | los tres activos | nunca | `cancelada` |
 
 Todas reciben `{ "motivo": "..." }` con al menos cinco caracteres y responden
 `200 { "viaje", "solicitudReabierta" }`.
@@ -1109,6 +1114,13 @@ M6 pide a M5 que reabra la solicitud: vuelve a `buscando`, se limpian el conduct
 vehículo, se extiende la ventana de búsqueda y se emiten ofertas nuevas. El conductor que
 canceló no vuelve a recibir oferta, porque M5 ya descarta a los que tuvieron una. La reapertura
 queda en la bitácora de M5 como evento `solicitud_reabierta`.
+
+En los demás cierres, M6 llama a `cancelarSolicitudDesdeViaje` (cancelación del cliente o de la
+operación) o a `completarSolicitud` (finalización). Ambos cruces son secuenciales e idempotentes
+por estado condicional, no una transacción distribuida: si la solicitud ya era terminal —por
+ejemplo, por una cancelación concurrente hecha directamente en M5— el puerto devuelve `null` y
+el viaje no falla. M6 ya liberó al conductor con `liberar`; los puertos de cierre de M5 no lo
+vuelven a liberar.
 
 ### Viajes compartidos (variante C)
 

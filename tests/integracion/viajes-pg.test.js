@@ -164,7 +164,7 @@ test('M6 PostgreSQL: ciclo completo y persistencia del historial', async (t) => 
   if (!disponible) return t.skip('DATABASE_URL no disponible');
 
   const admin = await crearUsuario('administrador', 'admin');
-  const { pasajero, conductor, viaje } = await viajeAbierto(admin.token, 1);
+  const { pasajero, conductor, solicitudId, viaje } = await viajeAbierto(admin.token, 1);
 
   await peticion(baseUrl, `/viajes/${viaje.id}/arribo`, {
     method: 'POST', token: conductor.token,
@@ -200,7 +200,98 @@ test('M6 PostgreSQL: ciclo completo y persistencia del historial', async (t) => 
     'viaje_creado', 'conductor_arribo', 'codigo_emitido', 'viaje_iniciado', 'viaje_finalizado',
   ]);
   assert.deepEqual(historial.map((fila) => fila.secuencia), [1, 2, 3, 4, 5]);
+
+  // M6 cierra la solicitud de M5 como `completada`, fuera del índice parcial que retenía
+  // al conductor. Se comprueba por la API y contra la base.
+  const solicitud = await peticion(baseUrl, `/despacho/solicitudes/${solicitudId}`, {
+    token: pasajero.token,
+  });
+  assert.equal(solicitud.estado, 200, JSON.stringify(solicitud.cuerpo));
+  assert.equal(solicitud.cuerpo.solicitud.estado, 'completada');
+
+  const { rows: solicitudFila } = await pool.query(
+    `SELECT estado, cerrada_en, motivo_cierre
+       FROM despacho.solicitudes WHERE id = $1`, [solicitudId],
+  );
+  assert.equal(solicitudFila[0].estado, 'completada');
+  assert.ok(solicitudFila[0].cerrada_en);
+  assert.equal(solicitudFila[0].motivo_cierre, 'Viaje finalizado.');
+
+  const { rows: eventosSolicitud } = await pool.query(
+    `SELECT count(*)::int AS total FROM despacho.eventos
+      WHERE solicitud_id = $1 AND tipo = 'solicitud_completada'`, [solicitudId],
+  );
+  assert.equal(eventosSolicitud[0].total, 1);
 });
+
+test('M5/M6 PostgreSQL: la cancelación del viaje cierra la solicitud como cancelada',
+  async (t) => {
+    if (!disponible) return t.skip('DATABASE_URL no disponible');
+
+    const admin = await crearUsuario('administrador', 'admin-cancelaciones');
+    const operador = await crearUsuario('operador', 'operador-cancelaciones');
+
+    const porCliente = await viajeAbierto(admin.token, 'cancelacion-cliente');
+    const cancelacionCliente = await peticion(baseUrl,
+      `/viajes/${porCliente.viaje.id}/cancelacion-cliente`, {
+        method: 'POST', token: porCliente.pasajero.token,
+        body: { motivo: 'Conseguí otro transporte' },
+      });
+    assert.equal(cancelacionCliente.estado, 200, JSON.stringify(cancelacionCliente.cuerpo));
+    assert.equal(cancelacionCliente.cuerpo.solicitudReabierta, false);
+
+    const solicitudCliente = await peticion(baseUrl,
+      `/despacho/solicitudes/${porCliente.solicitudId}`, {
+        token: porCliente.pasajero.token,
+      });
+    assert.equal(solicitudCliente.cuerpo.solicitud.estado, 'cancelada');
+    assert.equal(solicitudCliente.cuerpo.solicitud.motivoCierre, 'Conseguí otro transporte');
+
+    const { rows: filaCliente } = await pool.query(
+      `SELECT estado, cerrada_en, motivo_cierre
+         FROM despacho.solicitudes WHERE id = $1`, [porCliente.solicitudId],
+    );
+    assert.equal(filaCliente[0].estado, 'cancelada');
+    assert.ok(filaCliente[0].cerrada_en);
+    assert.equal(filaCliente[0].motivo_cierre, 'Conseguí otro transporte');
+
+    const { rows: eventosCliente } = await pool.query(
+      `SELECT count(*)::int AS total FROM despacho.eventos
+        WHERE solicitud_id = $1 AND tipo = 'solicitud_cancelada'`,
+      [porCliente.solicitudId],
+    );
+    assert.equal(eventosCliente[0].total, 1);
+
+    // La otra rama: con el viaje ya en curso, la cancelación de operación también cierra
+    // la solicitud, sin reabrirla.
+    const porOperador = await viajeAbierto(admin.token, 'cancelacion-operador');
+    await peticion(baseUrl, `/viajes/${porOperador.viaje.id}/arribo`, {
+      method: 'POST', token: porOperador.conductor.token,
+    });
+    const codigo = await peticion(baseUrl,
+      `/viajes/${porOperador.viaje.id}/codigo-verificacion`, {
+        method: 'POST', token: porOperador.pasajero.token,
+      });
+    await peticion(baseUrl, `/viajes/${porOperador.viaje.id}/inicio`, {
+      method: 'POST', token: porOperador.conductor.token,
+      body: { codigoVerificacion: codigo.cuerpo.codigoVerificacion },
+    });
+
+    const cancelacionOperador = await peticion(baseUrl,
+      `/viajes/${porOperador.viaje.id}/cancelacion-operador`, {
+        method: 'POST', token: operador.token, body: { motivo: 'Incidente en la vía' },
+      });
+    assert.equal(cancelacionOperador.estado, 200, JSON.stringify(cancelacionOperador.cuerpo));
+    assert.equal(cancelacionOperador.cuerpo.solicitudReabierta, false);
+
+    const { rows: filaOperador } = await pool.query(
+      `SELECT estado, cerrada_en, motivo_cierre
+         FROM despacho.solicitudes WHERE id = $1`, [porOperador.solicitudId],
+    );
+    assert.equal(filaOperador[0].estado, 'cancelada');
+    assert.ok(filaOperador[0].cerrada_en);
+    assert.equal(filaOperador[0].motivo_cierre, 'Incidente en la vía');
+  });
 
 test('M6 PostgreSQL: el código se guarda hasheado y nunca en claro', async (t) => {
   if (!disponible) return t.skip('DATABASE_URL no disponible');

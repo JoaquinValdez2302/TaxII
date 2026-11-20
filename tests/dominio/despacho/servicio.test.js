@@ -371,6 +371,103 @@ test('RF-5.9: la bitácora registra la secuencia completa del despacho', async (
   ]);
 });
 
+test('puerto M6: completarSolicitud cierra la asignada y registra el evento', async () => {
+  const chofer = randomUUID();
+  const { casos } = armar({ candidatos: [candidato(chofer)] });
+  const { solicitud } = await casos.crearSolicitud({ actor: cliente, datos: datosSolicitud });
+  const actor = { id: chofer, rol: 'chofer' };
+  const { ofertas } = await casos.listarOfertasDeConductor({ actor });
+  await casos.responderOferta({ actor, ofertaId: ofertas[0].id, datos: { decision: 'aceptada' } });
+
+  const completada = await casos.completarSolicitud({ solicitudId: solicitud.id });
+
+  assert.equal(completada.estado, 'completada');
+  assert.ok(completada.cerradaEn);
+  assert.equal(completada.motivoCierre, 'Viaje finalizado.');
+
+  const { solicitud: vista } = await casos.obtenerSolicitud({
+    actor: cliente, solicitudId: solicitud.id,
+  });
+  assert.equal(vista.estado, 'completada');
+
+  const { eventos } = await casos.listarEventos({ actor: cliente, solicitudId: solicitud.id });
+  assert.equal(eventos.at(-1).tipo, 'solicitud_completada');
+  assert.equal(eventos.filter((evento) => evento.tipo === 'solicitud_completada').length, 1);
+
+  // Terminal: un segundo cierre no cambia nada ni registra otro evento.
+  assert.equal(await casos.completarSolicitud({ solicitudId: solicitud.id }), null);
+  const { eventos: posteriores } = await casos.listarEventos({
+    actor: cliente, solicitudId: solicitud.id,
+  });
+  assert.equal(posteriores.length, eventos.length);
+});
+
+test('puerto M6: completarSolicitud no cierra una solicitud que sólo busca', async () => {
+  const { casos } = armar();
+  const { solicitud } = await casos.crearSolicitud({ actor: cliente, datos: datosSolicitud });
+
+  assert.equal(await casos.completarSolicitud({ solicitudId: solicitud.id }), null);
+
+  const { solicitud: vista } = await casos.obtenerSolicitud({
+    actor: cliente, solicitudId: solicitud.id,
+  });
+  assert.equal(vista.estado, 'buscando');
+});
+
+test('puerto M6: cancelarSolicitudDesdeViaje cierra la asignada sin liberar al conductor',
+  async () => {
+    const chofer = randomUUID();
+    const { casos, servicioConductores } = armar({ candidatos: [candidato(chofer)] });
+    const { solicitud } = await casos.crearSolicitud({ actor: cliente, datos: datosSolicitud });
+    const actor = { id: chofer, rol: 'chofer' };
+    const { ofertas } = await casos.listarOfertasDeConductor({ actor });
+    await casos.responderOferta({ actor, ofertaId: ofertas[0].id, datos: { decision: 'aceptada' } });
+
+    const cancelada = await casos.cancelarSolicitudDesdeViaje({
+      solicitudId: solicitud.id,
+      motivo: 'Cancelado desde el viaje',
+      actorUsuarioId: cliente.id,
+      origen: 'cliente',
+    });
+
+    assert.equal(cancelada.estado, 'cancelada');
+    assert.equal(cancelada.motivoCierre, 'Cancelado desde el viaje');
+    assert.equal(
+      servicioConductores.estados.get(chofer), 'ocupado',
+      'M6 libera al conductor; este puerto no vuelve a hacerlo',
+    );
+
+    const { eventos } = await casos.listarEventos({ actor: cliente, solicitudId: solicitud.id });
+    const evento = eventos.at(-1);
+    assert.equal(evento.tipo, 'solicitud_cancelada');
+    assert.equal(evento.actorUsuarioId, cliente.id);
+    assert.deepEqual(evento.datos, { motivo: 'Cancelado desde el viaje', origen: 'cliente' });
+
+    assert.equal(await casos.cancelarSolicitudDesdeViaje({
+      solicitudId: solicitud.id,
+      motivo: 'Segundo intento',
+      actorUsuarioId: cliente.id,
+      origen: 'cliente',
+    }), null);
+  });
+
+test('puerto M6: cancelarSolicitudDesdeViaje no toca una solicitud ya completada', async () => {
+  const chofer = randomUUID();
+  const { casos } = armar({ candidatos: [candidato(chofer)] });
+  const { solicitud } = await casos.crearSolicitud({ actor: cliente, datos: datosSolicitud });
+  const actor = { id: chofer, rol: 'chofer' };
+  const { ofertas } = await casos.listarOfertasDeConductor({ actor });
+  await casos.responderOferta({ actor, ofertaId: ofertas[0].id, datos: { decision: 'aceptada' } });
+  await casos.completarSolicitud({ solicitudId: solicitud.id });
+
+  assert.equal(await casos.cancelarSolicitudDesdeViaje({
+    solicitudId: solicitud.id,
+    motivo: 'Intento tardío',
+    actorUsuarioId: cliente.id,
+    origen: 'operador',
+  }), null);
+});
+
 test('puerto M6: obtenerAsignacion sólo devuelve datos de solicitudes asignadas', async () => {
   const chofer = randomUUID();
   const { casos } = armar({ candidatos: [candidato(chofer)] });

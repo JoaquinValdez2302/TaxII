@@ -7,7 +7,8 @@
  *   adquisición está fijado por el ADR 4: primero el conductor, después la solicitud.
  * - M4 (`ServicioUbicacion`): candidatos cercanos, sin coordenadas (RF-4.7).
  * - M4 (`ServicioMapas`): estimación de distancia y duración del recorrido.
- * - M6 consumirá `obtenerAsignacion` para construir el viaje; M9 llamará a
+ * - M6 consume `obtenerAsignacion` para construir el viaje, `completarSolicitud` al
+ *   finalizarlo y `cancelarSolicitudDesdeViaje` al cancelarlo; M9 llamará a
  *   `crearSolicitudDesdeReserva` para la activación idempotente (RF-9.9, RF-9.10).
  *
  * @typedef {Object} Punto
@@ -37,6 +38,11 @@
  *   `ofrecida`, marca la oferta aceptada y descarta las restantes. Devuelve `null` cuando
  *   otro conductor ganó la carrera o el cliente canceló.
  * @property {(datos: {solicitudId: string, motivo: string, actorUsuarioId: string, ahora: Date}) => Promise<object|null>} cancelar
+ *   Transición condicional desde `buscando` o `asignada` a `cancelada`. Devuelve `null` si
+ *   la solicitud ya era terminal.
+ * @property {(datos: {solicitudId: string, ahora: Date}) => Promise<object|null>} completar
+ *   Transición condicional desde `asignada` a `completada`, con `cerradaEn` y
+ *   `motivoCierre`. Devuelve `null` si la solicitud ya era terminal (RF-6.5).
  * @property {(datos: {solicitudId: string, buscaHasta: Date, ahora: Date}) => Promise<object|null>} reabrir
  *   Transición condicional desde `asignada` de vuelta a `buscando`, limpiando conductor y
  *   vehículo. Devuelve `null` si la solicitud ya no estaba asignada (RF-6.7).

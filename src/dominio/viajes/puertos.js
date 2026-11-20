@@ -3,8 +3,10 @@
  * Ningún otro módulo escribe ese esquema.
  *
  * Dependencias hacia otros módulos, siempre por puerto:
- * - M5 (`ServicioDespacho`): `obtenerAsignacion` para construir el viaje y `reabrirSolicitud`
- *   para devolverla al despacho cuando el conductor cancela (RF-6.7).
+ * - M5 (`ServicioDespacho`): `obtenerAsignacion` para construir el viaje,
+ *   `completarSolicitud` al finalizarlo (RF-6.5), `cancelarSolicitudDesdeViaje` al cancelarlo
+ *   y `reabrirSolicitud` para devolverla al despacho cuando el conductor cancela antes del
+ *   inicio (RF-6.7).
  * - M3 (`ServicioConductores`): `liberar` al cerrar el viaje y `obtenerCapacidadVehiculo`
  *   para congelar la capacidad al abrirlo (ADR 9, decisión 2).
  * - M4 (`ServicioMapas`): `estimarRuta` para evaluar el desvío y la demora de un acompañante.
@@ -57,6 +59,12 @@
  *
  * @typedef {Object} ServicioDespacho
  * @property {(datos: {solicitudId: string}) => Promise<object|null>} obtenerAsignacion
+ * @property {(datos: {solicitudId: string}) => Promise<object|null>} completarSolicitud
+ *   Cierra la solicitud como `completada` sólo si sigue `asignada`; devuelve `null` cuando ya
+ *   era terminal. No libera al conductor: eso lo hace M6 con M3.
+ * @property {(datos: {solicitudId: string, motivo: string, actorUsuarioId: string, origen: string}) => Promise<object|null>} cancelarSolicitudDesdeViaje
+ *   Cierra la solicitud como `cancelada` sólo si sigue activa; devuelve `null` cuando ya era
+ *   terminal. No libera al conductor: eso lo hace M6 con M3.
  * @property {(datos: {solicitudId: string, motivo: string}) => Promise<object|null>} reabrirSolicitud
  *
  * @typedef {Object} ServicioTarifas
