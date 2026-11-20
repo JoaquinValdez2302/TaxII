@@ -88,12 +88,22 @@ export function crearRepositorioViajesMemoria() {
       };
     },
 
-    async listarPorConductor({ conductorUsuarioId, limite }) {
-      return [...viajes.values()]
+    /**
+     * Historial del conductor: replica el filtro, el orden y el conteo del adaptador
+     * PostgreSQL. El desempate por `id` descendente mantiene estable el cursor-desplazamiento
+     * y `total` se calcula antes de recortar la página.
+     */
+    async listarPorConductor({ conductorUsuarioId, limite, desplazamiento = 0 }) {
+      const porFecha = (a, b) => new Date(b.creadoEn).getTime() - new Date(a.creadoEn).getTime();
+      const porIdDescendente = (a, b) => (a.id < b.id ? 1 : (a.id > b.id ? -1 : 0));
+      const propios = [...viajes.values()]
         .filter((viaje) => viaje.conductorUsuarioId === conductorUsuarioId)
-        .sort((a, b) => b.creadoEn - a.creadoEn)
-        .slice(0, limite)
-        .map(clonar);
+        .sort((a, b) => porFecha(a, b) || porIdDescendente(a, b));
+
+      return {
+        viajes: propios.slice(desplazamiento, desplazamiento + limite).map(clonar),
+        total: propios.length,
+      };
     },
 
     /**

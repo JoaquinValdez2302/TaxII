@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores y ubicación
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -579,6 +579,61 @@ components:
             $ref: '#/components/schemas/ViajeResumen'
         siguienteCursor:
           type: [string, 'null']
+    ViajeHistorial:
+      type: object
+      description: >-
+        Vista resumida de un viaje en el historial. Es la misma proyección que M6 comparte
+        con `GET /clientes/me/viajes`: no incluye el hash ni el código de inicio, y del
+        pasajero sólo expone su `usuarioId`, sin nombre, email ni teléfono.
+      required:
+        - id
+        - usuarioId
+        - conductorId
+        - estado
+        - origen
+        - destino
+        - estimacion
+        - recorrido
+        - capacidadPasajeros
+        - creadoEn
+        - finalizadoEn
+      properties:
+        id: {type: string, format: uuid}
+        usuarioId:
+          type: string
+          format: uuid
+          description: Identificador de usuario del pasajero principal.
+        conductorId:
+          type: string
+          format: uuid
+          description: Identificador de usuario del conductor.
+        estado:
+          type: string
+          enum: [asignado, arribado, en_curso, finalizado, cancelado]
+        origen: {$ref: '#/components/schemas/PuntoDespacho'}
+        destino: {$ref: '#/components/schemas/PuntoDespacho'}
+        estimacion: {$ref: '#/components/schemas/EstimacionViaje'}
+        recorrido:
+          oneOf:
+            - {$ref: '#/components/schemas/RecorridoViaje'}
+            - {type: 'null'}
+        capacidadPasajeros: {type: integer, minimum: 1}
+        creadoEn: {type: string, format: date-time}
+        finalizadoEn: {type: [string, 'null'], format: date-time}
+    HistorialViajesConductor:
+      type: object
+      description: >-
+        Página del historial del chofer. Ordena por `creadoEn DESC` con `id DESC` como
+        desempate estable; el cursor es un desplazamiento en texto. La respuesta no incluye
+        `total`: sólo la página y el siguiente desplazamiento.
+      required: [viajes, siguienteCursor]
+      properties:
+        viajes:
+          type: array
+          items: {$ref: '#/components/schemas/ViajeHistorial'}
+        siguienteCursor:
+          type: [string, 'null']
+          description: Desplazamiento siguiente en texto, o null en la última página.
     PerfilConductorEntrada:
       type: object
       additionalProperties: false
@@ -2406,6 +2461,49 @@ paths:
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
         '404': {$ref: '#/components/responses/Error404'}
+  /conductores/me/viajes:
+    get:
+      operationId: listarHistorialViajesConductor
+      tags: [Conductores]
+      summary: Listar el historial de viajes del chofer autenticado
+      description: |
+        El chofer sólo ve sus propios viajes (`conductorUsuarioId` = actor autenticado). El
+        orden es `creadoEn DESC` con `id DESC` como desempate estable; el cursor es un
+        desplazamiento en texto (`0`, `20`, `40`...). Cada ítem reutiliza la vista de viaje
+        compartida con `GET /clientes/me/viajes` y no incluye datos personales del pasajero,
+        hashes ni códigos de inicio. La respuesta no incluye `total` y, por ser una lectura
+        sin efectos externos, no exige `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limite
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Desplazamiento en texto; si no es un entero no negativo responde `CURSOR_INVALIDO`.
+      responses:
+        '200':
+          description: Página del historial del chofer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistorialViajesConductor'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
   /conductores/me/calificaciones:
     get:
       operationId: listarMisCalificacionesClientes

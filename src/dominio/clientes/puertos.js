@@ -32,13 +32,23 @@
  *
  * @typedef {Object} Viaje
  * @property {string} id
- * @property {string} usuarioId
- * @property {string} conductorId
+ * @property {string} usuarioId Identificador de usuario del pasajero principal.
+ * @property {string} conductorId Identificador de usuario del conductor.
  * @property {string} estado
- * @property {Date} [finalizadoEn]
+ * @property {{latitud: number, longitud: number, direccion: string|null}} origen
+ * @property {{latitud: number, longitud: number, direccion: string|null}} destino
+ * @property {{distanciaMetros: number, duracionSegundos: number}} estimacion
+ * @property {{distanciaMetros: number, duracionSegundos: number, observaciones?: string|null}|null} recorrido
+ * @property {number} capacidadPasajeros
+ * @property {Date} creadoEn
+ * @property {Date|null} finalizadoEn
  *
  * @typedef {Object} ServicioViajes
  * @property {(datos: {usuarioId: string, limite: number, cursor?: string}) => Promise<{viajes: Viaje[], siguienteCursor: string|null}>} listarHistorialCliente
+ * @property {(datos: {conductorUsuarioId: string, limite: number, desplazamiento: number}) => Promise<{viajes: Viaje[], total: number}>} listarHistorialConductor
+ *   Página y total de los viajes del conductor, ordenados por `creadoEn DESC` con `id DESC`
+ *   como desempate estable. M6 devuelve el desplazamiento ya resuelto y el total; M3 es quien
+ *   decide el `siguienteCursor`, igual que en sus otras colas paginadas.
  * @property {(datos: {viajeId: string}) => Promise<Viaje|null>} obtenerViajeParaCalificar
  *
  * @typedef {Object} Reloj

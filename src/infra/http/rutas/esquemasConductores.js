@@ -67,3 +67,13 @@ export const esquemaListarVehiculosAdministracion = z.strictObject({
   limite: z.coerce.number().int().optional(),
   cursor: z.string().optional(),
 });
+
+/**
+ * Historial propio del conductor. El rango 1..100 del límite y el formato del cursor se
+ * validan en el dominio, que devuelve `LIMITE_INVALIDO` y `CURSOR_INVALIDO`; Zod sólo
+ * rechaza campos desconocidos o valores que no son numéricos.
+ */
+export const esquemaListarHistorialConductor = z.strictObject({
+  limite: z.coerce.number().int().optional(),
+  cursor: z.string().optional(),
+});

@@ -370,6 +370,33 @@ export function crearCasosConductores({ repositorio, servicioIdentidad, servicio
       return { calificaciones: (await repositorio.listarCalificaciones(perfil.id)).map((c) => c.aPublico()) };
     },
 
+    /**
+     * Historial propio del conductor (`GET /conductores/me/viajes`). M3 no consulta
+     * `viajes.*`: pide la página y el total al puerto `ServicioViajes` de M6 y aplica las
+     * reglas comunes de paginación. La respuesta no incluye `total`: el contrato del
+     * historial sólo expone `viajes` y `siguienteCursor`, y cada ítem es la vista de viaje
+     * compartida con `GET /clientes/me/viajes`, sin datos personales del pasajero.
+     */
+    async listarHistorialViajes({ actor, limite, cursor }) {
+      exigirConductor(actor);
+      await perfilRequerido(actor.id);
+      const limiteNumerico = limiteDePagina(limite);
+      const desplazamiento = desplazamientoDeCursor(cursor);
+      const { viajes, total } = await servicioViajes.listarHistorialConductor({
+        conductorUsuarioId: actor.id,
+        limite: limiteNumerico,
+        desplazamiento,
+      });
+
+      return {
+        viajes,
+        siguienteCursor:
+          desplazamiento + limiteNumerico < total
+            ? String(desplazamiento + limiteNumerico)
+            : null,
+      };
+    },
+
     evaluarCandidato: async ({ usuarioId, tipo, plazas = 1, accesible = false }) =>
       elegibilidad(usuarioId, { tipo, plazas, accesible }),
 

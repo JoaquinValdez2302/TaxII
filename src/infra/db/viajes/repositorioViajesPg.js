@@ -217,13 +217,35 @@ export function crearRepositorioViajesPg(pool) {
       };
     },
 
-    async listarPorConductor({ conductorUsuarioId, limite }) {
-      const { rows } = await pool.query(
-        `SELECT ${VIAJE} FROM viajes.viajes
-          WHERE conductor_usuario_id = $1 ORDER BY creado_en DESC LIMIT $2`,
-        [conductorUsuarioId, limite],
-      );
-      return rows.map(mapearViaje);
+    /**
+     * Historial del conductor (GET /conductores/me/viajes). Dos consultas sobre
+     * `viajes.viajes`: la página y el total. No se usa `count(*) OVER ()` para que un
+     * desplazamiento más allá del final siga informando el total real, no cero.
+     *
+     * El orden `creado_en DESC, id DESC` permite que el cursor-desplazamiento no repita ni
+     * salte filas y coincide con el índice `viajes_conductor_historial_idx`. Sólo se lee el
+     * esquema `viajes`.
+     */
+    async listarPorConductor({ conductorUsuarioId, limite, desplazamiento = 0 }) {
+      const [pagina, conteo] = await Promise.all([
+        pool.query(
+          `SELECT ${VIAJE} FROM viajes.viajes
+            WHERE conductor_usuario_id = $1
+            ORDER BY creado_en DESC, id DESC
+            LIMIT $2 OFFSET $3`,
+          [conductorUsuarioId, limite, desplazamiento],
+        ),
+        pool.query(
+          `SELECT count(*)::integer AS total FROM viajes.viajes
+            WHERE conductor_usuario_id = $1`,
+          [conductorUsuarioId],
+        ),
+      ]);
+
+      return {
+        viajes: pagina.rows.map(mapearViaje),
+        total: conteo.rows[0]?.total ?? 0,
+      };
     },
 
     /**

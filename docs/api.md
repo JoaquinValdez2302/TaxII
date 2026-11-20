@@ -663,11 +663,75 @@ por lo que un viaje compartido puede tener varias calificaciones.
 `GET /conductores/me/calificaciones` devuelve las últimas 100.
 **Hasta integrar M6, el adaptador real devuelve `503 DEPENDENCIA_NO_DISPONIBLE`.**
 
+### Historial de viajes del chofer
+
+`GET /conductores/me/viajes?limite=20&cursor=0` — sólo rol `chofer`. Devuelve una página
+del historial propio, sin necesitar ningún identificador en la URL:
+
+```text
+GET /conductores/me/viajes?limite=2&cursor=0
+Authorization: Bearer <token-de-chofer>
+```
+
+Respuesta `200`:
+
+```json
+{
+  "viajes": [
+    {
+      "id": "uuid",
+      "usuarioId": "uuid-del-pasajero-principal",
+      "conductorId": "uuid-del-chofer",
+      "estado": "finalizado",
+      "origen": { "latitud": -34.6037, "longitud": -58.3816, "direccion": "Av. de Mayo 1370" },
+      "destino": { "latitud": -34.5889, "longitud": -58.3930, "direccion": "Av. Córdoba 1200" },
+      "estimacion": { "distanciaMetros": 3200, "duracionSegundos": 720 },
+      "recorrido": { "distanciaMetros": 3300, "duracionSegundos": 760 },
+      "capacidadPasajeros": 4,
+      "creadoEn": "2026-11-20T10:00:00.000Z",
+      "finalizadoEn": "2026-11-20T10:20:00.000Z"
+    }
+  ],
+  "siguienteCursor": null
+}
+```
+
+Reglas:
+
+- El endpoint pertenece a M3 y consume el puerto `ServicioViajes` de M6. M3 no consulta
+  `viajes.*`: pide la página y el total, y calcula el `siguienteCursor` con las reglas
+  comunes de `src/dominio/paginacion.js`. El repositorio filtra por el usuario del actor; el
+  endpoint no acepta un `conductorUsuarioId` por query ni por URL.
+- El orden es `creadoEn DESC` con `id DESC` como desempate estable.
+- `limite` es un entero entre 1 y 100 (por defecto 20). `cursor` es un desplazamiento en texto
+  (`0`, `20`, `40`...); si no es un entero no negativo responde `400 CURSOR_INVALIDO`, y un
+  límite fuera de rango responde `400 LIMITE_INVALIDO`.
+- **La respuesta no incluye `total`**: sólo `viajes` y `siguienteCursor` (`string | null`).
+  El total se usa internamente para decidir si hay página siguiente.
+- Cada ítem reutiliza la misma proyección que `GET /clientes/me/viajes` (`aVistaDeViaje` de
+  M6): no se arma una segunda vista. Sólo expone el `usuarioId` del pasajero principal; no
+  incluye nombre, email, teléfono, hashes, tokens, documentos ni el código de inicio.
+- Exige que el actor tenga perfil de conductor; si no existe, responde
+  `404 CONDUCTOR_NO_ENCONTRADO`.
+- Es una lectura acotada (máximo 100 filas) y sin efectos externos, por lo que **no exige
+  `Idempotency-Key`**. No se agrega un rate limit específico: el costo está acotado por la
+  paginación y el endpoint sigue detrás de autenticación y autorización.
+
+| Código | Descripción |
+|---|---|
+| `200` | Página del historial del chofer |
+| `400` | `DATOS_INVALIDOS`, `CURSOR_INVALIDO`, `LIMITE_INVALIDO` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` en HTTP (rol distinto de `chofer`); `USUARIO_NO_ES_CONDUCTOR` desde el dominio |
+| `404` | `CONDUCTOR_NO_ENCONTRADO` si el actor no tiene perfil |
+
+Roles: `pasajero` ❌, `chofer` ✅, `operador` ❌, `administrador` ❌.
+
 ### Errores relevantes de M3
 
 | Estado | Ejemplos |
 |---|---|
-| `400` | `DATOS_INVALIDOS`, `DATO_CONDUCTOR_INVALIDO` |
+| `400` | `DATOS_INVALIDOS`, `DATO_CONDUCTOR_INVALIDO`, `CURSOR_INVALIDO`, `LIMITE_INVALIDO` |
 | `401` | `NO_AUTENTICADO` |
 | `403` | `ROL_INSUFICIENTE`, `CONDUCTOR_AJENO`, `VIAJE_AJENO` |
 | `404` | `CONDUCTOR_NO_ENCONTRADO`, `VEHICULO_NO_ENCONTRADO`, `VIAJE_NO_ENCONTRADO` |

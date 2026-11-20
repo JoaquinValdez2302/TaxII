@@ -5,6 +5,7 @@ import {
   esquemaPerfilConductor, esquemaVehiculo, esquemaActualizarVehiculo,
   esquemaDocumento, esquemaHabilitacion, esquemaDisponibilidad,
   esquemaCalificacionCliente, parametroConductor, parametroVehiculo, parametroDocumentoVehiculo,
+  esquemaListarHistorialConductor,
 } from './esquemasConductores.js';
 
 export function crearRutasConductores({ casos, autenticar, ejecutarIdempotente }) {
@@ -68,6 +69,16 @@ export function crearRutasConductores({ casos, autenticar, ejecutarIdempotente }
   router.get('/me/revisiones', ...conductor, async (req, res) => {
     res.json(await casos.listarRevisiones({ actor: req.usuario }));
   });
+  // Debe declararse antes de `/:usuarioId` para que el parámetro no se trague `me`.
+  // Es una lectura sin efectos externos: no exige `Idempotency-Key`.
+  router.get('/me/viajes', ...conductor,
+    validar({ query: esquemaListarHistorialConductor }),
+    async (req, res) => {
+      res.json(await casos.listarHistorialViajes({
+        actor: req.usuario,
+        ...req.validado.query,
+      }));
+    });
   router.get('/me/calificaciones', ...conductor, async (req, res) => {
     res.json(await casos.listarCalificaciones({ actor: req.usuario }));
   });

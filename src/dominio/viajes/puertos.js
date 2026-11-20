@@ -26,7 +26,10 @@
  * @property {(id: string) => Promise<object|null>} buscar
  * @property {(solicitudId: string) => Promise<object|null>} buscarPorSolicitud
  * @property {(datos: {clienteUsuarioId: string, limite: number, desplazamiento: number}) => Promise<{viajes: object[], total: number}>} listarPorCliente
- * @property {(datos: {conductorUsuarioId: string, limite: number}) => Promise<object[]>} listarPorConductor
+ * @property {(datos: {conductorUsuarioId: string, limite: number, desplazamiento: number}) => Promise<{viajes: object[], total: number}>} listarPorConductor
+ *   Historial del conductor. Ordena por `creadoEn DESC` con `id` como desempate estable y
+ *   `total` cuenta todos los viajes del conductor, no sólo la página. Sólo consulta el
+ *   esquema `viajes`.
  * @property {(datos: {estados: string[]|null, conductorUsuarioId: string|null, clienteUsuarioId: string|null, limite: number, desplazamiento: number}) => Promise<{viajes: object[], total: number}>} listarOperacion
  *   Panel de operación (`GET /operador/viajes`). `estados` nulo significa «sin filtro de
  *   estado» (`todos`). `clienteUsuarioId` incluye al pasajero principal y a los acompañantes

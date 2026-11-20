@@ -13,6 +13,9 @@ export function crearServicioViajesNoDisponible() {
     async listarHistorialCliente() {
       noDisponible();
     },
+    async listarHistorialConductor() {
+      noDisponible();
+    },
 
     async obtenerViajeParaCalificar() {
       noDisponible();

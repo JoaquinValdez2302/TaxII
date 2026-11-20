@@ -25,6 +25,25 @@ export function crearServicioViajesMemoria(viajes = []) {
       };
     },
 
+    /**
+     * Paridad con el adaptador real para el historial del conductor: filtra por el
+     * identificador de usuario del conductor, ordena por `creadoEn DESC` con `id` como
+     * desempate y devuelve el total antes de recortar la página. El cursor lo resuelve M3.
+     */
+    async listarHistorialConductor({ conductorUsuarioId, limite = 20, desplazamiento = 0 }) {
+      const porFecha = (a, b) => new Date(b.creadoEn).getTime() - new Date(a.creadoEn).getTime();
+      const porIdDescendente = (a, b) => (a.id < b.id ? 1 : (a.id > b.id ? -1 : 0));
+      const propios = registrados
+        .filter((viaje) => viaje.conductorId === conductorUsuarioId)
+        .sort((a, b) => porFecha(a, b) || porIdDescendente(a, b));
+
+      return {
+        viajes: propios.slice(desplazamiento, desplazamiento + limite)
+          .map((viaje) => ({ ...viaje })),
+        total: propios.length,
+      };
+    },
+
     async obtenerViajeParaCalificar({ viajeId }) {
       const viaje = registrados.find((registrado) => registrado.id === viajeId);
       return viaje ? { ...viaje } : null;

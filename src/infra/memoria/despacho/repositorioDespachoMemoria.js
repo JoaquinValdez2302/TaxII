@@ -114,14 +114,11 @@ export function crearRepositorioDespachoMemoria() {
       if (!oferta || oferta.estado !== 'ofrecida' || oferta.solicitudId !== solicitudId) {
         return null;
       }
-      const yaAsignado = [...solicitudes.values()].some(
-        (candidata) => candidata.estado === 'asignada' &&
-          candidata.conductorUsuarioId === conductorUsuarioId,
-      );
-      if (yaAsignado) {
-        return null;
-      }
-
+      // No se mira si el conductor ya tuvo otra solicitud `asignada`: al finalizar el viaje
+      // esa solicitud queda `asignada` para siempre como historial y no debe impedir un viaje
+      // nuevo. Q-3 ya queda cubierta por `servicioConductores.reservar`, que exige al conductor
+      // en `disponible`, y por los índices únicos de viajes activos. El adaptador PostgreSQL
+      // tampoco inspecciona el historial de solicitudes acá.
       const asignada = new SolicitudDespacho({
         ...solicitud,
         estado: 'asignada',

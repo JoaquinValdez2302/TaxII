@@ -239,6 +239,17 @@ documentales. El índice de orden y filtro vive en la migración
 - Para viajes compartidos, M6 es dueño de la ocupación de plazas y de sus carreras
   de último asiento. M3 sólo publica la capacidad del vehículo.
 
+### Historial de viajes del conductor
+
+`GET /conductores/me/viajes` es una vista de lectura de M3, no una entidad nueva. M3 no
+consulta `viajes.*`: pide la página y el total al puerto `ServicioViajes` de M6 y arma el
+cursor-desplazamiento con las reglas comunes de `src/dominio/paginacion.js`. El repositorio
+de M6 filtra por `conductorUsuarioId` —el usuario del actor autenticado, nunca un
+identificador de la URL—, ordena por `creadoEn DESC` con `id DESC` como desempate estable y
+sólo lee el esquema `viajes`. La proyección es la misma del historial del pasajero
+(`aVistaDeViaje`), sin datos personales del pasajero ni hashes o códigos del viaje. La
+respuesta no incluye `total`: sólo `viajes` y `siguienteCursor`.
+
 ## Entidades de M4
 
 El módulo `ubicacion` es dueño del esquema `ubicacion`. No consulta tablas de otros módulos:
@@ -466,7 +477,8 @@ de perfil, deben solicitarlos por un puerto o API del módulo correspondiente.
 M5 es dueño del esquema `despacho` y M6 del esquema `viajes`.
 
 M2 compone el perfil de cliente con los datos de identidad mediante el puerto `ServicioIdentidad` y
-usa el puerto `ServicioViajes` para historial y calificaciones. M4 consulta a M3 por los puertos
+usa el puerto `ServicioViajes` para historial y calificaciones. M3 también consume
+`ServicioViajes` para el historial del conductor, sin consultar `viajes.*`. M4 consulta a M3 por los puertos
 `consultarEstadoOperativo` y `evaluarCandidato`, y usa el puerto `ServicioMapas` para ETA y
 geocodificación. M5 reclama conductores a M3 (`reservar`, `ocupar`, `liberarReserva`) y pide
 candidatos a M4. M6 lee la asignación de M5 (`obtenerAsignacion`), le pide reabrir la solicitud
