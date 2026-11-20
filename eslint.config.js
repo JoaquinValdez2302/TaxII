@@ -3,7 +3,10 @@ import globals from 'globals';
 
 export default [
   {
-    ignores: ['node_modules/**', 'coverage/**'],
+    // `web/` es un proyecto npm aparte y lo lintea su propio job `web` de CI, con sus
+    // dependencias. El job de backend corre sólo con las de la raíz, así que este lint no
+    // debe entrar en `web/` ni resolver su configuración.
+    ignores: ['node_modules/**', 'coverage/**', 'web/**'],
   },
   js.configs.recommended,
   {
