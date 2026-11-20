@@ -23,6 +23,22 @@ export interface ItemNavegacion {
  * Navegación por rol. Sólo las rutas que ya existen llevan `ruta`; el resto se
  * muestra como “Próximamente” sin generar enlaces muertos.
  */
+const RUTAS_INICIO = new Set(['/pasajero', '/chofer', '/operador', '/admin']);
+
+export function itemNavegacionActivo(item: ItemNavegacion, rutaActual: string): boolean {
+  if (!item.ruta) {
+    return false;
+  }
+  if (rutaActual === item.ruta) {
+    return true;
+  }
+  // Las páginas de inicio no quedan activas al entrar a una subruta.
+  if (RUTAS_INICIO.has(item.ruta)) {
+    return false;
+  }
+  return rutaActual.startsWith(`${item.ruta}/`);
+}
+
 export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
   switch (rol) {
     case 'pasajero':
@@ -30,7 +46,7 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
         { etiqueta: 'Inicio', icono: LayoutDashboard, ruta: '/pasajero' },
         { etiqueta: 'Pedir viaje', icono: CirclePlus, proximamente: true },
         { etiqueta: 'Historial', icono: Clock, proximamente: true },
-        { etiqueta: 'Perfil', icono: User, proximamente: true }
+        { etiqueta: 'Perfil', icono: User, ruta: '/pasajero/perfil' }
       ];
     case 'chofer':
       return [

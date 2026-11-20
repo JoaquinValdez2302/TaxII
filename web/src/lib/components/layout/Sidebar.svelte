@@ -4,7 +4,7 @@
   import type { Usuario } from '$lib/api/tipos.js';
   import { etiquetaRol } from '$lib/auth/guardas.js';
   import { cn } from '$lib/utils.js';
-  import type { ItemNavegacion } from './navegacion.js';
+  import { itemNavegacionActivo, type ItemNavegacion } from './navegacion.js';
 
   type Props = {
     usuario: Usuario;
@@ -14,13 +14,6 @@
   let { usuario, items }: Props = $props();
 
   const rutaActual = $derived(page.url.pathname);
-
-  function estaActivo(item: ItemNavegacion): boolean {
-    if (!item.ruta) {
-      return false;
-    }
-    return rutaActual === item.ruta || rutaActual.startsWith(`${item.ruta}/`);
-  }
 </script>
 
 <aside class="fixed inset-y-0 left-0 hidden w-72 flex-col border-r bg-card lg:flex">
@@ -43,10 +36,10 @@
       {#if item.ruta}
         <a
           href={item.ruta}
-          aria-current={estaActivo(item) ? 'page' : undefined}
+          aria-current={itemNavegacionActivo(item, rutaActual) ? 'page' : undefined}
           class={cn(
             'flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-            estaActivo(item)
+            itemNavegacionActivo(item, rutaActual)
               ? 'bg-primary text-primary-foreground'
               : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
           )}

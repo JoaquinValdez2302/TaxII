@@ -29,7 +29,20 @@ describe('shell autenticado', () => {
     expect(within(nav).getByText('Pedir viaje')).toBeInTheDocument();
     expect(within(nav).getByText('Historial')).toBeInTheDocument();
     expect(within(nav).getByText('Perfil')).toBeInTheDocument();
+    expect(within(nav).getByText('Perfil').closest('a')).toHaveAttribute(
+      'href',
+      '/pasajero/perfil'
+    );
     expect(within(nav).getByText('Inicio').closest('a')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('marca sólo la subruta activa cuando el pasajero está en su perfil', () => {
+    establecerUrlDePrueba('/pasajero/perfil');
+    render(ShellHarness, { props: { usuario: usuarioConRol('pasajero') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    expect(within(nav).getByText('Perfil').closest('a')).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByText('Inicio').closest('a')).not.toHaveAttribute('aria-current');
   });
 
   it('muestra la navegación del chofer', () => {
