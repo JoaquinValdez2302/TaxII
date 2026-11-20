@@ -6,6 +6,7 @@ export type RecorridoViaje = components['schemas']['RecorridoViaje'];
 export type CargoCancelacion = NonNullable<Viaje['cargoCancelacion']>;
 export type RespuestaCodigoVerificacion = components['schemas']['RespuestaCodigoVerificacion'];
 export type RespuestaCancelacionViaje = components['schemas']['RespuestaCancelacionViaje'];
+export type RespuestaCrearViaje = components['schemas']['RespuestaCrearViaje'];
 
 export interface DatosCancelacionViaje {
   motivo: string;

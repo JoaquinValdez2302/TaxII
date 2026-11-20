@@ -1,6 +1,6 @@
 import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 import { CLAVE_HISTORIAL_VIAJES } from '$lib/features/clientes/queries.js';
-import { cancelarViajeCliente, emitirCodigoVerificacion } from './api.js';
+import { cancelarViajeCliente, crearViaje, emitirCodigoVerificacion } from './api.js';
 import { CLAVE_VIAJE, CLAVE_VIAJE_ACTIVO } from './queries.js';
 import type { DatosCancelacionViaje } from './tipos.js';
 
@@ -13,6 +13,25 @@ interface VariablesCancelacion {
   viajeId: string;
   datos: DatosCancelacionViaje;
   claveIdempotencia: string;
+}
+
+interface VariablesCrearViaje {
+  solicitudId: string;
+  claveIdempotencia: string;
+}
+
+export function usarMutacionCrearViaje() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ solicitudId, claveIdempotencia }: VariablesCrearViaje) =>
+      crearViaje(solicitudId, claveIdempotencia),
+    onSuccess: (respuesta) => {
+      cliente.setQueryData(CLAVE_VIAJE(respuesta.viaje.id), respuesta.viaje);
+      cliente.setQueryData(CLAVE_VIAJE_ACTIVO, respuesta.viaje);
+      void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE_ACTIVO });
+    }
+  }));
 }
 
 export function usarMutacionEmitirCodigoVerificacion() {

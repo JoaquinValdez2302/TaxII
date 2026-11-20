@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
-  import { CarFront, FileText, User } from '@lucide/svelte';
+  import { CarFront, ClipboardList, FileText, MapPin, User } from '@lucide/svelte';
   import { sesion } from '$lib/auth/sesion.svelte.js';
   import ErrorState from '$lib/components/layout/ErrorState.svelte';
   import LoadingState from '$lib/components/layout/LoadingState.svelte';
@@ -22,11 +22,15 @@
   } from '$lib/features/conductores/errores.js';
   import { ETIQUETAS_OPERATIVO } from '$lib/features/conductores/estado.js';
   import { opcionesPerfilConductor } from '$lib/features/conductores/queries.js';
+  import { ETIQUETAS_ESTADO_VIAJE } from '$lib/features/viajes/estado.js';
+  import { opcionesViajeActivo } from '$lib/features/viajes/queries.js';
 
   const perfil = createQuery(() => opcionesPerfilConductor());
+  const viajeActivo = createQuery(() => opcionesViajeActivo());
   const usuario = $derived(sesion.usuario);
   const perfilData = $derived(perfil.data?.perfil ?? null);
   const perfilNoExiste = $derived(perfil.isError && esConductorNoEncontrado(perfil.error));
+  const viaje = $derived(viajeActivo.data ?? null);
 </script>
 
 <svelte:head>
@@ -115,7 +119,74 @@
 
     <DisponibilidadCard />
 
-    <div class="grid gap-4 sm:grid-cols-3">
+    <Card>
+      <CardHeader>
+        <div class="flex flex-wrap items-center gap-2">
+          <CardTitle class="text-lg">Viaje activo</CardTitle>
+          {#if viaje}
+            <span
+              class="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800"
+            >
+              {ETIQUETAS_ESTADO_VIAJE[viaje.estado]}
+            </span>
+          {/if}
+        </div>
+        <CardDescription>Consultamos tu viaje activo con el backend.</CardDescription>
+      </CardHeader>
+      <CardContent class="space-y-3 text-sm">
+        {#if viajeActivo.isPending}
+          <p role="status" class="text-muted-foreground">Consultando viaje activo…</p>
+        {:else if viajeActivo.isError}
+          <p class="text-muted-foreground">
+            No pudimos consultar tu viaje activo.
+            <button
+              type="button"
+              class="underline underline-offset-2"
+              onclick={() => void viajeActivo.refetch()}
+            >
+              Reintentar
+            </button>
+          </p>
+        {:else if viaje}
+          <p class="text-muted-foreground">
+            Tenés un viaje en estado <span class="font-medium">
+              {ETIQUETAS_ESTADO_VIAJE[viaje.estado]}
+            </span>. Mientras dure, tu estado operativo queda bloqueado.
+          </p>
+          <p class="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+            La pantalla de gestión del viaje (arribo, inicio con código y finalización) llega en
+            F2-A2. Por ahora no hay un enlace para no dejar una ruta muerta.
+          </p>
+        {:else}
+          <p class="text-muted-foreground">No tenés un viaje activo en este momento.</p>
+          <a
+            href="/chofer/ofertas"
+            class="inline-flex min-h-9 items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            <ClipboardList class="size-4" aria-hidden="true" />
+            Ver ofertas de viaje
+          </a>
+        {/if}
+      </CardContent>
+    </Card>
+
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <a
+        href="/chofer/ofertas"
+        class="rounded-xl border bg-card p-4 shadow-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <ClipboardList class="size-5 text-primary" aria-hidden="true" />
+        <p class="mt-2 font-semibold">Ofertas</p>
+        <p class="text-sm text-muted-foreground">Aceptá o rechazá viajes asignables.</p>
+      </a>
+      <a
+        href="/chofer/ubicacion"
+        class="rounded-xl border bg-card p-4 shadow-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <MapPin class="size-5 text-primary" aria-hidden="true" />
+        <p class="mt-2 font-semibold">Ubicación</p>
+        <p class="text-sm text-muted-foreground">Reportá tu posición mientras estás conectado.</p>
+      </a>
       <a
         href="/chofer/perfil"
         class="rounded-xl border bg-card p-4 shadow-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -146,12 +217,12 @@
   <Card>
     <CardHeader>
       <CardTitle class="text-lg">Próximos pasos</CardTitle>
-      <CardDescription>Las ofertas y la gestión del viaje activo llegan en F2-A.</CardDescription>
+      <CardDescription>La gestión del viaje activo llega en F2-A2.</CardDescription>
     </CardHeader>
     <CardContent>
       <ul class="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-        <li>Recibir ofertas de viaje y aceptarlas o rechazarlas.</li>
         <li>Gestionar el viaje activo: arribo, inicio con código y finalización.</li>
+        <li>Cancelar un viaje como conductor con el motivo correspondiente.</li>
         <li>Consultar historial y calificaciones.</li>
       </ul>
     </CardContent>

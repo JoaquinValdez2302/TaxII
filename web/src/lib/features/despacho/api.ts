@@ -3,9 +3,12 @@ import type {
   DatosCancelacionSolicitud,
   DatosEstimacion,
   DatosSolicitud,
+  DecisionOferta,
+  OfertaDespacho,
   RespuestaEstimacion,
   RespuestaSolicitud,
   RespuestaSolicitudUnica,
+  ResultadoRespuestaOferta,
   SolicitudDespacho
 } from './tipos.js';
 
@@ -45,6 +48,26 @@ export async function obtenerSolicitud(solicitudId: string): Promise<SolicitudDe
 export async function listarMisSolicitudes(): Promise<SolicitudDespacho[]> {
   const respuesta = await solicitar<RespuestaSolicitudes>('/despacho/solicitudes/me');
   return respuesta.solicitudes;
+}
+
+export async function listarOfertasConductor(): Promise<OfertaDespacho[]> {
+  const respuesta = await solicitar<{ ofertas: OfertaDespacho[] }>('/despacho/ofertas/me');
+  return respuesta.ofertas;
+}
+
+export function responderOferta(
+  ofertaId: string,
+  decision: DecisionOferta,
+  claveIdempotencia: string
+): Promise<ResultadoRespuestaOferta> {
+  return solicitar<ResultadoRespuestaOferta>(
+    `/despacho/ofertas/${encodeURIComponent(ofertaId)}/respuesta`,
+    {
+      method: 'POST',
+      cuerpo: { decision },
+      idempotencyKey: claveIdempotencia
+    }
+  );
 }
 
 export async function cancelarSolicitud(

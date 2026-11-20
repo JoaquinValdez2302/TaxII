@@ -5,6 +5,7 @@ import {
   Clock,
   FileText,
   LayoutDashboard,
+  MapPin,
   Route,
   ShieldCheck,
   User,
@@ -52,9 +53,10 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
     case 'chofer':
       return [
         { etiqueta: 'Inicio', icono: LayoutDashboard, ruta: '/chofer' },
-        { etiqueta: 'Ofertas', icono: ClipboardList, proximamente: true },
+        { etiqueta: 'Ofertas', icono: ClipboardList, ruta: '/chofer/ofertas' },
         { etiqueta: 'Viaje activo', icono: Route, proximamente: true },
         { etiqueta: 'Historial', icono: Clock, proximamente: true },
+        { etiqueta: 'Ubicación', icono: MapPin, ruta: '/chofer/ubicacion' },
         { etiqueta: 'Vehículos', icono: CarFront, ruta: '/chofer/vehiculos' },
         { etiqueta: 'Documentos', icono: FileText, ruta: '/chofer/documentos' },
         { etiqueta: 'Perfil', icono: User, ruta: '/chofer/perfil' }

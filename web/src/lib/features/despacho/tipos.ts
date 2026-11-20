@@ -8,6 +8,9 @@ export type EstadoSolicitud = SolicitudDespacho['estado'];
 export type RespuestaSolicitud = components['schemas']['RespuestaSolicitud'];
 export type ListaSolicitudes = components['schemas']['ListaSolicitudes'];
 export type RespuestaSolicitudUnica = components['schemas']['RespuestaSolicitudUnica'];
+export type OfertaDespacho = components['schemas']['OfertaDespacho'];
+export type ResultadoRespuestaOferta = components['schemas']['ResultadoRespuestaOferta'];
+export type DecisionOferta = 'aceptada' | 'rechazada';
 
 export type TipoVehiculoSolicitud = 'auto' | 'moto' | null;
 

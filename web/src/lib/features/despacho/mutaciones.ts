@@ -1,7 +1,17 @@
 import { createMutation, useQueryClient } from '@tanstack/svelte-query';
-import { cancelarSolicitud, crearSolicitudViaje, estimarRecorrido } from './api.js';
-import { CLAVE_SOLICITUD, CLAVE_SOLICITUDES } from './queries.js';
-import type { DatosCancelacionSolicitud, DatosEstimacion, DatosSolicitud } from './tipos.js';
+import {
+  cancelarSolicitud,
+  crearSolicitudViaje,
+  estimarRecorrido,
+  responderOferta
+} from './api.js';
+import { CLAVE_OFERTAS_CONDUCTOR, CLAVE_SOLICITUD, CLAVE_SOLICITUDES } from './queries.js';
+import type {
+  DatosCancelacionSolicitud,
+  DatosEstimacion,
+  DatosSolicitud,
+  DecisionOferta
+} from './tipos.js';
 
 interface VariablesSolicitud {
   datos: DatosSolicitud;
@@ -11,6 +21,12 @@ interface VariablesSolicitud {
 interface VariablesCancelacion {
   solicitudId: string;
   datos: DatosCancelacionSolicitud;
+  claveIdempotencia: string;
+}
+
+interface VariablesRespuestaOferta {
+  ofertaId: string;
+  decision: DecisionOferta;
   claveIdempotencia: string;
 }
 
@@ -29,6 +45,18 @@ export function usarMutacionCrearSolicitud() {
     onSuccess: (respuesta) => {
       cliente.setQueryData(CLAVE_SOLICITUD(respuesta.solicitud.id), respuesta.solicitud);
       void cliente.invalidateQueries({ queryKey: CLAVE_SOLICITUDES });
+    }
+  }));
+}
+
+export function usarMutacionResponderOferta() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ ofertaId, decision, claveIdempotencia }: VariablesRespuestaOferta) =>
+      responderOferta(ofertaId, decision, claveIdempotencia),
+    onSuccess: () => {
+      void cliente.invalidateQueries({ queryKey: CLAVE_OFERTAS_CONDUCTOR });
     }
   }));
 }

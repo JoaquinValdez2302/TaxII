@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
  * Cada suite puede agregar los suyos con `servidor.use(...)`.
  */
 export const handlers = [
+  http.get('*/api/viajes/me/activo', () => HttpResponse.json({ viaje: null })),
   http.post('*/api/auth/login', async ({ request }) => {
     const cuerpo = (await request.json()) as { email?: string; contrasena?: string };
     if (!cuerpo.email || !cuerpo.contrasena) {

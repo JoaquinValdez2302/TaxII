@@ -3,6 +3,7 @@ import type {
   DatosCancelacionViaje,
   RespuestaCancelacionViaje,
   RespuestaCodigoVerificacion,
+  RespuestaCrearViaje,
   Viaje
 } from './tipos.js';
 
@@ -22,6 +23,17 @@ export async function obtenerViaje(viajeId: string): Promise<Viaje> {
 export async function obtenerViajeActivo(): Promise<Viaje | null> {
   const respuesta = await solicitar<RespuestaViajeActivo>('/viajes/me/activo');
   return respuesta.viaje;
+}
+
+export function crearViaje(
+  solicitudId: string,
+  claveIdempotencia: string
+): Promise<RespuestaCrearViaje> {
+  return solicitar<RespuestaCrearViaje>('/viajes', {
+    method: 'POST',
+    cuerpo: { solicitudId },
+    idempotencyKey: claveIdempotencia
+  });
 }
 
 export function emitirCodigoVerificacion(
