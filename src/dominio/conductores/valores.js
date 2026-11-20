@@ -82,35 +82,3 @@ export function validarPuntaje(valor) {
   }
   return valor;
 }
-
-const LIMITE_POR_DEFECTO = 20;
-const LIMITE_MAXIMO = 100;
-
-function cursorInvalido() {
-  throw new ErrorDeValidacion('CURSOR_INVALIDO', 'El cursor no es válido.', [
-    { campo: 'cursor', mensaje: 'Debe ser un entero no negativo en texto.' },
-  ]);
-}
-
-/**
- * El listado administrativo usa un cursor de texto que representa un desplazamiento, igual
- * que el historial de viajes. A diferencia de ese historial, un cursor mal formado no se
- * corrige en silencio: el contrato de administración responde `CURSOR_INVALIDO`.
- */
-export function desplazamientoDeCursor(valor) {
-  if (valor === undefined || valor === null) return 0;
-  if (typeof valor !== 'string' || !/^\d+$/.test(valor)) cursorInvalido();
-  const desplazamiento = Number(valor);
-  if (!Number.isSafeInteger(desplazamiento) || desplazamiento < 0) cursorInvalido();
-  return desplazamiento;
-}
-
-export function limiteDePagina(valor, { defecto = LIMITE_POR_DEFECTO, maximo = LIMITE_MAXIMO } = {}) {
-  const limite = valor === undefined || valor === null ? defecto : Number(valor);
-  if (!Number.isInteger(limite) || limite < 1 || limite > maximo) {
-    throw new ErrorDeValidacion('LIMITE_INVALIDO', 'El límite no es válido.', [
-      { campo: 'limite', mensaje: `Debe ser un entero entre 1 y ${maximo}.` },
-    ]);
-  }
-  return limite;
-}

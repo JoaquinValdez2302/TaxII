@@ -96,6 +96,36 @@ export function crearRepositorioViajesMemoria() {
         .map(clonar);
     },
 
+    /**
+     * Panel de operación (GET /operador/viajes): replica el filtro, el orden y el conteo del
+     * adaptador PostgreSQL. `estados` nulo significa «sin filtro» (`todos`) y
+     * `clienteUsuarioId` incluye al pasajero principal y a los acompañantes, igual que
+     * `listarPorCliente`. El desempate por `id` descendente mantiene estable el cursor-
+     * desplazamiento, y `total` se calcula antes de recortar la página.
+     */
+    async listarOperacion({
+      estados = null, conductorUsuarioId = null, clienteUsuarioId = null,
+      limite, desplazamiento,
+    }) {
+      const porFecha = (a, b) => new Date(b.creadoEn).getTime() - new Date(a.creadoEn).getTime();
+      const porIdDescendente = (a, b) => (a.id < b.id ? 1 : (a.id > b.id ? -1 : 0));
+
+      const filtrados = [...viajes.values()]
+        .filter((viaje) => !estados || estados.includes(viaje.estado))
+        .filter((viaje) => !conductorUsuarioId || viaje.conductorUsuarioId === conductorUsuarioId)
+        .filter((viaje) => !clienteUsuarioId ||
+          viaje.clienteUsuarioId === clienteUsuarioId ||
+          pasajerosDelViaje(viaje.id).some(
+            (pasajero) => pasajero.clienteUsuarioId === clienteUsuarioId,
+          ))
+        .sort((a, b) => porFecha(a, b) || porIdDescendente(a, b));
+
+      return {
+        viajes: filtrados.slice(desplazamiento, desplazamiento + limite).map(clonar),
+        total: filtrados.length,
+      };
+    },
+
     async listarPasajerosActivos({ viajeId }) {
       return activosDelViaje(viajeId).map(clonarPasajero);
     },

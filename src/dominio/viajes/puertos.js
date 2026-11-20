@@ -27,6 +27,12 @@
  * @property {(solicitudId: string) => Promise<object|null>} buscarPorSolicitud
  * @property {(datos: {clienteUsuarioId: string, limite: number, desplazamiento: number}) => Promise<{viajes: object[], total: number}>} listarPorCliente
  * @property {(datos: {conductorUsuarioId: string, limite: number}) => Promise<object[]>} listarPorConductor
+ * @property {(datos: {estados: string[]|null, conductorUsuarioId: string|null, clienteUsuarioId: string|null, limite: number, desplazamiento: number}) => Promise<{viajes: object[], total: number}>} listarOperacion
+ *   Panel de operación (`GET /operador/viajes`). `estados` nulo significa «sin filtro de
+ *   estado» (`todos`). `clienteUsuarioId` incluye al pasajero principal y a los acompañantes
+ *   de `viajes.pasajeros`, igual que `listarPorCliente`. Ordena por `creadoEn DESC` con `id`
+ *   como desempate estable y `total` cuenta todas las filas que cumplen el filtro, no sólo la
+ *   página. Sólo consulta el esquema `viajes`.
  * @property {(clienteUsuarioId: string) => Promise<object|null>} buscarActivoDeCliente
  * @property {(conductorUsuarioId: string) => Promise<object|null>} buscarActivoDeConductor
  * @property {(datos: {viajeId: string, transicion: string, estadoNuevo: string, campos: object, ahora: Date}) => Promise<object|null>} aplicarTransicion

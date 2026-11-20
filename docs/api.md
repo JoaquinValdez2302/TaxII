@@ -1138,6 +1138,88 @@ Dos advertencias prácticas:
   suscriptor sólo recibe en vivo lo originado en su instancia; la recuperación por
   `Last-Event-ID` lo compensa. En TP2 se reemplaza por Redis o RabbitMQ.
 
+### Panel de operación
+
+`GET /operador/viajes` — roles `operador` y `administrador`. Es el listado que usa el panel de
+operación para ver viajes activos y consultar los cerrados sin conocer UUIDs de antemano:
+
+```text
+GET /operador/viajes?estado=todos&conductorUsuarioId=uuid&clienteUsuarioId=uuid&limite=20&cursor=0
+Authorization: Bearer <token-de-operador-o-administrador>
+```
+
+Respuesta `200`:
+
+```json
+{
+  "viajes": [
+    {
+      "id": "uuid",
+      "solicitudId": "uuid",
+      "clienteUsuarioId": "uuid",
+      "conductorUsuarioId": "uuid",
+      "vehiculoId": "uuid",
+      "estado": "en_curso",
+      "origen": { "latitud": -34.6037, "longitud": -58.3816, "direccion": "Av. de Mayo 1370" },
+      "destino": { "latitud": -34.5889, "longitud": -58.3930, "direccion": "Av. Córdoba 1200" },
+      "estimacion": { "distanciaMetros": 3200, "duracionSegundos": 720 },
+      "recorrido": null,
+      "capacidadPasajeros": 4,
+      "codigoEmitido": true,
+      "inicioBloqueado": false,
+      "creadoEn": "2026-11-20T10:00:00.000Z",
+      "actualizadoEn": "2026-11-20T10:06:00.000Z",
+      "arribadoEn": "2026-11-20T10:05:00.000Z",
+      "iniciadoEn": "2026-11-20T10:06:00.000Z",
+      "finalizadoEn": null,
+      "canceladoEn": null,
+      "canceladoPor": null,
+      "motivoCancelacion": null,
+      "cargoCancelacion": null
+    }
+  ],
+  "siguienteCursor": "20",
+  "total": 42
+}
+```
+
+Reglas:
+
+- Por defecto `estado=activo`, que agrupa `asignado`, `arribado` y `en_curso`. `finalizado` y
+  `cancelado` filtran un solo estado, y `todos` no filtra por estado: un viaje cerrado nunca
+  aparece en `activo`.
+- El orden es `creadoEn DESC` con `id` como desempate estable.
+- `conductorUsuarioId` filtra por el usuario conductor asignado. `clienteUsuarioId` incluye al
+  pasajero principal **y** a los acompañantes registrados en `viajes.pasajeros`, la misma
+  semántica que `GET /clientes/me/viajes`; por eso el ítem devuelto puede tener un
+  `clienteUsuarioId` distinto del filtro cuando quien participa es un acompañante.
+- `limite` es un entero entre 1 y 100 (por defecto 20). `cursor` es un desplazamiento en texto
+  (`0`, `20`, `40`...); si no es un entero no negativo responde `400 CURSOR_INVALIDO`, y un
+  límite fuera de rango responde `400 LIMITE_INVALIDO`.
+- `siguienteCursor` es `string | null`; `total` cuenta todos los viajes que cumplen los
+  filtros, no sólo la página. Un cursor más allá del final devuelve `viajes: []` con el
+  `total` real.
+- Cada ítem es exactamente la vista pública `Viaje.aPublico()` que devuelve
+  `GET /viajes/{viajeId}`: no se crea una segunda proyección. `codigoEmitido` e
+  `inicioBloqueado` son estado del viaje y ya eran públicos en el detalle; el hash del código
+  de inicio nunca sale de la base. La respuesta no incluye emails, teléfonos ni nombres de las
+  partes: la pantalla sólo necesita identificadores y estado.
+- El listado sale del repositorio de viajes de M6 y sólo consulta el esquema `viajes`; no lee
+  `despacho` ni ningún otro esquema. El detalle sigue usando `GET /viajes/{viajeId}` y la
+  cancelación `POST /viajes/{id}/cancelacion-operador`.
+- Es una lectura acotada (máximo 100 filas, con índice de orden y filtro) y no crea efectos
+  externos, por lo que no exige `Idempotency-Key`. No se agrega un rate limit específico por el
+  mismo motivo que en las colas administrativas.
+
+| Código | Descripción |
+|---|---|
+| `200` | Página del panel de operación |
+| `400` | `DATOS_INVALIDOS`, `CURSOR_INVALIDO`, `LIMITE_INVALIDO` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `operador` ni `administrador` |
+
+Roles: `pasajero` ❌, `chofer` ❌, `operador` ✅, `administrador` ✅.
+
 ### Roles y permisos de M6
 
 | Operación | Pasajero | Chofer | Operador | Administrador |
@@ -1150,6 +1232,7 @@ Dos advertencias prácticas:
 | `POST /viajes/{id}/cancelacion-cliente` | ✅ (propio) | ❌ | ❌ | ❌ |
 | `POST /viajes/{id}/cancelacion-conductor` | ❌ | ✅ (asignado) | ❌ | ❌ |
 | `POST /viajes/{id}/cancelacion-operador` | ❌ | ❌ | ✅ | ✅ |
+| `GET /operador/viajes` | ❌ | ❌ | ✅ | ✅ |
 
 El rol nunca alcanza por sí solo: la pertenencia al viaje se verifica contra el identificador
 del actor autenticado, nunca contra un dato del cuerpo o de la URL.

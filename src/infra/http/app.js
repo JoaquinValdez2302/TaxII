@@ -9,6 +9,7 @@ import { crearRutasConductores } from './rutas/conductores.js';
 import { crearRutasAdministracion } from './rutas/admin.js';
 import { crearRutasDespacho } from './rutas/despacho.js';
 import { crearRutasIdentidad } from './rutas/identidad.js';
+import { crearRutasOperador } from './rutas/operador.js';
 import { crearRutasSalud } from './rutas/salud.js';
 import { crearRutasUbicacion } from './rutas/ubicacion.js';
 import { crearRutasViajes } from './rutas/viajes.js';
@@ -106,6 +107,14 @@ export function crearApp({
     '/admin',
     crearRutasAdministracion({
       casos: casosConductores,
+      autenticar,
+    }),
+  );
+
+  app.use(
+    '/operador',
+    crearRutasOperador({
+      casosViajes,
       autenticar,
     }),
   );

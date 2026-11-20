@@ -226,6 +226,53 @@ export function crearRepositorioViajesPg(pool) {
       return rows.map(mapearViaje);
     },
 
+    /**
+     * Panel de operación (GET /operador/viajes). Dos consultas sobre el esquema `viajes`:
+     * la página y el total. No se usa `count(*) OVER ()` para que un desplazamiento más
+     * allá del final siga informando el total real, no cero.
+     *
+     * `$1` nulo significa «sin filtro de estado» (`todos`). `clienteUsuarioId` incluye al
+     * pasajero principal y a los acompañantes de `viajes.pasajeros`, igual que
+     * `listarPorCliente`. El orden `creado_en DESC, id DESC` es el del índice
+     * `viajes_operacion_cola_idx` y da un desempate estable al cursor-desplazamiento.
+     * Sólo se lee `viajes.*`; ningún otro esquema participa.
+     */
+    async listarOperacion({
+      estados = null, conductorUsuarioId = null, clienteUsuarioId = null,
+      limite, desplazamiento,
+    }) {
+      const filtros = [estados, conductorUsuarioId, clienteUsuarioId];
+      const [pagina, conteo] = await Promise.all([
+        pool.query(
+          `SELECT ${VIAJE}
+             FROM viajes.viajes v
+            WHERE ($1::text[] IS NULL OR v.estado = ANY($1::text[]))
+              AND ($2::uuid IS NULL OR v.conductor_usuario_id = $2)
+              AND ($3::uuid IS NULL OR v.cliente_usuario_id = $3 OR EXISTS (
+                    SELECT 1 FROM viajes.pasajeros p
+                     WHERE p.viaje_id = v.id AND p.cliente_usuario_id = $3))
+            ORDER BY v.creado_en DESC, v.id DESC
+            LIMIT $4 OFFSET $5`,
+          [...filtros, limite, desplazamiento],
+        ),
+        pool.query(
+          `SELECT count(*)::integer AS total
+             FROM viajes.viajes v
+            WHERE ($1::text[] IS NULL OR v.estado = ANY($1::text[]))
+              AND ($2::uuid IS NULL OR v.conductor_usuario_id = $2)
+              AND ($3::uuid IS NULL OR v.cliente_usuario_id = $3 OR EXISTS (
+                    SELECT 1 FROM viajes.pasajeros p
+                     WHERE p.viaje_id = v.id AND p.cliente_usuario_id = $3))`,
+          filtros,
+        ),
+      ]);
+
+      return {
+        viajes: pagina.rows.map(mapearViaje),
+        total: conteo.rows[0]?.total ?? 0,
+      };
+    },
+
     async listarPasajerosActivos({ viajeId }) {
       const { rows } = await pool.query(
         `SELECT ${PASAJERO} FROM viajes.pasajeros

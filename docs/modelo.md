@@ -381,6 +381,12 @@ El historial (`viajes.transiciones`) es de sólo inserción: nunca se actualiza 
 Cada fila lleva una `secuencia` monótona por viaje, que además es el identificador de los
 eventos SSE y lo que permite recuperar por `Last-Event-ID`.
 
+El panel de operación (`GET /operador/viajes`) es un modelo de lectura de M6: pagina, cuenta y
+ordena dentro de su propio esquema (`viajes.viajes` y sus acompañantes en `viajes.pasajeros`),
+con índices propios, y no consulta `despacho` ni ningún otro esquema. Ordena por
+`creadoEn DESC` con `id` como desempate estable; el filtro por cliente incluye al pasajero
+principal y a los acompañantes, y el estado por omisión agrupa los tres estados activos.
+
 ## Estados
 
 ### Usuario

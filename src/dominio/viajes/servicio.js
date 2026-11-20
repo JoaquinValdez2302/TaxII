@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
-  ErrorDeAutorizacion, ErrorDeConflicto, ErrorNoEncontrado,
+  ErrorDeAutorizacion, ErrorDeConflicto, ErrorDeValidacion, ErrorNoEncontrado,
 } from '../errores.js';
 import { ROLES } from '../identidad/Usuario.js';
+import { desplazamientoDeCursor, limiteDePagina } from '../paginacion.js';
 import {
-  PasajeroViaje, TRANSICIONES, TransicionViaje, Viaje,
+  ESTADOS_VIAJE_ACTIVOS, PasajeroViaje, TRANSICIONES, TransicionViaje, Viaje,
 } from './modelos.js';
 import {
   codigoVerificacionValido, distanciaRecorrida, duracionRecorrida,
@@ -13,6 +14,29 @@ import {
 } from './valores.js';
 
 const LIMITE_HISTORIAL = 20;
+
+/**
+ * Filtros del panel de operación (`GET /operador/viajes`). `activo` agrupa los tres estados
+ * no terminales; `todos` no filtra por estado (se representa con `null`).
+ */
+const ESTADOS_DE_OPERACION = Object.freeze({
+  activo: ESTADOS_VIAJE_ACTIVOS,
+  finalizado: Object.freeze(['finalizado']),
+  cancelado: Object.freeze(['cancelado']),
+  todos: null,
+});
+
+function estadoDeOperacion(valor) {
+  if (typeof valor !== 'string' || !Object.hasOwn(ESTADOS_DE_OPERACION, valor)) {
+    throw new ErrorDeValidacion('DATOS_INVALIDOS', 'Los datos no son válidos.', [
+      {
+        campo: 'estado',
+        mensaje: 'Debe ser activo, finalizado, cancelado o todos.',
+      },
+    ]);
+  }
+  return ESTADOS_DE_OPERACION[valor];
+}
 
 function conflicto(codigo, mensaje) {
   throw new ErrorDeConflicto(codigo, mensaje);
@@ -782,6 +806,46 @@ export function crearCasosViajes({
     /** Puerto de lectura para M2: historial de viajes del cliente (RF-2.5). */
     async listarHistorialCliente({ clienteUsuarioId, limite = LIMITE_HISTORIAL, desplazamiento = 0 }) {
       return repositorio.listarPorCliente({ clienteUsuarioId, limite, desplazamiento });
+    },
+
+    /**
+     * Panel de operación (GET /operador/viajes). Sólo operadores y administradores, y la
+     * regla vive acá además del router: el rol nunca se delega al frontend. M6 pagina,
+     * cuenta y ordena dentro de su propio esquema; no consulta `despacho` ni ningún otro.
+     *
+     * El orden es `creadoEn DESC` con `id DESC` como desempate estable, de modo que un
+     * desplazamiento no repita ni salte filas. `total` cuenta todos los viajes que cumplen
+     * el filtro, no sólo la página, y `siguienteCursor` es el desplazamiento siguiente en
+     * texto. Los ítems son la vista pública del viaje: no se arma una segunda proyección ni
+     * se expone el hash del código de inicio (RF-6.4).
+     *
+     * `clienteUsuarioId` incluye al pasajero principal y a los acompañantes activos o
+     * históricos, igual que el historial del cliente.
+     */
+    async listarViajesOperacion({
+      actor, estado = 'activo', conductorUsuarioId, clienteUsuarioId, limite, cursor,
+    }) {
+      exigirPersonal(actor);
+      const estados = estadoDeOperacion(estado);
+      const limiteNumerico = limiteDePagina(limite);
+      const desplazamiento = desplazamientoDeCursor(cursor);
+
+      const { viajes, total } = await repositorio.listarOperacion({
+        estados,
+        conductorUsuarioId: conductorUsuarioId ?? null,
+        clienteUsuarioId: clienteUsuarioId ?? null,
+        limite: limiteNumerico,
+        desplazamiento,
+      });
+
+      return {
+        viajes: viajes.map((viaje) => viaje.aPublico()),
+        siguienteCursor:
+          desplazamiento + limiteNumerico < total
+            ? String(desplazamiento + limiteNumerico)
+            : null,
+        total,
+      };
     },
   };
 }

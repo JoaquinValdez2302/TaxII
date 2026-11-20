@@ -4,7 +4,8 @@ import {
 } from '../errores.js';
 import { ROLES, ESTADOS_USUARIO } from '../identidad/Usuario.js';
 import { Conductor, Vehiculo, Documento, CalificacionCliente } from './modelos.js';
-import { documentoVigente, desplazamientoDeCursor, fechaISO, limiteDePagina, telefonoConductor, texto, validarPuntaje, validarVehiculo } from './valores.js';
+import { desplazamientoDeCursor, limiteDePagina } from '../paginacion.js';
+import { documentoVigente, fechaISO, telefonoConductor, texto, validarPuntaje, validarVehiculo } from './valores.js';
 
 function exigirConductor(actor) {
   if (actor.rol !== ROLES.CHOFER) {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores y ubicación
-  version: 0.6.0
+  version: 0.7.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -11,7 +11,8 @@ info:
     La búsqueda de conductores cercanos es una operación interna de M5; por HTTP sólo la
     consultan operadores y administradores (privacidad RF-4.7). Los listados
     `GET /admin/conductores` y `GET /admin/vehiculos` componen identidad de M1 y datos de
-    M3 exclusivamente por puertos, sin JOIN entre esquemas.
+    M3 exclusivamente por puertos, sin JOIN entre esquemas. `GET /operador/viajes` lee el
+    esquema `viajes` de M6 y no consulta `despacho` ni ningún otro esquema.
   license:
     name: Uso académico
     url: https://example.org/licencia-academica
@@ -37,6 +38,8 @@ tags:
     description: Solicitudes de viaje, candidatos, ofertas con vencimiento y asignación única (M5).
   - name: Viajes
     description: Ciclo de vida del viaje, verificación de inicio, cancelaciones e historial (M6).
+  - name: Operación
+    description: Panel de operación de viajes para operadores y administradores (M6).
 components:
   securitySchemes:
     bearerAuth:
@@ -135,6 +138,46 @@ components:
       description: Cantidad de vehículos por página. Fuera del rango responde LIMITE_INVALIDO.
       schema: {type: integer, minimum: 1, maximum: 100, default: 20}
     CursorVehiculos:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+        `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+      schema: {type: string, pattern: '^[0-9]+$'}
+    EstadoViajeOperacion:
+      name: estado
+      in: query
+      required: false
+      description: |
+        Filtro por estado del panel de operación. Por defecto `activo`, que agrupa
+        `asignado`, `arribado` y `en_curso`. `finalizado` y `cancelado` filtran un único
+        estado; `todos` no filtra por estado.
+      schema:
+        type: string
+        enum: [activo, finalizado, cancelado, todos]
+        default: activo
+    ConductorUsuarioIdOperacion:
+      name: conductorUsuarioId
+      in: query
+      required: false
+      description: Filtra por el usuario conductor asignado al viaje.
+      schema: {type: string, format: uuid}
+    ClienteUsuarioIdOperacion:
+      name: clienteUsuarioId
+      in: query
+      required: false
+      description: |
+        Filtra por el usuario cliente: incluye al pasajero principal del viaje y a los
+        acompañantes registrados en `viajes.pasajeros`, igual que `GET /clientes/me/viajes`.
+      schema: {type: string, format: uuid}
+    LimiteViajesOperacion:
+      name: limite
+      in: query
+      required: false
+      description: Cantidad de viajes por página. Fuera del rango responde LIMITE_INVALIDO.
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    CursorViajesOperacion:
       name: cursor
       in: query
       required: false
@@ -1139,6 +1182,23 @@ components:
             - {type: 'null'}
         creadoEn: {type: string, format: date-time}
         actualizadoEn: {type: string, format: date-time}
+    ListaViajesOperacion:
+      type: object
+      description: >-
+        Página del panel de operación. Cada ítem es la misma vista pública que devuelve
+        `GET /viajes/{viajeId}`: no se arma una segunda proyección ni se incluye el hash del
+        código de inicio.
+      required: [viajes, siguienteCursor, total]
+      properties:
+        viajes:
+          type: array
+          items: {$ref: '#/components/schemas/Viaje'}
+        siguienteCursor:
+          type: [string, 'null']
+        total:
+          type: integer
+          minimum: 0
+          description: Total de viajes que cumplen los filtros, no sólo la página.
     PrecioPasajero:
       type: object
       description: >-
@@ -1447,6 +1507,9 @@ components:
     Viaje200:
       description: Estado actual del viaje
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaViaje'}}}
+    ViajesOperacion200:
+      description: Página del panel de operación
+      content: {application/json: {schema: {$ref: '#/components/schemas/ListaViajesOperacion'}}}
     ViajeActivo200:
       description: Viaje activo del actor, o null si no tiene ninguno
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaViajeActivo'}}}
@@ -2510,6 +2573,36 @@ paths:
         - $ref: '#/components/parameters/CursorVehiculos'
       responses:
         '200': {$ref: '#/components/responses/VehiculosAdministracion200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /operador/viajes:
+    get:
+      operationId: listarViajesOperacion
+      tags: [Operación]
+      summary: Panel de operación de viajes
+      description: |
+        Sólo roles `operador` y `administrador`. Devuelve los viajes del esquema `viajes`
+        ordenados por `creadoEn DESC`, con `id DESC` como desempate estable. Por defecto
+        `estado=activo` (`asignado`, `arribado`, `en_curso`); `finalizado` y `cancelado`
+        filtran un único estado y `todos` no filtra por estado.
+
+        Cada ítem es la vista pública del viaje (`Viaje.aPublico()`), la misma que devuelve
+        `GET /viajes/{viajeId}`: el hash del código de inicio nunca aparece y no se incluyen
+        emails, teléfonos ni nombres de las partes. `clienteUsuarioId` filtra por el pasajero
+        principal o por un acompañante de `viajes.pasajeros`. `total` cuenta todos los viajes
+        que cumplen los filtros, no sólo la página. La paginación usa un cursor de texto que
+        representa un desplazamiento; un cursor mal formado responde `CURSOR_INVALIDO`.
+        Endpoint de sólo lectura: no crea recursos y no usa `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/EstadoViajeOperacion'
+        - $ref: '#/components/parameters/ConductorUsuarioIdOperacion'
+        - $ref: '#/components/parameters/ClienteUsuarioIdOperacion'
+        - $ref: '#/components/parameters/LimiteViajesOperacion'
+        - $ref: '#/components/parameters/CursorViajesOperacion'
+      responses:
+        '200': {$ref: '#/components/responses/ViajesOperacion200'}
         '400': {$ref: '#/components/responses/Error400'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
