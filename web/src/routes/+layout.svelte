@@ -1,24 +1,11 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
-  import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
+  import { QueryClientProvider } from '@tanstack/svelte-query';
   import { inicializarSesion, sesion } from '$lib/auth/sesion.svelte.js';
+  import { clienteConsultas } from '$lib/query/cliente.js';
 
   let { children } = $props();
-
-  const clienteConsultas = new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: 30_000,
-        gcTime: 5 * 60_000,
-        retry: 1,
-        refetchOnWindowFocus: false
-      },
-      mutations: {
-        retry: 0
-      }
-    }
-  });
 
   onMount(() => {
     void inicializarSesion();

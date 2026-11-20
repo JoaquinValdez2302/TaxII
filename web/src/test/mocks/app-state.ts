@@ -9,5 +9,10 @@ export const page = {
   state: {}
 };
 
+/** Cambia la URL antes de renderizar un componente en tests. */
+export function establecerUrlDePrueba(url: string): void {
+  page.url = new URL(url, 'http://localhost');
+}
+
 export const navigating = null;
 export const updated = { current: false, check: async () => false };

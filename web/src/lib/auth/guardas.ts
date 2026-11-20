@@ -1,5 +1,7 @@
 import { goto } from '$app/navigation';
+import { esErrorApi } from '$lib/api/errores.js';
 import type { Rol } from '$lib/api/tipos.js';
+import { rolDeRuta, rutaInicioPorRol } from './rutas.js';
 import { sesion } from './sesion.svelte.js';
 
 const ETIQUETAS_ROL: Record<Rol, string> = {
@@ -20,36 +22,75 @@ export function tieneRol(...roles: Rol[]): boolean {
   return roles.length === 0 || roles.includes(sesion.usuario.rol);
 }
 
-export interface ResultadoGuardia {
-  permitido: boolean;
-  redirigirA?: string;
+export function rutaLoginConDestino(rutaActual: string): string {
+  return `/login?redirigir=${encodeURIComponent(rutaActual || '/')}`;
 }
 
+export interface EstadoAccesoApp {
+  inicializada: boolean;
+  autenticado: boolean;
+  rol: Rol | null;
+  rutaActual: string;
+}
+
+export type AccionAccesoApp =
+  | { tipo: 'esperar' }
+  | { tipo: 'login'; redirigir: string }
+  | { tipo: 'redirigir'; ruta: string }
+  | { tipo: 'permitido' };
+
 /**
- * Evalúa si el usuario actual puede entrar a una ruta.
- * Es UX: la autorización real la hace siempre el backend.
+ * Decide qué hacer al entrar al área autenticada.
+ * Es UX: la autorización real la valida siempre el backend.
  */
-export function evaluarGuardia(roles?: Rol[]): ResultadoGuardia {
-  if (!sesion.inicializada) {
-    return { permitido: false };
+export function evaluarAccesoApp(estado: EstadoAccesoApp): AccionAccesoApp {
+  if (!estado.inicializada) {
+    return { tipo: 'esperar' };
   }
-  if (!sesion.estaAutenticado) {
-    return { permitido: false, redirigirA: '/login' };
+
+  if (!estado.autenticado || !estado.rol) {
+    return { tipo: 'login', redirigir: rutaLoginConDestino(estado.rutaActual) };
   }
-  if (roles && roles.length > 0 && !tieneRol(...roles)) {
-    return { permitido: false, redirigirA: '/' };
+
+  const rolRequerido = rolDeRuta(estado.rutaActual);
+  if (rolRequerido && rolRequerido !== estado.rol) {
+    return { tipo: 'redirigir', ruta: rutaInicioPorRol(estado.rol) };
   }
-  return { permitido: true };
+
+  return { tipo: 'permitido' };
+}
+
+export function esErrorNoAutenticado(error: unknown): boolean {
+  return esErrorApi(error) && error.estado === 401;
 }
 
 /** Aplica una guardia de rol y redirige si corresponde. */
 export async function aplicarGuardia(roles?: Rol[]): Promise<boolean> {
-  const resultado = evaluarGuardia(roles);
-  if (resultado.permitido) {
-    return true;
+  if (!sesion.inicializada) {
+    return false;
   }
-  if (resultado.redirigirA) {
-    await goto(resultado.redirigirA);
+
+  const resultado = evaluarAccesoApp({
+    inicializada: sesion.inicializada,
+    autenticado: sesion.estaAutenticado,
+    rol: sesion.usuario?.rol ?? null,
+    rutaActual: typeof window !== 'undefined' ? window.location.pathname : '/'
+  });
+
+  if (resultado.tipo === 'login') {
+    await goto(resultado.redirigir);
+    return false;
   }
-  return false;
+
+  if (resultado.tipo === 'redirigir') {
+    await goto(resultado.ruta);
+    return false;
+  }
+
+  if (roles && roles.length > 0 && !tieneRol(...roles)) {
+    await goto(sesion.usuario ? rutaInicioPorRol(sesion.usuario.rol) : '/login');
+    return false;
+  }
+
+  return resultado.tipo === 'permitido';
 }

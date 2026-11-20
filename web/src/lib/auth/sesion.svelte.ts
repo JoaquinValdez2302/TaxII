@@ -1,5 +1,6 @@
 import { solicitar, solicitarSinContenido } from '$lib/api/http.js';
 import type { CredencialesInicioSesion, Sesion, Usuario } from '$lib/api/tipos.js';
+import { clienteConsultas } from '$lib/query/cliente.js';
 import { renovarSesion } from './refresco.js';
 import { establecerTokens, hayTokenRefresco, limpiarTokens } from './tokens.js';
 
@@ -53,6 +54,8 @@ export async function iniciarSesion(credenciales: CredencialesInicioSesion): Pro
     permitirRefresco: false
   });
 
+  // Nunca reutilizar datos de una sesión anterior en la misma pestaña.
+  clienteConsultas.clear();
   establecerTokens(respuesta.tokens);
   usuario = respuesta.usuario;
   inicializada = true;
@@ -73,9 +76,24 @@ export async function cerrarSesion(): Promise<void> {
   } catch {
     // La sesión local se limpia igualmente.
   } finally {
-    limpiarTokens();
-    usuario = null;
+    limpiarSesion();
   }
+}
+
+/** Reconcilia el usuario con la respuesta autoritativa de `/auth/me`. */
+export function actualizarUsuario(nuevoUsuario: Usuario): void {
+  usuario = nuevoUsuario;
+}
+
+/**
+ * Limpia tokens, usuario reactivo y toda la caché de consultas.
+ * No toca `inicializada` para que el layout raíz no vuelva a mostrar la
+ * pantalla de restauración después de un logout.
+ */
+export function limpiarSesion(): void {
+  limpiarTokens();
+  usuario = null;
+  clienteConsultas.clear();
 }
 
 /** Sólo para tests: reinicia el estado reactivo del módulo. */
@@ -83,5 +101,5 @@ export function reiniciarSesionParaPruebas(): void {
   usuario = null;
   inicializada = false;
   inicializacionEnCurso = null;
-  limpiarTokens();
+  limpiarSesion();
 }

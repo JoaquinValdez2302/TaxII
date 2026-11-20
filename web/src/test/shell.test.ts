@@ -1,0 +1,61 @@
+import { within } from '@testing-library/dom';
+import { render, screen } from '@testing-library/svelte';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Rol, Usuario } from '$lib/api/tipos.js';
+import { establecerUrlDePrueba } from './mocks/app-state.js';
+import ShellHarness from './ShellHarness.svelte';
+
+function usuarioConRol(rol: Rol): Usuario {
+  return {
+    id: `usuario-${rol}`,
+    email: `${rol}@ejemplo.com`,
+    nombre: `Persona ${rol}`,
+    rol,
+    estado: 'activo',
+    creadoEn: '2026-01-01T00:00:00.000Z'
+  };
+}
+
+describe('shell autenticado', () => {
+  beforeEach(() => {
+    establecerUrlDePrueba('/pasajero');
+  });
+
+  it('muestra la navegación del pasajero', () => {
+    render(ShellHarness, { props: { usuario: usuarioConRol('pasajero') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    expect(within(nav).getByText('Inicio')).toBeInTheDocument();
+    expect(within(nav).getByText('Pedir viaje')).toBeInTheDocument();
+    expect(within(nav).getByText('Historial')).toBeInTheDocument();
+    expect(within(nav).getByText('Perfil')).toBeInTheDocument();
+    expect(within(nav).getByText('Inicio').closest('a')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('muestra la navegación del chofer', () => {
+    establecerUrlDePrueba('/chofer');
+    render(ShellHarness, { props: { usuario: usuarioConRol('chofer') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    expect(within(nav).getByText('Inicio')).toBeInTheDocument();
+    expect(within(nav).getByText('Ofertas')).toBeInTheDocument();
+    expect(within(nav).getByText('Viaje activo')).toBeInTheDocument();
+    expect(within(nav).getByText('Vehículos')).toBeInTheDocument();
+  });
+
+  it('muestra la navegación del administrador', () => {
+    establecerUrlDePrueba('/admin');
+    render(ShellHarness, { props: { usuario: usuarioConRol('administrador') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    expect(within(nav).getByText('Conductores')).toBeInTheDocument();
+    expect(within(nav).getByText('Usuarios')).toBeInTheDocument();
+  });
+
+  it('muestra el nombre y el rol del usuario', () => {
+    render(ShellHarness, { props: { usuario: usuarioConRol('operador') } });
+
+    expect(screen.getAllByText('Persona operador').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Operador').length).toBeGreaterThan(0);
+  });
+});

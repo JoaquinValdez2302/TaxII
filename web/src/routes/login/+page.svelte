@@ -17,6 +17,7 @@
   import { Label } from '$lib/components/ui/label/index.js';
   import { esErrorApi } from '$lib/api/errores.js';
   import { iniciarSesion, sesion } from '$lib/auth/sesion.svelte.js';
+  import { destinoPostLogin } from '$lib/auth/rutas.js';
 
   const esquema = z.object({
     email: z
@@ -38,11 +39,11 @@
   let referenciaError = $state('');
   let cargando = $state(false);
 
-  const destino = $derived(destinoSeguro(page.url.searchParams.get('redirigir')));
-
   onMount(() => {
-    if (sesion.estaAutenticado) {
-      void goto(destino, { replaceState: true });
+    if (sesion.usuario) {
+      void goto(destinoPostLogin(sesion.usuario.rol, page.url.searchParams.get('redirigir')), {
+        replaceState: true
+      });
     }
   });
 
@@ -64,8 +65,10 @@
 
     cargando = true;
     try {
-      await iniciarSesion(validacion.data);
-      await goto(destino, { replaceState: true });
+      const usuario = await iniciarSesion(validacion.data);
+      await goto(destinoPostLogin(usuario.rol, page.url.searchParams.get('redirigir')), {
+        replaceState: true
+      });
     } catch (error) {
       if (esErrorApi(error)) {
         const porCampo = error.erroresDeCampo();
@@ -102,13 +105,6 @@
       }
     }
     return resultado;
-  }
-
-  function destinoSeguro(valor: string | null): string {
-    if (!valor || !valor.startsWith('/') || valor.startsWith('//')) {
-      return '/';
-    }
-    return valor;
   }
 </script>
 

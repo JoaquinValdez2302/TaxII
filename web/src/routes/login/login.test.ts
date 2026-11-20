@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Rol } from '$lib/api/tipos.js';
 
 const mocks = vi.hoisted(() => ({
   iniciarSesion: vi.fn()
@@ -17,6 +18,17 @@ vi.mock('$lib/auth/sesion.svelte.js', () => ({
 
 import { goto } from '$app/navigation';
 import LoginPage from './+page.svelte';
+
+function usuarioConRol(rol: Rol) {
+  return {
+    id: `usuario-${rol}`,
+    email: `${rol}@ejemplo.com`,
+    nombre: `Persona ${rol}`,
+    rol,
+    estado: 'activo',
+    creadoEn: '2026-01-01T00:00:00.000Z'
+  };
+}
 
 describe('página de inicio de sesión', () => {
   beforeEach(() => {
@@ -45,23 +57,28 @@ describe('página de inicio de sesión', () => {
     expect(mocks.iniciarSesion).not.toHaveBeenCalled();
   });
 
-  it('envía las credenciales y redirige al inicio', async () => {
+  it.each([
+    ['pasajero', '/pasajero'],
+    ['chofer', '/chofer'],
+    ['operador', '/operador'],
+    ['administrador', '/admin']
+  ] as const)('redirige al inicio propio del rol %s', async (rol, esperado) => {
     const usuario = userEvent.setup();
-    mocks.iniciarSesion.mockResolvedValue({ id: 'uuid', nombre: 'Pasajero' });
+    mocks.iniciarSesion.mockResolvedValue(usuarioConRol(rol));
     render(LoginPage);
 
-    await usuario.type(screen.getByLabelText('Email'), 'pasajero@ejemplo.com');
+    await usuario.type(screen.getByLabelText('Email'), `${rol}@ejemplo.com`);
     await usuario.type(screen.getByLabelText('Contraseña'), 'Secreta123');
     await usuario.click(screen.getByRole('button', { name: /ingresar/i }));
 
     await waitFor(() => {
       expect(mocks.iniciarSesion).toHaveBeenCalledWith({
-        email: 'pasajero@ejemplo.com',
+        email: `${rol}@ejemplo.com`,
         contrasena: 'Secreta123'
       });
     });
     await waitFor(() => {
-      expect(goto).toHaveBeenCalledWith('/', { replaceState: true });
+      expect(goto).toHaveBeenCalledWith(esperado, { replaceState: true });
     });
   });
 });
