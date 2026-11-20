@@ -28,6 +28,10 @@ describe('shell autenticado', () => {
     expect(within(nav).getByText('Inicio')).toBeInTheDocument();
     expect(within(nav).getByText('Pedir viaje')).toBeInTheDocument();
     expect(within(nav).getByText('Historial')).toBeInTheDocument();
+    expect(within(nav).getByText('Historial').closest('a')).toHaveAttribute(
+      'href',
+      '/pasajero/historial'
+    );
     expect(within(nav).getByText('Perfil')).toBeInTheDocument();
     expect(within(nav).getByText('Perfil').closest('a')).toHaveAttribute(
       'href',

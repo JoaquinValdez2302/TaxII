@@ -1,8 +1,18 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { servidor } from '../../../test/servidor.js';
-import { crearDireccionFrecuente, guardarPerfilCliente } from './api.js';
-import type { DireccionFrecuente, PerfilCliente, RespuestaPerfilCliente } from './tipos.js';
+import {
+  calificarConductor,
+  crearDireccionFrecuente,
+  guardarPerfilCliente,
+  listarCalificacionesCliente
+} from './api.js';
+import type {
+  CalificacionConductor,
+  DireccionFrecuente,
+  PerfilCliente,
+  RespuestaPerfilCliente
+} from './tipos.js';
 
 const USUARIO = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -74,5 +84,41 @@ describe('API de clientes e idempotencia', () => {
 
     expect(claveRecibida).toBe('clave-direccion-1');
     expect(direccion).toEqual(DIRECCION);
+  });
+
+  it('lista las calificaciones del cliente', async () => {
+    servidor.use(
+      http.get('*/api/clientes/me/calificaciones', () => HttpResponse.json({ calificaciones: [] }))
+    );
+
+    await expect(listarCalificacionesCliente()).resolves.toEqual([]);
+  });
+
+  it('envía Idempotency-Key al calificar a un conductor', async () => {
+    let claveRecibida: string | null = null;
+    const calificacion: CalificacionConductor = {
+      id: '00000000-0000-4000-8000-000000000300',
+      clienteId: PERFIL.id,
+      viajeId: '00000000-0000-4000-8000-000000000201',
+      conductorId: '00000000-0000-4000-8000-000000000002',
+      puntaje: 5,
+      comentario: 'Excelente',
+      creadoEn: '2026-01-01T12:00:00.000Z'
+    };
+
+    servidor.use(
+      http.post('*/api/clientes/me/calificaciones', ({ request }) => {
+        claveRecibida = request.headers.get('Idempotency-Key');
+        return HttpResponse.json({ calificacion }, { status: 201 });
+      })
+    );
+
+    const resultado = await calificarConductor(
+      { viajeId: calificacion.viajeId, puntaje: 5, comentario: 'Excelente' },
+      'clave-calificacion-1'
+    );
+
+    expect(claveRecibida).toBe('clave-calificacion-1');
+    expect(resultado).toEqual(calificacion);
   });
 });

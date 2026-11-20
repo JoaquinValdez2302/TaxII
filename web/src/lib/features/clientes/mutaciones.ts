@@ -3,17 +3,21 @@ import { actualizarUsuario } from '$lib/auth/sesion.svelte.js';
 import {
   actualizarDireccionFrecuente,
   actualizarPreferenciasCliente,
+  calificarConductor,
   crearDireccionFrecuente,
   eliminarDireccionFrecuente,
   guardarPerfilCliente
 } from './api.js';
 import {
+  CLAVE_CALIFICACIONES_CLIENTE,
   CLAVE_DIRECCIONES,
   CLAVE_ESTADO_CUENTA,
   CLAVE_PERFIL_CLIENTE,
   CLAVE_PREFERENCIAS
 } from './queries.js';
 import type {
+  CalificacionConductor,
+  DatosCalificacionCrear,
   DatosDireccionActualizar,
   DatosDireccionCrear,
   DatosPerfilCliente,
@@ -34,6 +38,11 @@ interface VariablesCrearDireccion {
 interface VariablesActualizarDireccion {
   id: string;
   datos: DatosDireccionActualizar;
+}
+
+interface VariablesCalificacion {
+  datos: DatosCalificacionCrear;
+  claveIdempotencia: string;
 }
 
 function actualizarLista(
@@ -118,6 +127,25 @@ export function usarMutacionPreferenciasCliente() {
       // Mantiene la caché fresca sin disparar un refetch inmediato.
       void cliente.invalidateQueries({
         queryKey: CLAVE_PREFERENCIAS,
+        refetchType: 'none'
+      });
+    }
+  }));
+}
+
+export function usarMutacionCalificarConductor() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ datos, claveIdempotencia }: VariablesCalificacion) =>
+      calificarConductor(datos, claveIdempotencia),
+    onSuccess: (calificacion) => {
+      cliente.setQueryData<CalificacionConductor[]>(CLAVE_CALIFICACIONES_CLIENTE, (actuales) => [
+        ...(actuales ?? []),
+        calificacion
+      ]);
+      void cliente.invalidateQueries({
+        queryKey: CLAVE_CALIFICACIONES_CLIENTE,
         refetchType: 'none'
       });
     }

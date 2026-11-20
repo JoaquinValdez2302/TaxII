@@ -45,7 +45,7 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
       return [
         { etiqueta: 'Inicio', icono: LayoutDashboard, ruta: '/pasajero' },
         { etiqueta: 'Pedir viaje', icono: CirclePlus, proximamente: true },
-        { etiqueta: 'Historial', icono: Clock, proximamente: true },
+        { etiqueta: 'Historial', icono: Clock, ruta: '/pasajero/historial' },
         { etiqueta: 'Perfil', icono: User, ruta: '/pasajero/perfil' }
       ];
     case 'chofer':

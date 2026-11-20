@@ -1,10 +1,13 @@
 import type {
+  CalificacionConductor,
+  DatosCalificacionCrear,
   DatosDireccionActualizar,
   DatosDireccionCrear,
   DatosPerfilCliente,
   DatosPreferenciasActualizar,
   DireccionFrecuente,
   EstadoCuentaCliente,
+  HistorialViajesRespuesta,
   PreferenciasCliente,
   RespuestaPerfilCliente
 } from './tipos.js';
@@ -95,4 +98,43 @@ export async function actualizarPreferenciasCliente(
     cuerpo: datos
   });
   return respuesta.preferencias;
+}
+
+interface RespuestaCalificacion {
+  calificacion: CalificacionConductor;
+}
+
+interface RespuestaCalificaciones {
+  calificaciones: CalificacionConductor[];
+}
+
+export async function listarHistorialViajes({
+  limite = 20,
+  cursor
+}: { limite?: number; cursor?: string | null } = {}): Promise<HistorialViajesRespuesta> {
+  const parametros = new URLSearchParams({ limite: String(limite) });
+  if (cursor !== undefined && cursor !== null) {
+    parametros.set('cursor', cursor);
+  }
+  return solicitar<HistorialViajesRespuesta>(`/clientes/me/viajes?${parametros.toString()}`);
+}
+
+export async function listarCalificacionesCliente(limite = 50): Promise<CalificacionConductor[]> {
+  const parametros = new URLSearchParams({ limite: String(limite) });
+  const respuesta = await solicitar<RespuestaCalificaciones>(
+    `/clientes/me/calificaciones?${parametros.toString()}`
+  );
+  return respuesta.calificaciones;
+}
+
+export async function calificarConductor(
+  datos: DatosCalificacionCrear,
+  claveIdempotencia: string
+): Promise<CalificacionConductor> {
+  const respuesta = await solicitar<RespuestaCalificacion>('/clientes/me/calificaciones', {
+    method: 'POST',
+    cuerpo: datos,
+    idempotencyKey: claveIdempotencia
+  });
+  return respuesta.calificacion;
 }

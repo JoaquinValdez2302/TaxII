@@ -13,3 +13,34 @@ export type DatosPreferenciasActualizar = components['schemas']['PreferenciasAct
 export type DireccionTipo = DireccionFrecuente['tipo'];
 export type TipoVehiculo = PreferenciasCliente['tipoVehiculo'];
 export type CanalComunicacion = PreferenciasCliente['canalComunicacion'];
+
+export type PuntoDespacho = components['schemas']['PuntoDespacho'];
+export type EstimacionViaje = components['schemas']['EstimacionViaje'];
+export type RecorridoViaje = components['schemas']['RecorridoViaje'];
+export type EstadoViaje = 'asignado' | 'arribado' | 'en_curso' | 'finalizado' | 'cancelado';
+
+/**
+ * El backend devuelve más campos que el `ViajeResumen` del OpenAPI. Se refleja
+ * la forma real de `servicioViajes.aVistaDeViaje`.
+ */
+export type ViajeHistorial = Omit<
+  components['schemas']['ViajeResumen'],
+  'estado' | 'finalizadoEn'
+> & {
+  estado: EstadoViaje;
+  origen: PuntoDespacho;
+  destino: PuntoDespacho;
+  estimacion: EstimacionViaje;
+  recorrido: RecorridoViaje | null;
+  capacidadPasajeros: number;
+  creadoEn: string;
+  finalizadoEn: string | null;
+};
+
+export type HistorialViajesRespuesta = {
+  viajes: ViajeHistorial[];
+  siguienteCursor: string | null;
+};
+
+export type CalificacionConductor = components['schemas']['CalificacionConductor'];
+export type DatosCalificacionCrear = components['schemas']['CalificacionCrear'];

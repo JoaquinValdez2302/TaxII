@@ -114,6 +114,20 @@ export const esquemaPreferencias = z
     detalleAccesibilidad: datos.requiereAccesibilidad ? datos.detalleAccesibilidad : null
   }));
 
+export const esquemaCalificacion = z.object({
+  viajeId: z.string().uuid('El identificador del viaje no es válido.'),
+  puntaje: z
+    .number()
+    .int('El puntaje debe ser un número entero.')
+    .min(1, 'Elegí al menos una estrella.')
+    .max(5, 'El puntaje máximo es 5.'),
+  comentario: z
+    .string()
+    .trim()
+    .max(500, 'El comentario no puede superar los 500 caracteres.')
+    .transform((valor) => (valor === '' ? undefined : valor))
+});
+
 export function erroresDeZod(error: z.ZodError): Record<string, string> {
   const resultado: Record<string, string> = {};
   for (const problema of error.issues) {
