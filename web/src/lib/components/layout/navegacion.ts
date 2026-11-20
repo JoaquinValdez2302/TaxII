@@ -3,6 +3,7 @@ import {
   CirclePlus,
   ClipboardList,
   Clock,
+  FileText,
   LayoutDashboard,
   Route,
   ShieldCheck,
@@ -54,8 +55,9 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
         { etiqueta: 'Ofertas', icono: ClipboardList, proximamente: true },
         { etiqueta: 'Viaje activo', icono: Route, proximamente: true },
         { etiqueta: 'Historial', icono: Clock, proximamente: true },
-        { etiqueta: 'Vehículos', icono: CarFront, proximamente: true },
-        { etiqueta: 'Perfil', icono: User, proximamente: true }
+        { etiqueta: 'Vehículos', icono: CarFront, ruta: '/chofer/vehiculos' },
+        { etiqueta: 'Documentos', icono: FileText, ruta: '/chofer/documentos' },
+        { etiqueta: 'Perfil', icono: User, ruta: '/chofer/perfil' }
       ];
     case 'operador':
       return [{ etiqueta: 'Viajes', icono: Route, ruta: '/operador' }];
