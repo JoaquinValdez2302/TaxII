@@ -30,6 +30,19 @@ M6 owns the `viajes` schema and provides the `ServicioViajes` port that M2 and M
 
 The system must be runnable on a machine with none of the external technologies installed: `npm ci && npm run dev:memoria` starts it with the in-memory adapters, no `.env`, no Docker and no PostgreSQL. Keep that true — every new repository needs an in-memory adapter alongside its PostgreSQL one, and anything that only works against a real database belongs behind a port. Seeding goes through `sembrarUsuariosEnRepositorio` (the `RepositorioUsuarios` port) so it works in both modes; `src/infra/db/semilla.js` keeps the SQL upsert used by `npm run setup`/`seed`, and the user list has a single source in `src/infra/semilla/usuariosDePrueba.js`. In-memory races are atomic only because Node is single-threaded, which is a weaker guarantee than the engine's: claims about unique indexes, `FOR UPDATE` or conditional SQL need a `tests/integracion/*-pg.test.js`.
 
+## Agent profiles
+
+Project agents live in `.opencode/agents/`:
+
+- `backend-planner` — read-only planning agent; loads the backend skills and does not edit code.
+- `backend-dev` — implementation agent; can be selected as primary or launched as a subagent.
+- `frontend-orchestrator` — coordinates frontend work and delegates to `frontend-dev`.
+- `frontend-dev` — implements the SvelteKit frontend.
+
+Backend skills live in `.opencode/skills/`: `backend-planning`, `backend-architecture`,
+`backend-postgres`, `backend-concurrency-idempotency`, `backend-security`, `backend-testing` and
+`backend-observability`. Load the relevant skills before planning or coding.
+
 ## Database
 
 - Migrations are auto-discovered from `src/infra/db/migraciones/`, sorted by filename. Add new files as `NNN_nombre.sql`; never edit an already-applied migration because `public.migraciones` records filenames only.
