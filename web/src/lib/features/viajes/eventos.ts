@@ -104,7 +104,7 @@ export function aplicarTransicionAlViaje(viaje: Viaje, entrada: EntradaTimelineV
     case 'conductor_arribo':
       return { ...base, arribadoEn: viaje.arribadoEn ?? entrada.creadoEn };
     case 'codigo_emitido':
-      return { ...base, codigoEmitido: true };
+      return { ...base, codigoEmitido: true, inicioBloqueado: false };
     case 'intento_fallido': {
       const bloqueado = entrada.datos.bloqueado;
       return typeof bloqueado === 'boolean' ? { ...base, inicioBloqueado: bloqueado } : base;
@@ -113,7 +113,8 @@ export function aplicarTransicionAlViaje(viaje: Viaje, entrada: EntradaTimelineV
       return {
         ...base,
         iniciadoEn: viaje.iniciadoEn ?? entrada.creadoEn,
-        codigoEmitido: true
+        codigoEmitido: true,
+        inicioBloqueado: false
       };
     case 'viaje_finalizado': {
       const recorrido = esRecorrido(entrada.datos.recorrido)

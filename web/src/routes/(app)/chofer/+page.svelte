@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
-  import { CarFront, ClipboardList, FileText, MapPin, User } from '@lucide/svelte';
+  import { CarFront, ClipboardList, FileText, MapPin, Route, User } from '@lucide/svelte';
   import { sesion } from '$lib/auth/sesion.svelte.js';
   import ErrorState from '$lib/components/layout/ErrorState.svelte';
   import LoadingState from '$lib/components/layout/LoadingState.svelte';
@@ -153,10 +153,13 @@
               {ETIQUETAS_ESTADO_VIAJE[viaje.estado]}
             </span>. Mientras dure, tu estado operativo queda bloqueado.
           </p>
-          <p class="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
-            La pantalla de gestión del viaje (arribo, inicio con código y finalización) llega en
-            F2-A2. Por ahora no hay un enlace para no dejar una ruta muerta.
-          </p>
+          <a
+            href={`/chofer/viaje/${encodeURIComponent(viaje.id)}`}
+            class="inline-flex min-h-9 items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            <Route class="size-4" aria-hidden="true" />
+            Abrir viaje activo
+          </a>
         {:else}
           <p class="text-muted-foreground">No tenés un viaje activo en este momento.</p>
           <a
@@ -217,13 +220,12 @@
   <Card>
     <CardHeader>
       <CardTitle class="text-lg">Próximos pasos</CardTitle>
-      <CardDescription>La gestión del viaje activo llega en F2-A2.</CardDescription>
+      <CardDescription>Historial y calificaciones llegan en una próxima entrega.</CardDescription>
     </CardHeader>
     <CardContent>
       <ul class="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-        <li>Gestionar el viaje activo: arribo, inicio con código y finalización.</li>
-        <li>Cancelar un viaje como conductor con el motivo correspondiente.</li>
-        <li>Consultar historial y calificaciones.</li>
+        <li>Consultar el historial de viajes del conductor.</li>
+        <li>Revisar calificaciones y métricas de servicio.</li>
       </ul>
     </CardContent>
   </Card>

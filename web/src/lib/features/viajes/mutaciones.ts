@@ -1,11 +1,36 @@
 import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 import { CLAVE_HISTORIAL_VIAJES } from '$lib/features/clientes/queries.js';
-import { cancelarViajeCliente, crearViaje, emitirCodigoVerificacion } from './api.js';
+import {
+  cancelarViajeCliente,
+  cancelarViajeConductor,
+  crearViaje,
+  declararArribo,
+  emitirCodigoVerificacion,
+  finalizarViaje,
+  iniciarViaje
+} from './api.js';
 import { CLAVE_VIAJE, CLAVE_VIAJE_ACTIVO } from './queries.js';
-import type { DatosCancelacionViaje } from './tipos.js';
+import type { DatosCancelacionViaje, DatosFinalizacionViaje, DatosInicioViaje } from './tipos.js';
 
 interface VariablesCodigo {
   viajeId: string;
+  claveIdempotencia: string;
+}
+
+interface VariablesArribo {
+  viajeId: string;
+  claveIdempotencia: string;
+}
+
+interface VariablesInicio {
+  viajeId: string;
+  datos: DatosInicioViaje;
+  claveIdempotencia: string;
+}
+
+interface VariablesFinalizacion {
+  viajeId: string;
+  datos: DatosFinalizacionViaje;
   claveIdempotencia: string;
 }
 
@@ -58,6 +83,60 @@ export function usarMutacionCancelarViajeCliente() {
       cliente.setQueryData(CLAVE_VIAJE_ACTIVO, null);
       void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE_ACTIVO });
       void cliente.invalidateQueries({ queryKey: CLAVE_HISTORIAL_VIAJES });
+    }
+  }));
+}
+
+export function usarMutacionArribo() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ viajeId, claveIdempotencia }: VariablesArribo) =>
+      declararArribo(viajeId, claveIdempotencia),
+    onSuccess: (respuesta) => {
+      cliente.setQueryData(CLAVE_VIAJE(respuesta.viaje.id), respuesta.viaje);
+      cliente.setQueryData(CLAVE_VIAJE_ACTIVO, respuesta.viaje);
+    }
+  }));
+}
+
+export function usarMutacionIniciarViaje() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ viajeId, datos, claveIdempotencia }: VariablesInicio) =>
+      iniciarViaje(viajeId, datos, claveIdempotencia),
+    onSuccess: (respuesta) => {
+      cliente.setQueryData(CLAVE_VIAJE(respuesta.viaje.id), respuesta.viaje);
+      cliente.setQueryData(CLAVE_VIAJE_ACTIVO, respuesta.viaje);
+    }
+  }));
+}
+
+export function usarMutacionFinalizarViaje() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ viajeId, datos, claveIdempotencia }: VariablesFinalizacion) =>
+      finalizarViaje(viajeId, datos, claveIdempotencia),
+    onSuccess: (respuesta) => {
+      cliente.setQueryData(CLAVE_VIAJE(respuesta.viaje.id), respuesta.viaje);
+      cliente.setQueryData(CLAVE_VIAJE_ACTIVO, null);
+      void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE_ACTIVO });
+    }
+  }));
+}
+
+export function usarMutacionCancelarViajeConductor() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ viajeId, datos, claveIdempotencia }: VariablesCancelacion) =>
+      cancelarViajeConductor(viajeId, datos, claveIdempotencia),
+    onSuccess: (respuesta) => {
+      cliente.setQueryData(CLAVE_VIAJE(respuesta.viaje.id), respuesta.viaje);
+      cliente.setQueryData(CLAVE_VIAJE_ACTIVO, null);
+      void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE_ACTIVO });
     }
   }));
 }
