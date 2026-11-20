@@ -496,6 +496,7 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 ### Planificación y enunciados
 
 - [`docs/plan.md`](docs/plan.md) — reconciliación de enunciados, alcance, arquitectura, fases y backlog.
+- [`docs/new_front_endpoints.md`](docs/new_front_endpoints.md) — requisitos de endpoints de listado para admin/operador e historial del chofer.
 - [Enunciado del TP Final](docs/requisitos1.pdf) — requisitos y modalidad de entrega.
 - [Enunciado del TP Integrador](docs/requisitos2.md) — módulos M1 a M9 y entregas incrementales.
 
