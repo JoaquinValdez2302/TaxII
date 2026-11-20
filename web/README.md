@@ -91,3 +91,12 @@ evaluará en una fase posterior. El CI del frontend audita sólo vulnerabilidade
 `sesion.svelte.ts` mantiene el usuario reactivo y `guardas.ts` ofrece helpers para futuros grupos
 de rutas (`/pasajero`, `/chofer`, etc.). Las consultas de cada feature deberán definir sus claves de
 TanStack Query e invalidar después de las mutaciones.
+
+### F1-D1 · Pedido de viaje
+
+`/pasajero/pedir` permite elegir direcciones guardadas o ingresar coordenadas manuales, estimar
+distancia y duración, y crear una solicitud de despacho. El mapa Leaflet/OpenStreetMap queda como
+seguimiento pendiente: se decidió no incorporarlo todavía para no sumar una dependencia y un ciclo
+de carga dinámica sin pruebas específicas. La pantalla ya contempla el fallback completo de
+coordenadas manuales. La espera de asignación consulta el estado cada 2,5 s y se detiene en estados
+terminales.

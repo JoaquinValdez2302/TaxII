@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { CheckCircle2 } from '@lucide/svelte';
   import { sesion } from '$lib/auth/sesion.svelte.js';
   import { etiquetaRol } from '$lib/auth/guardas.js';
@@ -16,9 +17,10 @@
     titulo: string;
     descripcion: string;
     proximos: string[];
+    acciones?: Snippet;
   };
 
-  let { titulo, descripcion, proximos }: Props = $props();
+  let { titulo, descripcion, proximos, acciones }: Props = $props();
 
   const usuario = $derived(sesion.usuario);
 </script>
@@ -30,6 +32,7 @@
 {#if usuario}
   <div class="space-y-6">
     <PageHeader {titulo} {descripcion}>
+      {@render acciones?.()}
       <RoleBadge rol={usuario.rol} />
     </PageHeader>
 
