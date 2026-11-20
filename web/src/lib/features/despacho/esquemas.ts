@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mismoPunto } from './coordenadas.js';
 
 const LIMITE_TEXTO_DIRECCION = 200;
 
@@ -37,10 +38,7 @@ export const esquemaRecorrido = z
     destino: esquemaPunto
   })
   .superRefine((datos, contexto) => {
-    if (
-      datos.origen.latitud === datos.destino.latitud &&
-      datos.origen.longitud === datos.destino.longitud
-    ) {
+    if (mismoPunto(datos.origen, datos.destino)) {
       contexto.addIssue({
         code: 'custom',
         path: ['destino', 'latitud'],
@@ -62,10 +60,7 @@ export const esquemaSolicitud = z
     accesible: z.boolean()
   })
   .superRefine((datos, contexto) => {
-    if (
-      datos.origen.latitud === datos.destino.latitud &&
-      datos.origen.longitud === datos.destino.longitud
-    ) {
+    if (mismoPunto(datos.origen, datos.destino)) {
       contexto.addIssue({
         code: 'custom',
         path: ['destino', 'latitud'],

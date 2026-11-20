@@ -9,6 +9,10 @@ import type { RespuestaEstimacion, SolicitudDespacho } from '$lib/features/despa
 import { servidor } from './servidor.js';
 import SolicitudPageHarness from './SolicitudPageHarness.svelte';
 
+// El mapa real no se renderiza en jsdom. El componente debe degradar al
+// formulario manual cuando la carga dinámica de Leaflet no está disponible.
+vi.mock('leaflet', () => ({ default: {} }));
+
 const CLIENTE_ID = '00000000-0000-4000-8000-000000000001';
 const SOLICITUD_ID = '00000000-0000-4000-8000-000000000401';
 const VIAJE_ID = '00000000-0000-4000-8000-000000000501';
@@ -249,6 +253,11 @@ describe('pedido de viaje del pasajero', () => {
         )
       ).length
     ).toBeGreaterThan(0);
+    expect(
+      await screen.findByText(
+        'No pudimos cargar el mapa. Podés usar direcciones guardadas o coordenadas manuales.'
+      )
+    ).toBeInTheDocument();
     await usuario.type(screen.getByLabelText('Origen: latitud'), '-34.6037');
     await usuario.type(screen.getByLabelText('Origen: longitud'), '-58.3816');
     await usuario.type(screen.getByLabelText('Destino: latitud'), '-34.6158');

@@ -21,6 +21,7 @@
   import { usarMutacionCrearSolicitud, usarMutacionEstimarRecorrido } from '../mutaciones.js';
   import type { RespuestaEstimacion, RespuestaSolicitud } from '../tipos.js';
   import CampoPunto from './CampoPunto.svelte';
+  import MapaPuntos from './MapaPuntos.svelte';
 
   type Props = {
     onCreada: (respuesta: RespuestaSolicitud) => void;
@@ -164,8 +165,7 @@
     <CardHeader>
       <CardTitle class="text-lg">Origen y destino</CardTitle>
       <CardDescription>
-        Elegí direcciones guardadas o ingresá coordenadas manualmente. El mapa queda para una
-        próxima iteración.
+        Elegí direcciones guardadas, puntos en el mapa o ingresá coordenadas manualmente.
       </CardDescription>
     </CardHeader>
     <CardContent class="space-y-4">
@@ -193,6 +193,26 @@
         bind:direccion={destinoDireccion}
         direcciones={direccionesUsables}
         {erroresCampo}
+      />
+    </CardContent>
+  </Card>
+
+  <Card>
+    <CardHeader>
+      <CardTitle class="text-lg">Elegir en el mapa</CardTitle>
+      <CardDescription>
+        Seleccioná si querés editar el origen o el destino y tocá el mapa. Los marcadores se
+        actualizan también cuando elegís una dirección guardada o cambiás las coordenadas.
+      </CardDescription>
+    </CardHeader>
+    <CardContent>
+      <MapaPuntos
+        bind:origenLatitud
+        bind:origenLongitud
+        bind:origenDireccion
+        bind:destinoLatitud
+        bind:destinoLongitud
+        bind:destinoDireccion
       />
     </CardContent>
   </Card>

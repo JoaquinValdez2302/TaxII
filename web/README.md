@@ -94,9 +94,18 @@ TanStack Query e invalidar después de las mutaciones.
 
 ### F1-D1 · Pedido de viaje
 
-`/pasajero/pedir` permite elegir direcciones guardadas o ingresar coordenadas manuales, estimar
-distancia y duración, y crear una solicitud de despacho. El mapa Leaflet/OpenStreetMap queda como
-seguimiento pendiente: se decidió no incorporarlo todavía para no sumar una dependencia y un ciclo
-de carga dinámica sin pruebas específicas. La pantalla ya contempla el fallback completo de
-coordenadas manuales. La espera de asignación consulta el estado cada 2,5 s y se detiene en estados
-terminales.
+`/pasajero/pedir` permite elegir direcciones guardadas, marcar puntos en el mapa o ingresar
+coordenadas manuales, estimar distancia y duración, y crear una solicitud de despacho. La espera de
+asignación consulta el estado cada 2,5 s y se detiene en estados terminales.
+
+### F1-E · Mapa de origen y destino
+
+El selector de mapa usa Leaflet con tiles de OpenStreetMap (© OpenStreetMap contributors). Se carga
+de forma dinámica dentro de `onMount` (`import('leaflet')`), por lo que Leaflet queda en un chunk
+aparte y no forma parte del bundle inicial. Los puntos se dibujan con `circleMarker`, evitando los
+assets de iconos por defecto de Leaflet.
+
+El selector permite editar origen o destino, tocando el mapa, usar direcciones guardadas o completar
+latitud/longitud a mano. “Usar mi ubicación” sólo consulta `navigator.geolocation` cuando el usuario
+lo pide y muestra un mensaje claro si el permiso se rechaza. Si la carga del mapa falla, el formulario
+mantiene intactos los campos manuales y muestra un aviso de fallback.
