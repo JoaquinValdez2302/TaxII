@@ -184,6 +184,11 @@ npm run dev
 Abrir `http://localhost:5173`. Para probar dos roles a la vez (pasajero y chofer) conviene usar
 dos pestañas o contextos de navegador separados: la sesión usa `sessionStorage` por pestaña.
 
+El backend debe permitir el origen del cliente en `CORS_ORIGENES`. El valor de
+`.env.example` ya incluye `http://localhost:5173` y `http://127.0.0.1:5173`; `npm run dev:memoria`
+los agrega automáticamente. Vite usa `strictPort`, así que si 5173 está ocupado falla en lugar de
+cambiar de puerto y romper CORS.
+
 Comandos del frontend:
 
 ```bash

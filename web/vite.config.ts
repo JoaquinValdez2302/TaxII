@@ -29,10 +29,12 @@ export default defineConfig({
   plugins: [tailwindcss(), sveltekit()],
   server: {
     port: 5173,
+    strictPort: true,
     proxy: PROXY_API
   },
   preview: {
     port: 4173,
+    strictPort: true,
     proxy: PROXY_API
   }
 });

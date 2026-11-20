@@ -15,7 +15,18 @@
  *
  * Funciona en Windows, macOS y Linux porque las variables se fijan en `process.env` antes de
  * importar el servidor, en lugar de depender de la sintaxis del shell.
+ *
+ * El `.env` se carga **antes** de completar los valores por defecto, para que una
+ * configuración local (por ejemplo `CORS_ORIGENES`) nunca sea pisada por el lanzador.
  */
+
+try {
+  process.loadEnvFile('.env');
+} catch (error) {
+  if (error.code !== 'ENOENT') {
+    throw error;
+  }
+}
 
 const argumentos = process.argv.slice(2);
 function argumento(nombre) {
@@ -31,7 +42,31 @@ if (process.env.NODE_ENV === 'production') {
   process.exit(1);
 }
 
-// Sólo se completan las variables ausentes: un `.env` existente o el entorno del shell manda.
+// Orígenes del cliente local: Vite (5173) y la vista previa del build (4173), por
+// hostname. En memoria siempre se permiten para evitar el 403 ORIGEN_NO_PERMITIDO
+// cuando el navegador envía `Origin` a través del proxy de Vite.
+const ORIGENES_FRONTEND = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+];
+
+function conOrigenesFrontend(valor) {
+  const origenes = new Set(
+    String(valor ?? '')
+      .split(',')
+      .map((origen) => origen.trim())
+      .filter(Boolean),
+  );
+  origenes.add('http://localhost:3000');
+  for (const origen of ORIGENES_FRONTEND) {
+    origenes.add(origen);
+  }
+  return [...origenes].join(',');
+}
+
+// Sólo se completan las variables ausentes: el `.env` y el entorno del shell mandan.
 const predeterminados = {
   NODE_ENV: 'development',
   PERSISTENCIA: 'memoria',
@@ -58,6 +93,10 @@ for (const [clave, valor] of Object.entries(predeterminados)) {
   }
 }
 
+// En memoria se garantizan los orígenes del frontend local, incluso si el `.env`
+// sólo traía el backend. Así el proxy de Vite nunca recibe un 403 por Origin.
+process.env.CORS_ORIGENES = conOrigenesFrontend(process.env.CORS_ORIGENES);
+
 // `PERSISTENCIA=postgres` heredado de un `.env` haría fallar el arranque pidiendo DATABASE_URL,
 // que es justamente lo que este modo evita. Se avisa y se fuerza memoria.
 if (process.env.PERSISTENCIA !== 'memoria') {
@@ -70,6 +109,7 @@ if (process.env.PERSISTENCIA !== 'memoria') {
 }
 
 console.info('Modo en memoria: sin Docker, sin PostgreSQL y sin migraciones.');
+console.info(`CORS permitidos: ${process.env.CORS_ORIGENES}.`);
 if (fijados.length > 0) {
   console.info(`Variables completadas por el lanzador: ${fijados.join(', ')}.`);
 }

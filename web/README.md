@@ -8,6 +8,8 @@ producción.
 
 - Node.js 22.15+ (el mismo rango del backend).
 - Backend de TaxII corriendo en `http://localhost:3000` para usar la app.
+- El backend debe permitir el origen `http://localhost:5173` (y `http://127.0.0.1:5173`) en
+  `CORS_ORIGENES`. `npm run dev:memoria` los agrega automáticamente.
 - No hace falta PostgreSQL ni Docker para correr los tests del frontend.
 
 ## Comandos
