@@ -61,6 +61,40 @@ export function crearRepositorioDespachoMemoria() {
         .map(clonarSolicitud);
     },
 
+    /**
+     * Cola de operación (GET /operador/solicitudes): replica el filtro, el orden y los
+     * conteos del adaptador PostgreSQL. `estados` nulo significa «sin filtro» (`todas`).
+     * `ofertasVigentes` usa `Oferta.estaVigente`, de modo que una oferta `ofrecida` ya
+     * vencida no cuenta aunque la tarea de vencimientos todavía no la haya marcado. El
+     * desempate por `id` ascendente mantiene estable el cursor-desplazamiento, y `total` se
+     * calcula antes de recortar la página.
+     */
+    async listarOperacion({
+      estados = null, clienteUsuarioId = null, limite, desplazamiento, ahora,
+    }) {
+      const porFecha = (a, b) => new Date(a.creadoEn).getTime() - new Date(b.creadoEn).getTime();
+      const porIdAscendente = (a, b) => (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0));
+
+      const filtradas = [...solicitudes.values()]
+        .filter((solicitud) => !estados || estados.includes(solicitud.estado))
+        .filter((solicitud) => !clienteUsuarioId || solicitud.clienteUsuarioId === clienteUsuarioId)
+        .sort((a, b) => porFecha(a, b) || porIdAscendente(a, b));
+
+      return {
+        solicitudes: filtradas
+          .slice(desplazamiento, desplazamiento + limite)
+          .map((solicitud) => {
+            const propias = ofertasDeSolicitud(solicitud.id);
+            return {
+              solicitud: clonarSolicitud(solicitud),
+              ofertasEmitidas: propias.length,
+              ofertasVigentes: propias.filter((oferta) => oferta.estaVigente(ahora)).length,
+            };
+          }),
+        total: filtradas.length,
+      };
+    },
+
     async guardarOfertas(nuevas) {
       const guardadas = [];
       for (const oferta of nuevas) {

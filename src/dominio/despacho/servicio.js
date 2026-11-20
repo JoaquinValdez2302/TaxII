@@ -1,15 +1,44 @@
 import { randomUUID } from 'node:crypto';
 import {
-  ErrorDeAutorizacion, ErrorDeConflicto, ErrorNoEncontrado,
+  ErrorDeAutorizacion, ErrorDeConflicto, ErrorDeValidacion, ErrorNoEncontrado,
 } from '../errores.js';
 import { ROLES } from '../identidad/Usuario.js';
-import { EventoDespacho, Oferta, SolicitudDespacho } from './modelos.js';
+import { desplazamientoDeCursor, limiteDePagina } from '../paginacion.js';
+import {
+  ESTADOS_SOLICITUD_ACTIVOS, EventoDespacho, Oferta, SolicitudDespacho,
+} from './modelos.js';
 import {
   bandera, decisionOferta, motivo as validarMotivo, plazasSolicitadas, punto,
   recorridoValido, tipoVehiculoOpcional,
 } from './valores.js';
 
 const LIMITE_HISTORIAL = 20;
+
+/**
+ * Filtros del panel de operación de solicitudes (`GET /operador/solicitudes`). `activas`
+ * agrupa los estados no terminales; `todas` no filtra por estado (se representa con `null`).
+ * `completada` no es un valor de filtro: sólo aparece dentro de `todas`.
+ */
+const ESTADOS_DE_OPERACION = Object.freeze({
+  buscando: Object.freeze(['buscando']),
+  asignada: Object.freeze(['asignada']),
+  sin_conductores: Object.freeze(['sin_conductores']),
+  cancelada: Object.freeze(['cancelada']),
+  activas: ESTADOS_SOLICITUD_ACTIVOS,
+  todas: null,
+});
+
+function estadosDeOperacion(valor) {
+  if (typeof valor !== 'string' || !Object.hasOwn(ESTADOS_DE_OPERACION, valor)) {
+    throw new ErrorDeValidacion('DATOS_INVALIDOS', 'Los datos no son válidos.', [
+      {
+        campo: 'estado',
+        mensaje: 'Debe ser buscando, asignada, sin_conductores, cancelada, activas o todas.',
+      },
+    ]);
+  }
+  return ESTADOS_DE_OPERACION[valor];
+}
 
 function conflicto(codigo, mensaje) {
   throw new ErrorDeConflicto(codigo, mensaje);
@@ -252,6 +281,49 @@ export function crearCasosDespacho({
         limite: LIMITE_HISTORIAL,
       });
       return { solicitudes: solicitudes.map((solicitud) => solicitud.aPublico()) };
+    },
+
+    /**
+     * Panel de operación de solicitudes (GET /operador/solicitudes). Sólo operadores y
+     * administradores, y la regla vive acá además del router: el rol nunca se delega al
+     * frontend. M5 pagina, cuenta y ordena dentro de su propio esquema; no consulta
+     * `conductores` ni ningún otro.
+     *
+     * El orden es `creadoEn ASC` con `id ASC` como desempate estable, para atender primero
+     * las búsquedas más antiguas sin que un desplazamiento repita ni salte filas. Los ítems
+     * son la vista pública de la solicitud (`SolicitudDespacho.aPublico()`) más los conteos
+     * `ofertasEmitidas` y `ofertasVigentes`; la lista completa de ofertas no se expone.
+     * `ofertasVigentes` se calcula con el reloj del dominio, no con el estado que dejó la
+     * tarea de vencimientos: una oferta `ofrecida` ya vencida no cuenta.
+     */
+    async listarSolicitudesOperacion({
+      actor, estado = 'buscando', clienteUsuarioId, limite, cursor,
+    }) {
+      exigirPersonal(actor);
+      const estados = estadosDeOperacion(estado);
+      const limiteNumerico = limiteDePagina(limite);
+      const desplazamiento = desplazamientoDeCursor(cursor);
+
+      const { solicitudes, total } = await repositorio.listarOperacion({
+        estados,
+        clienteUsuarioId: clienteUsuarioId ?? null,
+        limite: limiteNumerico,
+        desplazamiento,
+        ahora: ahora(),
+      });
+
+      return {
+        solicitudes: solicitudes.map(({ solicitud, ofertasEmitidas, ofertasVigentes }) => ({
+          ...solicitud.aPublico(),
+          ofertasEmitidas,
+          ofertasVigentes,
+        })),
+        siguienteCursor:
+          desplazamiento + limiteNumerico < total
+            ? String(desplazamiento + limiteNumerico)
+            : null,
+        total,
+      };
     },
 
     /** RF-5.9: bitácora de búsqueda, oferta, rechazo, vencimiento, aceptación y cancelación. */

@@ -345,6 +345,14 @@ independencia de que el conductor tenga la aplicación abierta. La bitácora
 (`despacho.eventos`) registra búsqueda, oferta, rechazo, vencimiento, aceptación, cancelación,
 agotamiento, reapertura y cierre por finalización (`solicitud_completada`).
 
+La cola de operación de solicitudes (`GET /operador/solicitudes`) es un modelo de lectura de
+M5: pagina, cuenta y ordena dentro de `despacho.*`, con índices propios, y no consulta
+`conductores` ni `viajes` ni ningún otro esquema. Ordena por `creadoEn ASC` con `id` como
+desempate estable, para atender primero las búsquedas más antiguas. Los conteos
+`ofertasEmitidas` y `ofertasVigentes` se calculan sobre `despacho.ofertas`; el segundo exige
+`estado = 'ofrecida'` y `venceEn` posterior al instante de la consulta, de modo que no depende
+de que la tarea de vencimientos ya haya marcado las ofertas expiradas.
+
 ## Viaje (M6)
 
 Esquema `viajes`, tabla `viajes`.

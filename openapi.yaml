@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores y ubicación
-  version: 0.9.0
+  version: 0.10.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -14,6 +14,8 @@ info:
     M3 exclusivamente por puertos, sin JOIN entre esquemas. `GET /admin/usuarios` es una
     lectura administrativa del esquema propio de M1. `GET /operador/viajes` lee el
     esquema `viajes` de M6 y no consulta `despacho` ni ningún otro esquema.
+    `GET /operador/solicitudes` es un modelo de lectura de M5 que pagina, ordena y cuenta
+    dentro de `despacho`, con los conteos de ofertas resueltos en el mismo esquema.
   license:
     name: Uso académico
     url: https://example.org/licencia-academica
@@ -40,7 +42,7 @@ tags:
   - name: Viajes
     description: Ciclo de vida del viaje, verificación de inicio, cancelaciones e historial (M6).
   - name: Operación
-    description: Panel de operación de viajes para operadores y administradores (M6).
+    description: Panel de operación de viajes (M6) y de solicitudes (M5) para operadores y administradores.
 components:
   securitySchemes:
     bearerAuth:
@@ -215,6 +217,39 @@ components:
       description: Cantidad de viajes por página. Fuera del rango responde LIMITE_INVALIDO.
       schema: {type: integer, minimum: 1, maximum: 100, default: 20}
     CursorViajesOperacion:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+        `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+      schema: {type: string, pattern: '^[0-9]+$'}
+    EstadoSolicitudOperacion:
+      name: estado
+      in: query
+      required: false
+      description: |
+        Filtro por estado de la solicitud. Por defecto `buscando`. `activas` agrupa
+        `buscando` y `asignada`; `todas` no filtra por estado e incluye las terminales
+        (`cancelada`, `sin_conductores`, `completada`). `completada` no es un valor de
+        filtro por sí mismo.
+      schema:
+        type: string
+        enum: [buscando, asignada, sin_conductores, cancelada, activas, todas]
+        default: buscando
+    ClienteUsuarioIdSolicitudesOperacion:
+      name: clienteUsuarioId
+      in: query
+      required: false
+      description: Filtra por el pasajero principal de la solicitud.
+      schema: {type: string, format: uuid}
+    LimiteSolicitudesOperacion:
+      name: limite
+      in: query
+      required: false
+      description: Cantidad de solicitudes por página. Fuera del rango responde LIMITE_INVALIDO.
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    CursorSolicitudesOperacion:
       name: cursor
       in: query
       required: false
@@ -1318,6 +1353,45 @@ components:
           type: integer
           minimum: 0
           description: Total de viajes que cumplen los filtros, no sólo la página.
+    SolicitudOperacion:
+      allOf:
+        - $ref: '#/components/schemas/SolicitudDespacho'
+        - type: object
+          description: >-
+            Vista pública de la solicitud (`SolicitudDespacho.aPublico()`) más los dos
+            conteos del despacho. No se expone la lista de ofertas ni datos personales del
+            pasajero.
+          required: [ofertasEmitidas, ofertasVigentes]
+          properties:
+            ofertasEmitidas:
+              type: integer
+              minimum: 0
+              description: Todas las ofertas emitidas para la solicitud.
+              example: 3
+            ofertasVigentes:
+              type: integer
+              minimum: 0
+              description: >-
+                Ofertas que siguen `ofrecida` y con `venceEn` posterior al instante de la
+                consulta; no depende de que la tarea de vencimientos ya haya corrido.
+              example: 2
+    ListaSolicitudesOperacion:
+      type: object
+      description: >-
+        Página de la cola de operación de solicitudes, ordenada por `creadoEn ASC` con `id`
+        como desempate estable. Cada ítem es la vista pública de M5 más los conteos de
+        ofertas.
+      required: [solicitudes, siguienteCursor, total]
+      properties:
+        solicitudes:
+          type: array
+          items: {$ref: '#/components/schemas/SolicitudOperacion'}
+        siguienteCursor:
+          type: [string, 'null']
+        total:
+          type: integer
+          minimum: 0
+          description: Total de solicitudes que cumplen los filtros, no sólo la página.
     PrecioPasajero:
       type: object
       description: >-
@@ -1632,6 +1706,9 @@ components:
     ViajesOperacion200:
       description: Página del panel de operación
       content: {application/json: {schema: {$ref: '#/components/schemas/ListaViajesOperacion'}}}
+    SolicitudesOperacion200:
+      description: Página de la cola de operación de solicitudes
+      content: {application/json: {schema: {$ref: '#/components/schemas/ListaSolicitudesOperacion'}}}
     ViajeActivo200:
       description: Viaje activo del actor, o null si no tiene ninguno
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaViajeActivo'}}}
@@ -2797,6 +2874,39 @@ paths:
         - $ref: '#/components/parameters/CursorViajesOperacion'
       responses:
         '200': {$ref: '#/components/responses/ViajesOperacion200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /operador/solicitudes:
+    get:
+      operationId: listarSolicitudesOperacion
+      tags: [Operación]
+      summary: Cola de operación de solicitudes
+      description: |
+        Sólo roles `operador` y `administrador`. Devuelve las solicitudes del esquema
+        `despacho` ordenadas por `creadoEn ASC` con `id ASC` como desempate estable, para
+        atender primero las búsquedas más antiguas. Por defecto `estado=buscando`;
+        `activas` agrupa `buscando` y `asignada`; `todas` no filtra por estado e incluye
+        `completada`. `completada` no es un valor de filtro.
+
+        Cada ítem es la vista pública de la solicitud (`SolicitudDespacho.aPublico()`) más
+        `ofertasEmitidas` (todas las ofertas) y `ofertasVigentes` (las que siguen `ofrecida`
+        con `venceEn` posterior a `ahora`, sin esperar a la tarea de vencimientos). No se
+        expone la lista de ofertas ni emails, teléfonos o nombres del pasajero.
+        `clienteUsuarioId` filtra por el pasajero principal de la solicitud. `total` cuenta
+        todas las solicitudes que cumplen los filtros, no sólo la página; un cursor más
+        allá del final sigue informando el total real. La paginación usa un cursor de texto
+        que representa un desplazamiento; un cursor mal formado responde `CURSOR_INVALIDO`
+        y un límite fuera de 1..100, `LIMITE_INVALIDO`. Endpoint de sólo lectura: no crea
+        recursos y no usa `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/EstadoSolicitudOperacion'
+        - $ref: '#/components/parameters/ClienteUsuarioIdSolicitudesOperacion'
+        - $ref: '#/components/parameters/LimiteSolicitudesOperacion'
+        - $ref: '#/components/parameters/CursorSolicitudesOperacion'
+      responses:
+        '200': {$ref: '#/components/responses/SolicitudesOperacion200'}
         '400': {$ref: '#/components/responses/Error400'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}

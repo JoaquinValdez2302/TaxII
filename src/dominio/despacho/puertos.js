@@ -27,6 +27,14 @@
  * @property {(reservaId: string) => Promise<object|null>} buscarSolicitudPorReserva
  * @property {(clienteUsuarioId: string) => Promise<object|null>} buscarSolicitudActivaDeCliente
  * @property {(datos: {clienteUsuarioId: string, limite: number}) => Promise<object[]>} listarSolicitudesDeCliente
+ * @property {(datos: {estados: string[]|null, clienteUsuarioId: string|null, limite: number, desplazamiento: number, ahora: Date}) => Promise<{solicitudes: object[], total: number}>} listarOperacion
+ *   Cola de operación (`GET /operador/solicitudes`). `estados` nulo significa «sin filtro de
+ *   estado» (`todas`). Cada fila es `{ solicitud, ofertasEmitidas, ofertasVigentes }`:
+ *   `ofertasEmitidas` cuenta todas las ofertas de la solicitud y `ofertasVigentes` sólo las
+ *   que siguen `ofrecida` con `venceEn` posterior a `ahora`, sin depender de que la tarea de
+ *   vencimientos ya haya corrido. Ordena por `creadoEn ASC` con `id` como desempate estable y
+ *   `total` cuenta todas las solicitudes que cumplen el filtro, no sólo la página. Sólo
+ *   consulta el esquema `despacho`.
  * @property {(ofertas: object[]) => Promise<object[]>} guardarOfertas
  * @property {(id: string) => Promise<object|null>} buscarOferta
  * @property {(solicitudId: string) => Promise<string[]>} listarConductoresOfertados

@@ -154,6 +154,57 @@ export function crearRepositorioDespachoPg(pool) {
       return rows.map(mapearSolicitud);
     },
 
+    /**
+     * Cola de operación (GET /operador/solicitudes). Dos consultas sobre el esquema
+     * `despacho`: la página y el total. No se usa `count(*) OVER ()` para que un
+     * desplazamiento más allá del final siga informando el total real, no cero.
+     *
+     * `$1` nulo significa «sin filtro de estado» (`todas`). Los conteos salen de subconsultas
+     * correlacionadas sobre `despacho.ofertas`: todas las ofertas de la solicitud y sólo las
+     * que siguen `ofrecida` con `vence_en` posterior a `$3`, sin esperar a que la tarea de
+     * vencimientos haya marcado las expiradas. `count(*)::integer` evita que el bigint de
+     * PostgreSQL llegue como texto. El orden `creado_en ASC, id ASC` es el de los índices de
+     * `017_despacho_cola_operacion.sql` y da un desempate estable al cursor-desplazamiento.
+     * Sólo se lee `despacho.*`; ningún otro esquema participa.
+     */
+    async listarOperacion({
+      estados = null, clienteUsuarioId = null, limite, desplazamiento, ahora,
+    }) {
+      const filtros = [estados, clienteUsuarioId];
+      const [pagina, conteo] = await Promise.all([
+        pool.query(
+          `SELECT ${SOLICITUD},
+                  (SELECT count(*)::integer FROM despacho.ofertas o
+                    WHERE o.solicitud_id = s.id) AS ofertas_emitidas,
+                  (SELECT count(*)::integer FROM despacho.ofertas o
+                    WHERE o.solicitud_id = s.id AND o.estado = 'ofrecida'
+                      AND o.vence_en > $3) AS ofertas_vigentes
+             FROM despacho.solicitudes s
+            WHERE ($1::text[] IS NULL OR s.estado = ANY($1::text[]))
+              AND ($2::uuid IS NULL OR s.cliente_usuario_id = $2)
+            ORDER BY s.creado_en ASC, s.id ASC
+            LIMIT $4 OFFSET $5`,
+          [...filtros, ahora, limite, desplazamiento],
+        ),
+        pool.query(
+          `SELECT count(*)::integer AS total
+             FROM despacho.solicitudes s
+            WHERE ($1::text[] IS NULL OR s.estado = ANY($1::text[]))
+              AND ($2::uuid IS NULL OR s.cliente_usuario_id = $2)`,
+          filtros,
+        ),
+      ]);
+
+      return {
+        solicitudes: pagina.rows.map((fila) => ({
+          solicitud: mapearSolicitud(fila),
+          ofertasEmitidas: fila.ofertas_emitidas,
+          ofertasVigentes: fila.ofertas_vigentes,
+        })),
+        total: conteo.rows[0]?.total ?? 0,
+      };
+    },
+
     async guardarOfertas(ofertas) {
       if (ofertas.length === 0) {
         return [];

@@ -116,6 +116,7 @@ export function crearApp({
     '/operador',
     crearRutasOperador({
       casosViajes,
+      casosDespacho,
       autenticar,
     }),
   );

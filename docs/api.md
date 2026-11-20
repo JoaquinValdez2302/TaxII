@@ -1021,6 +1021,87 @@ tenga la aplicación abierta:
 2. Cierra como `sin_conductores` las solicitudes cuyo `buscaHasta` se agotó (RF-5.8).
 3. Vuelve a ofertar a las solicitudes que siguen buscando y se quedaron sin ofertas vigentes.
 
+### Panel de operación de solicitudes
+
+`GET /operador/solicitudes` — roles `operador` y `administrador`. Es la cola que usa el panel
+de operación para ver búsquedas abiertas y cerrarlas sin conocer UUIDs de antemano:
+
+```text
+GET /operador/solicitudes?estado=buscando&clienteUsuarioId=uuid&limite=20&cursor=0
+Authorization: Bearer <token-de-operador-o-administrador>
+```
+
+Respuesta `200`:
+
+```json
+{
+  "solicitudes": [
+    {
+      "id": "uuid",
+      "clienteUsuarioId": "uuid",
+      "reservaId": null,
+      "origen": { "latitud": -34.6037, "longitud": -58.3816, "direccion": "Av. de Mayo 1370" },
+      "destino": { "latitud": -34.5889, "longitud": -58.3930, "direccion": "Av. Córdoba 1200" },
+      "tipoVehiculo": "auto",
+      "plazas": 1,
+      "accesible": false,
+      "estado": "buscando",
+      "conductorUsuarioId": null,
+      "vehiculoId": null,
+      "estimacion": { "distanciaMetros": 3200, "duracionSegundos": 720 },
+      "buscaHasta": "2026-11-20T10:03:00.000Z",
+      "asignadaEn": null,
+      "cerradaEn": null,
+      "motivoCierre": null,
+      "ofertasEmitidas": 3,
+      "ofertasVigentes": 2,
+      "creadoEn": "2026-11-20T10:00:00.000Z",
+      "actualizadoEn": "2026-11-20T10:00:00.000Z"
+    }
+  ],
+  "siguienteCursor": null,
+  "total": 1
+}
+```
+
+Reglas:
+
+- Por defecto `estado=buscando`. `activas` agrupa `buscando` y `asignada`; `todas` no filtra
+  por estado, por lo que incluye las terminales `cancelada`, `sin_conductores` y
+  `completada`. `completada` **no** es un valor de filtro: sólo aparece dentro de `todas`.
+- El orden es `creadoEn ASC` con `id ASC` como desempate estable, para atender primero las
+  búsquedas más antiguas.
+- `clienteUsuarioId` filtra por el pasajero principal de la solicitud.
+- `ofertasEmitidas` cuenta todas las ofertas de la solicitud y `ofertasVigentes` sólo las que
+  siguen `ofrecida` con `venceEn` posterior al instante de la consulta. El segundo conteo no
+  confía en que la tarea de vencimientos ya haya corrido: una oferta vencida sigue sumando en
+  `ofertasEmitidas` pero no en `ofertasVigentes`.
+- Cada ítem es la vista pública de M5 (`SolicitudDespacho.aPublico()`) más los dos conteos:
+  no se crea una segunda proyección ni se incluye la lista completa de ofertas. La respuesta
+  no expone emails, teléfonos ni nombres del pasajero.
+- `limite` es un entero entre 1 y 100 (por defecto 20). `cursor` es un desplazamiento en texto
+  (`0`, `20`, `40`...); si no es un entero no negativo responde `400 CURSOR_INVALIDO`, y un
+  límite fuera de rango responde `400 LIMITE_INVALIDO`.
+- `siguienteCursor` es `string | null`; `total` cuenta todas las solicitudes que cumplen los
+  filtros, no sólo la página. Un cursor más allá del final devuelve `solicitudes: []` con el
+  `total` real.
+- El listado sale del repositorio de despacho de M5 y sólo consulta `despacho.*`: no lee
+  `conductores`, `viajes` ni ningún otro esquema. La reoferta sigue usando
+  `POST /despacho/solicitudes/{id}/ofertas` y la cancelación
+  `POST /despacho/solicitudes/{id}/cancelacion`.
+- Es una lectura acotada (máximo 100 filas, con índices de orden, estado y ofertas) sin
+  efectos externos, por lo que no exige `Idempotency-Key` y no se agrega un rate limit
+  específico.
+
+| Código | Descripción |
+|---|---|
+| `200` | Página de la cola de operación de solicitudes |
+| `400` | `DATOS_INVALIDOS`, `CURSOR_INVALIDO`, `LIMITE_INVALIDO` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `operador` ni `administrador` |
+
+Roles: `pasajero` ❌, `chofer` ❌, `operador` ✅, `administrador` ✅.
+
 ### Roles y permisos de M5
 
 | Operación | Pasajero | Chofer | Operador | Administrador |
@@ -1035,6 +1116,7 @@ tenga la aplicación abierta:
 | `GET /despacho/solicitudes/{id}` y `/eventos` | ✅ (propia) | ✅ (asignada) | ✅ | ✅ |
 | `POST /despacho/solicitudes/{id}/ofertas` | ❌ | ❌ | ✅ | ✅ |
 | `GET /despacho/clientes/{usuarioId}/solicitudes` | ❌ | ❌ | ✅ | ✅ |
+| `GET /operador/solicitudes` | ❌ | ❌ | ✅ | ✅ |
 
 El rol nunca alcanza por sí solo: la pertenencia al recurso se verifica siempre contra el
 identificador del actor autenticado, nunca contra un dato del cuerpo o de la URL.
