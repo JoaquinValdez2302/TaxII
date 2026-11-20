@@ -50,13 +50,20 @@ export const parametroDocumentoVehiculo = z.strictObject({
 });
 
 /**
- * La cola administrativa acepta un cursor de texto y un límite numérico. El rango 1..100 y
- * el formato del cursor se validan además en el dominio, que es quien devuelve
+ * Las colas administrativas aceptan un cursor de texto y un límite numérico. El rango
+ * 1..100 y el formato del cursor se validan además en el dominio, que es quien devuelve
  * `LIMITE_INVALIDO` y `CURSOR_INVALIDO`; Zod sólo rechaza valores que no son numéricos.
  */
 export const esquemaListarConductoresAdministracion = z.strictObject({
   estadoHabilitacion: z.enum(ESTADOS_HABILITACION).optional(),
   estadoOperativo: z.enum(ESTADOS_OPERATIVOS).optional(),
+  limite: z.coerce.number().int().optional(),
+  cursor: z.string().optional(),
+});
+
+export const esquemaListarVehiculosAdministracion = z.strictObject({
+  estadoHabilitacion: z.enum(ESTADOS_HABILITACION).optional(),
+  conductorUsuarioId: z.uuid().optional(),
   limite: z.coerce.number().int().optional(),
   cursor: z.string().optional(),
 });

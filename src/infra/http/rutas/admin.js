@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { autorizar } from '../middlewares/autorizar.js';
 import { validar } from '../middlewares/validar.js';
-import { esquemaListarConductoresAdministracion } from './esquemasConductores.js';
+import { esquemaListarConductoresAdministracion, esquemaListarVehiculosAdministracion } from './esquemasConductores.js';
 
 /**
  * Rutas de administración. La autorización se aplica acá y también en el dominio
@@ -16,6 +16,15 @@ export function crearRutasAdministracion({ casos, autenticar }) {
     validar({ query: esquemaListarConductoresAdministracion }),
     async (req, res) => {
       res.json(await casos.listarConductoresAdministracion({
+        actor: req.usuario,
+        ...req.validado.query,
+      }));
+    });
+
+  router.get('/vehiculos', ...administrador,
+    validar({ query: esquemaListarVehiculosAdministracion }),
+    async (req, res) => {
+      res.json(await casos.listarVehiculosAdministracion({
         actor: req.usuario,
         ...req.validado.query,
       }));

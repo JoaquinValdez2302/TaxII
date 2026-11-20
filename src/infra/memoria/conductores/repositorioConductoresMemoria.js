@@ -66,6 +66,46 @@ export function crearRepositorioConductoresMemoria() {
 
       return { filas, total: filtrados.length };
     },
+    /**
+     * Cola de habilitación de vehículos: replica el filtrado, el orden estable y la
+     * vigencia documental del adaptador PostgreSQL. El nombre del conductor se compone
+     * en el caso de uso a través del puerto de identidad.
+     */
+    async listarVehiculosAdministracion({
+      estadoHabilitacion = null, conductorUsuarioId = null,
+      limite, desplazamiento, ahora,
+    }) {
+      const filtrados = [...vehiculos.values()]
+        .filter((vehiculo) => {
+          if (estadoHabilitacion && vehiculo.estadoHabilitacion !== estadoHabilitacion) return false;
+          if (conductorUsuarioId) {
+            const perfil = perfilPorId(vehiculo.conductorId);
+            if (!perfil || perfil.usuarioId !== conductorUsuarioId) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => new Date(a.creadoEn).getTime() - new Date(b.creadoEn).getTime() ||
+          (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)));
+
+      const filas = filtrados.slice(desplazamiento, desplazamiento + limite).map((vehiculo) => {
+        const perfil = perfilPorId(vehiculo.conductorId);
+        const delConductor = [...documentos.values()]
+          .filter((documento) => documento.conductorId === vehiculo.conductorId);
+        const vigente = (tipo, vehiculoId) => delConductor.some(
+          (documento) => documento.tipo === tipo && documento.vehiculoId === vehiculoId &&
+            documentoVigente(documento, ahora),
+        );
+        return {
+          vehiculo,
+          conductorUsuarioId: perfil?.usuarioId ?? null,
+          licenciaVigente: vigente('licencia', null),
+          seguroVigente: vigente('seguro', vehiculo.id),
+          cedulaVigente: vigente('cedula', vehiculo.id),
+        };
+      });
+
+      return { filas, total: filtrados.length };
+    },
     async guardarVehiculo(vehiculo) {
       if ([...vehiculos.values()].some((v) => v.id !== vehiculo.id && v.patente === vehiculo.patente)) {
         throw new ErrorDeConflicto('PATENTE_DUPLICADA', 'La patente ya está registrada.');

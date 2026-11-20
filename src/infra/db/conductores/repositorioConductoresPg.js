@@ -6,6 +6,9 @@ const PERFIL = `id, usuario_id, telefono, biografia, estado_habilitacion,
   motivo_habilitacion, estado_operativo, vehiculo_activo_id, creado_en, actualizado_en`;
 const VEHICULO = `id, conductor_id, tipo, patente, marca, modelo, anio,
   capacidad_pasajeros, accesible, estado_habilitacion, motivo_habilitacion, creado_en, actualizado_en`;
+const VEHICULO_ADMIN = `v.id, v.conductor_id, v.tipo, v.patente, v.marca, v.modelo, v.anio,
+  v.capacidad_pasajeros, v.accesible, v.estado_habilitacion, v.motivo_habilitacion,
+  v.creado_en, v.actualizado_en`;
 const DOCUMENTO = `id, conductor_id, vehiculo_id, tipo, referencia,
   to_char(vence_en, 'YYYY-MM-DD') AS vence_en, actualizado_en`;
 
@@ -161,6 +164,65 @@ export function crearRepositorioConductoresPg(pool) {
           licenciaVigente: Boolean(fila.licencia_vigente),
           vehiculos: fila.vehiculos,
           vehiculosPendientes: fila.vehiculos_pendientes,
+        })),
+        total: conteo.rows[0]?.total ?? 0,
+      };
+    },
+    /**
+     * Cola de habilitación de vehículos: M3 pagina y cuenta sus vehículos y calcula la
+     * vigencia de licencia, seguro y cédula con sus propios documentos. La identidad se
+     * compone en el caso de uso, no acá. `id` desempata el orden para que el cursor-
+     * desplazamiento sea estable.
+     */
+    async listarVehiculosAdministracion({
+      estadoHabilitacion = null, conductorUsuarioId = null,
+      limite, desplazamiento, ahora,
+    }) {
+      const filtros = [estadoHabilitacion, conductorUsuarioId];
+      const [pagina, conteo] = await Promise.all([
+        pool.query(
+          `SELECT ${VEHICULO_ADMIN},
+             p.usuario_id AS conductor_usuario_id,
+             EXISTS (
+               SELECT 1 FROM conductores.documentos d
+                WHERE d.conductor_id = p.id AND d.tipo = 'licencia' AND d.vehiculo_id IS NULL
+                  AND d.vence_en >= ($5::timestamptz AT TIME ZONE 'UTC')::date
+             ) AS licencia_vigente,
+             EXISTS (
+               SELECT 1 FROM conductores.documentos d
+                WHERE d.vehiculo_id = v.id AND d.tipo = 'seguro'
+                  AND d.vence_en >= ($5::timestamptz AT TIME ZONE 'UTC')::date
+             ) AS seguro_vigente,
+             EXISTS (
+               SELECT 1 FROM conductores.documentos d
+                WHERE d.vehiculo_id = v.id AND d.tipo = 'cedula'
+                  AND d.vence_en >= ($5::timestamptz AT TIME ZONE 'UTC')::date
+             ) AS cedula_vigente
+           FROM conductores.vehiculos v
+           JOIN conductores.perfiles p ON p.id = v.conductor_id
+          WHERE ($1::text IS NULL OR v.estado_habilitacion = $1)
+            AND ($2::uuid IS NULL OR p.usuario_id = $2)
+          ORDER BY v.creado_en ASC, v.id ASC
+          LIMIT $3 OFFSET $4`,
+          [...filtros, limite, desplazamiento, ahora],
+        ),
+        pool.query(
+          `SELECT count(*)::integer AS total
+             FROM conductores.vehiculos v
+             JOIN conductores.perfiles p ON p.id = v.conductor_id
+            WHERE ($1::text IS NULL OR v.estado_habilitacion = $1)
+              AND ($2::uuid IS NULL OR p.usuario_id = $2)`,
+          filtros,
+        ),
+      ]);
+
+      return {
+        filas: pagina.rows.map((fila) => ({
+          vehiculo: mapearVehiculo(fila),
+          conductorUsuarioId: fila.conductor_usuario_id,
+          licenciaVigente: Boolean(fila.licencia_vigente),
+          seguroVigente: Boolean(fila.seguro_vigente),
+          cedulaVigente: Boolean(fila.cedula_vigente),
         })),
         total: conteo.rows[0]?.total ?? 0,
       };

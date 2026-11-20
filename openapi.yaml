@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores y ubicación
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -9,9 +9,9 @@ info:
     administrativa) y M4 (posiciones de conductores, cercanía, ETA y geocodificación).
     M3 ofrece puertos internos para M4/M5/M6; la validación de calificaciones requiere M6.
     La búsqueda de conductores cercanos es una operación interna de M5; por HTTP sólo la
-    consultan operadores y administradores (privacidad RF-4.7). El listado
-    `GET /admin/conductores` compone identidad de M1 y perfiles de M3 exclusivamente por
-    puertos, sin JOIN entre esquemas.
+    consultan operadores y administradores (privacidad RF-4.7). Los listados
+    `GET /admin/conductores` y `GET /admin/vehiculos` componen identidad de M1 y datos de
+    M3 exclusivamente por puertos, sin JOIN entre esquemas.
   license:
     name: Uso académico
     url: https://example.org/licencia-academica
@@ -109,6 +109,32 @@ components:
       description: Cantidad de conductores por página. Fuera del rango responde LIMITE_INVALIDO.
       schema: {type: integer, minimum: 1, maximum: 100, default: 20}
     CursorConductores:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+        `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+      schema: {type: string, pattern: '^[0-9]+$'}
+    EstadoHabilitacionVehiculo:
+      name: estadoHabilitacion
+      in: query
+      required: false
+      description: Filtra la cola por estado de habilitación del vehículo.
+      schema: {type: string, enum: [pendiente, observado, habilitado, suspendido, rechazado]}
+    ConductorUsuarioIdFiltro:
+      name: conductorUsuarioId
+      in: query
+      required: false
+      description: Filtra por el usuario conductor dueño del vehículo (identidad de M1).
+      schema: {type: string, format: uuid}
+    LimiteVehiculos:
+      name: limite
+      in: query
+      required: false
+      description: Cantidad de vehículos por página. Fuera del rango responde LIMITE_INVALIDO.
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    CursorVehiculos:
       name: cursor
       in: query
       required: false
@@ -643,6 +669,57 @@ components:
           type: integer
           minimum: 0
           description: Total de conductores que cumplen los filtros, no sólo la página.
+    VehiculoAdministracion:
+      type: object
+      required: [id, conductorUsuarioId, conductorNombre, tipo, patente, marca, modelo, anio,
+        capacidadPasajeros, accesible, estadoHabilitacion, motivoHabilitacion,
+        licenciaVigente, seguroVigente, cedulaVigente, documentacionCompleta, creadoEn,
+        actualizadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        conductorUsuarioId:
+          type: string
+          format: uuid
+          description: Usuario conductor, resuelto dentro del esquema de M3.
+        conductorNombre:
+          type: [string, 'null']
+          description: Proviene de M1 por el puerto ServicioIdentidad; no se consulta su esquema.
+        tipo: {type: string, enum: [auto, moto]}
+        patente: {type: string}
+        marca: {type: string}
+        modelo: {type: string}
+        anio: {type: integer}
+        capacidadPasajeros: {type: integer, minimum: 1, maximum: 6}
+        accesible: {type: boolean}
+        estadoHabilitacion: {type: string, enum: [pendiente, observado, habilitado, suspendido, rechazado]}
+        motivoHabilitacion: {type: [string, 'null']}
+        licenciaVigente:
+          type: boolean
+          description: Existe una licencia del conductor con venceEn mayor o igual a hoy (UTC).
+        seguroVigente:
+          type: boolean
+          description: Existe un seguro del vehículo con venceEn mayor o igual a hoy (UTC).
+        cedulaVigente:
+          type: boolean
+          description: Existe una cédula del vehículo con venceEn mayor o igual a hoy (UTC).
+        documentacionCompleta:
+          type: boolean
+          description: Conjunción de licenciaVigente, seguroVigente y cedulaVigente.
+        creadoEn: {type: string, format: date-time}
+        actualizadoEn: {type: string, format: date-time}
+    ListaVehiculosAdministracion:
+      type: object
+      required: [vehiculos, siguienteCursor, total]
+      properties:
+        vehiculos:
+          type: array
+          items: {$ref: '#/components/schemas/VehiculoAdministracion'}
+        siguienteCursor:
+          type: [string, 'null']
+        total:
+          type: integer
+          minimum: 0
+          description: Total de vehículos que cumplen los filtros, no sólo la página.
     DocumentoConductorEntrada:
       type: object
       additionalProperties: false
@@ -1252,6 +1329,9 @@ components:
     ConductoresAdministracion200:
       description: Página de la cola de habilitación con identidad compuesta
       content: {application/json: {schema: {$ref: '#/components/schemas/ListaConductoresAdministracion'}}}
+    VehiculosAdministracion200:
+      description: Página de la cola de vehículos con identidad y vigencia documental
+      content: {application/json: {schema: {$ref: '#/components/schemas/ListaVehiculosAdministracion'}}}
     Documento200:
       description: Metadatos documentales actualizados
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaDocumento'}}}
@@ -2403,6 +2483,33 @@ paths:
         - $ref: '#/components/parameters/CursorConductores'
       responses:
         '200': {$ref: '#/components/responses/ConductoresAdministracion200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /admin/vehiculos:
+    get:
+      operationId: listarVehiculosAdministracion
+      tags: [Habilitaciones]
+      summary: Cola de habilitación de vehículos
+      description: |
+        Sólo rol `administrador`. Devuelve los vehículos ordenados por `creadoEn ASC`
+        (desempate por `id`) para atender primero la revisión. `conductorNombre` se pide a
+        M1 por el puerto `ServicioIdentidad`; no hay JOIN entre `identidad.usuarios` y
+        `conductores.*`. `licenciaVigente`, `seguroVigente` y `cedulaVigente` se calculan
+        con los documentos de M3 y la regla de fecha `venceEn >= hoy` (UTC);
+        `documentacionCompleta` es la conjunción de las tres. `total` cuenta todos los
+        vehículos que cumplen los filtros, no sólo la página. La paginación usa un cursor
+        de texto que representa un desplazamiento; un cursor mal formado responde
+        `CURSOR_INVALIDO`. Endpoint de sólo lectura: no crea recursos y no usa
+        `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/EstadoHabilitacionVehiculo'
+        - $ref: '#/components/parameters/ConductorUsuarioIdFiltro'
+        - $ref: '#/components/parameters/LimiteVehiculos'
+        - $ref: '#/components/parameters/CursorVehiculos'
+      responses:
+        '200': {$ref: '#/components/responses/VehiculosAdministracion200'}
         '400': {$ref: '#/components/responses/Error400'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}

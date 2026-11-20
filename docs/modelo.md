@@ -216,6 +216,16 @@ mediante el puerto `ServicioIdentidad`; no se hace JOIN entre `identidad.usuario
 perfiles que cumplen los filtros. No se exponen hashes, sesiones, tokens ni referencias
 documentales.
 
+`GET /admin/vehiculos` es la vista equivalente para la aprobación de vehículos. M3
+pagina y cuenta sus propios vehículos por `creadoEn ASC` (desempate por `id`), filtra
+por estado de habilitación y por usuario conductor dentro de su esquema, y calcula
+`licenciaVigente`, `seguroVigente` y `cedulaVigente` con la misma regla de fecha que la
+elegibilidad: `venceEn >= hoy` (UTC). `documentacionCompleta` es la conjunción de las
+tres. El nombre del conductor se compone en el caso de uso con el puerto
+`ServicioIdentidad`; no hay JOIN entre esquemas ni se devuelven referencias o archivos
+documentales. El índice de orden y filtro vive en la migración
+`012_conductores_vehiculos_cola_administracion.sql`.
+
 ### Contrato con M4/M5/M6
 
 - M4 es dueño de las ubicaciones con TTL y de la proximidad; consulta la elegibilidad

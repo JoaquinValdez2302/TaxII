@@ -260,6 +260,61 @@ export function crearCasosConductores({ repositorio, servicioIdentidad, servicio
       };
     },
 
+    /**
+     * Cola de habilitación de vehículos para administración. M3 pagina y cuenta sus
+     * vehículos y calcula la vigencia de licencia, seguro y cédula con sus propios
+     * documentos; el nombre del conductor se pide a M1 por el puerto, sin JOIN entre
+     * esquemas. El orden es `creadoEn ASC` (con `id` como desempate estable) y el cursor
+     * es un desplazamiento en texto, igual que en la cola de conductores.
+     */
+    async listarVehiculosAdministracion({
+      actor, estadoHabilitacion, conductorUsuarioId, limite, cursor,
+    }) {
+      exigirAdministrador(actor, 'Sólo un administrador puede consultar la cola de vehículos.');
+      const limiteNumerico = limiteDePagina(limite);
+      const desplazamiento = desplazamientoDeCursor(cursor);
+      const { filas, total } = await repositorio.listarVehiculosAdministracion({
+        estadoHabilitacion: estadoHabilitacion ?? null,
+        conductorUsuarioId: conductorUsuarioId ?? null,
+        limite: limiteNumerico,
+        desplazamiento,
+        ahora: ahora(),
+      });
+      const usuarios = await servicioIdentidad.obtenerUsuarios(
+        filas.map((fila) => fila.conductorUsuarioId),
+      );
+      const usuariosPorId = new Map(usuarios.map((usuario) => [usuario.id, usuario]));
+
+      return {
+        vehiculos: filas.map((fila) => ({
+          id: fila.vehiculo.id,
+          conductorUsuarioId: fila.conductorUsuarioId,
+          conductorNombre: usuariosPorId.get(fila.conductorUsuarioId)?.nombre ?? null,
+          tipo: fila.vehiculo.tipo,
+          patente: fila.vehiculo.patente,
+          marca: fila.vehiculo.marca,
+          modelo: fila.vehiculo.modelo,
+          anio: fila.vehiculo.anio,
+          capacidadPasajeros: fila.vehiculo.capacidadPasajeros,
+          accesible: fila.vehiculo.accesible,
+          estadoHabilitacion: fila.vehiculo.estadoHabilitacion,
+          motivoHabilitacion: fila.vehiculo.motivoHabilitacion,
+          licenciaVigente: fila.licenciaVigente,
+          seguroVigente: fila.seguroVigente,
+          cedulaVigente: fila.cedulaVigente,
+          documentacionCompleta:
+            fila.licenciaVigente && fila.seguroVigente && fila.cedulaVigente,
+          creadoEn: fila.vehiculo.creadoEn,
+          actualizadoEn: fila.vehiculo.actualizadoEn,
+        })),
+        siguienteCursor:
+          desplazamiento + limiteNumerico < total
+            ? String(desplazamiento + limiteNumerico)
+            : null,
+        total,
+      };
+    },
+
     async establecerDisponibilidad({ actor, datos }) {
       exigirConductor(actor);
       const perfil = await perfilRequerido(actor.id);

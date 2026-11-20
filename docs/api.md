@@ -561,6 +561,77 @@ Reglas:
 
 Roles: `pasajero` ❌, `chofer` ❌, `operador` ❌, `administrador` ✅.
 
+### Cola de habilitación de vehículos (administración)
+
+`GET /admin/vehiculos` — sólo rol `administrador`. Es el listado de lectura que usa la
+pantalla de revisión para aprobar vehículos sin conocer UUIDs de antemano:
+
+```text
+GET /admin/vehiculos?estadoHabilitacion=pendiente&conductorUsuarioId=uuid&limite=20&cursor=0
+Authorization: Bearer <token-de-administrador>
+```
+
+Respuesta `200`:
+
+```json
+{
+  "vehiculos": [
+    {
+      "id": "uuid",
+      "conductorUsuarioId": "uuid",
+      "conductorNombre": "Chofer Uno",
+      "tipo": "auto",
+      "patente": "AB123CD",
+      "marca": "Toyota",
+      "modelo": "Corolla",
+      "anio": 2022,
+      "capacidadPasajeros": 4,
+      "accesible": false,
+      "estadoHabilitacion": "pendiente",
+      "motivoHabilitacion": null,
+      "licenciaVigente": true,
+      "seguroVigente": true,
+      "cedulaVigente": true,
+      "documentacionCompleta": true,
+      "creadoEn": "2026-11-20T10:00:00.000Z",
+      "actualizadoEn": "2026-11-20T10:00:00.000Z"
+    }
+  ],
+  "siguienteCursor": null,
+  "total": 1
+}
+```
+
+Reglas:
+
+- Ambos filtros son opcionales. El orden es `creadoEn ASC` con `id` como desempate estable.
+- `limite` es un entero entre 1 y 100 (por defecto 20). `cursor` es un desplazamiento en
+  texto (`0`, `20`, `40`...); si no es un entero no negativo responde
+  `400 CURSOR_INVALIDO`, y un límite fuera de rango responde `400 LIMITE_INVALIDO`.
+- `conductorUsuarioId` filtra por el usuario dueño del perfil (M1); un UUID inexistente
+  devuelve una página vacía con `total: 0`, no `404`.
+- `siguienteCursor` es `string | null`; `total` cuenta todos los vehículos que cumplen
+  los filtros, no sólo la página.
+- `conductorNombre` proviene de M1 por el puerto `ServicioIdentidad`; no hay JOIN entre
+  `identidad.usuarios` y `conductores.*`.
+- `licenciaVigente` exige una licencia del conductor con `venceEn >= hoy` (UTC);
+  `seguroVigente` y `cedulaVigente` exigen el documento del vehículo con la misma regla.
+  `documentacionCompleta` es la conjunción de las tres.
+- La respuesta no expone referencias de documentos, archivos, emails, teléfonos,
+  hashes ni coordenadas. La aprobación sigue usando
+  `PATCH /conductores/vehiculos/{vehiculoId}/habilitacion`.
+- Es una lectura acotada (máximo 100 filas, con índice de orden y filtro) y no crea
+  efectos externos, por lo que no exige `Idempotency-Key`.
+
+| Código | Descripción |
+|---|---|
+| `200` | Página de la cola de vehículos |
+| `400` | `DATOS_INVALIDOS`, `CURSOR_INVALIDO`, `LIMITE_INVALIDO` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `administrador` |
+
+Roles: `pasajero` ❌, `chofer` ❌, `operador` ❌, `administrador` ✅.
+
 ### Disponibilidad operativa
 
 `PUT /conductores/me/disponibilidad`, rol `chofer`:

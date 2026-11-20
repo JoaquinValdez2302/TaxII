@@ -28,8 +28,19 @@
  * @property {number} vehiculos
  * @property {number} vehiculosPendientes
  *
+ * @typedef {Object} FilaAdministracionVehiculo
+ * @property {import('./modelos.js').Vehiculo} vehiculo
+ * @property {string|null} conductorUsuarioId
+ *   Usuario dueño del perfil, resuelto dentro del esquema `conductores`.
+ * @property {boolean} licenciaVigente
+ * @property {boolean} seguroVigente
+ * @property {boolean} cedulaVigente
+ *
  * @typedef {Object} RepositorioConductores
  * @property {(datos: {estadoHabilitacion:string|null, estadoOperativo:string|null, limite:number, desplazamiento:number, ahora:Date}) => Promise<{filas:FilaAdministracionConductor[], total:number}>} listarAdministracion
  *   Página y total de perfiles que cumplen los filtros, ordenados por `creadoEn ASC`.
+ * @property {(datos: {estadoHabilitacion:string|null, conductorUsuarioId:string|null, limite:number, desplazamiento:number, ahora:Date}) => Promise<{filas:FilaAdministracionVehiculo[], total:number}>} listarVehiculosAdministracion
+ *   Página y total de vehículos que cumplen los filtros, ordenados por `creadoEn ASC`
+ *   con desempate por `id`, incluida la vigencia documental calculada por M3.
  */
 export {};

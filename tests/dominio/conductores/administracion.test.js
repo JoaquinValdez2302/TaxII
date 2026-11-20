@@ -56,8 +56,10 @@ async function sembrarConductor(contexto, {
     actualizadoEn: creadoEn,
   });
 
+  const creados = [];
+
   for (const [indice, vehiculo] of vehiculos.entries()) {
-    await repositorio.guardarVehiculo(new Vehiculo({
+    creados.push(await repositorio.guardarVehiculo(new Vehiculo({
       id: randomUUID(),
       conductorId: perfil.id,
       tipo: 'auto',
@@ -70,9 +72,9 @@ async function sembrarConductor(contexto, {
       accesible: false,
       estadoHabilitacion: vehiculo.estadoHabilitacion ?? 'pendiente',
       motivoHabilitacion: null,
-      creadoEn,
-      actualizadoEn: creadoEn,
-    }));
+      creadoEn: vehiculo.creadoEn ?? creadoEn,
+      actualizadoEn: vehiculo.actualizadoEn ?? vehiculo.creadoEn ?? creadoEn,
+    })));
   }
 
   if (licenciaVenceEn) {
@@ -88,7 +90,7 @@ async function sembrarConductor(contexto, {
   }
 
   await repositorio.guardarPerfil(perfil);
-  return { usuarioId, perfil };
+  return { usuarioId, perfil, vehiculos: creados };
 }
 
 test('la cola administrativa exige rol administrador y compone identidad por puerto', async () => {
@@ -228,5 +230,190 @@ test('filtros, paginación por desplazamiento y cursores inválidos', async () =
       contexto.casos.listarConductoresAdministracion({ actor: ADMIN, limite }),
       (error) => error.codigo === 'LIMITE_INVALIDO' && error.estadoHttp === 400,
     );
+  }
+});
+
+test('la cola administrativa de vehículos compone nombre, vigencia documental y pagina', async () => {
+  const contexto = crearContexto();
+  const choferUno = await sembrarConductor(contexto, {
+    nombre: 'Chofer Uno',
+    email: 'chofer1@taxii.test',
+    creadoEn: new Date('2026-01-01T10:00:00.000Z'),
+    licenciaVenceEn: '2090-12-31',
+    vehiculos: [
+      {
+        patente: 'AA111AA',
+        estadoHabilitacion: 'observado',
+        creadoEn: new Date('2026-01-01T11:00:00.000Z'),
+      },
+      {
+        patente: 'AA222AA',
+        estadoHabilitacion: 'pendiente',
+        creadoEn: new Date('2026-01-02T11:00:00.000Z'),
+      },
+    ],
+  });
+  const choferDos = await sembrarConductor(contexto, {
+    nombre: 'Chofer Dos',
+    email: 'chofer2@taxii.test',
+    creadoEn: new Date('2026-02-01T10:00:00.000Z'),
+    licenciaVenceEn: '2000-01-01',
+    vehiculos: [{
+      patente: 'BB111BB',
+      estadoHabilitacion: 'pendiente',
+      creadoEn: new Date('2026-02-01T11:00:00.000Z'),
+    }],
+  });
+  const [vehiculoUno, vehiculoDos] = choferUno.vehiculos;
+  const [vehiculoTres] = choferDos.vehiculos;
+
+  const documentos = [
+    [vehiculoUno, 'seguro', '2090-12-31'],
+    [vehiculoUno, 'cedula', '2090-12-31'],
+    [vehiculoDos, 'seguro', '2090-12-31'],
+    [vehiculoDos, 'cedula', '2000-01-01'],
+    [vehiculoTres, 'seguro', '2090-12-31'],
+    [vehiculoTres, 'cedula', '2090-12-31'],
+  ];
+  for (const [vehiculo, tipo, venceEn] of documentos) {
+    await contexto.repositorio.guardarDocumento(new Documento({
+      id: randomUUID(),
+      conductorId: vehiculo.conductorId,
+      vehiculoId: vehiculo.id,
+      tipo,
+      referencia: `referencia-${tipo}`,
+      venceEn,
+      actualizadoEn: vehiculo.creadoEn,
+    }));
+  }
+  await contexto.repositorio.guardarVehiculo(new Vehiculo({
+    ...vehiculoUno, estadoHabilitacion: 'observado',
+    motivoHabilitacion: 'Revisar cédula del conductor',
+  }));
+  await contexto.repositorio.guardarVehiculo(new Vehiculo({
+    ...vehiculoDos, estadoHabilitacion: 'pendiente', motivoHabilitacion: null,
+  }));
+  await contexto.repositorio.guardarVehiculo(new Vehiculo({
+    ...vehiculoTres, estadoHabilitacion: 'pendiente', motivoHabilitacion: null,
+  }));
+
+  await assert.rejects(
+    contexto.casos.listarVehiculosAdministracion({
+      actor: { id: 'operador', rol: 'operador' },
+    }),
+    (error) => error.codigo === 'ROL_INSUFICIENTE' && error.estadoHttp === 403,
+  );
+
+  const resultado = await contexto.casos.listarVehiculosAdministracion({ actor: ADMIN });
+  assert.equal(resultado.total, 3);
+  assert.equal(resultado.siguienteCursor, null);
+  assert.deepEqual(
+    resultado.vehiculos.map((vehiculo) => vehiculo.patente),
+    ['AA111AA', 'AA222AA', 'BB111BB'],
+  );
+
+  const [primero, segundo, tercero] = resultado.vehiculos;
+  assert.deepEqual(Object.keys(primero).sort(), [
+    'accesible', 'actualizadoEn', 'anio', 'capacidadPasajeros', 'cedulaVigente',
+    'conductorNombre', 'conductorUsuarioId', 'creadoEn', 'documentacionCompleta',
+    'estadoHabilitacion', 'id', 'licenciaVigente', 'marca', 'modelo',
+    'motivoHabilitacion', 'patente', 'seguroVigente', 'tipo',
+  ]);
+  assert.equal(primero.id, vehiculoUno.id);
+  assert.equal(primero.conductorUsuarioId, choferUno.usuarioId);
+  assert.equal(primero.conductorNombre, 'Chofer Uno');
+  assert.equal(primero.tipo, 'auto');
+  assert.equal(primero.patente, 'AA111AA');
+  assert.equal(primero.marca, 'Toyota');
+  assert.equal(primero.modelo, 'Etios');
+  assert.equal(primero.anio, 2020);
+  assert.equal(primero.capacidadPasajeros, 4);
+  assert.equal(primero.accesible, false);
+  assert.equal(primero.estadoHabilitacion, 'observado');
+  assert.equal(primero.motivoHabilitacion, 'Revisar cédula del conductor');
+  assert.equal(primero.licenciaVigente, true);
+  assert.equal(primero.seguroVigente, true);
+  assert.equal(primero.cedulaVigente, true);
+  assert.equal(primero.documentacionCompleta, true);
+  assert.deepEqual(primero.creadoEn, new Date('2026-01-01T11:00:00.000Z'));
+
+  assert.equal(segundo.cedulaVigente, false);
+  assert.equal(segundo.documentacionCompleta, false);
+  assert.equal(tercero.licenciaVigente, false);
+  assert.equal(tercero.conductorNombre, 'Chofer Dos');
+  assert.equal(tercero.documentacionCompleta, false);
+
+  const observados = await contexto.casos.listarVehiculosAdministracion({
+    actor: ADMIN, estadoHabilitacion: 'observado',
+  });
+  assert.equal(observados.total, 1);
+  assert.equal(observados.vehiculos[0].patente, 'AA111AA');
+
+  const delChoferUno = await contexto.casos.listarVehiculosAdministracion({
+    actor: ADMIN, conductorUsuarioId: choferUno.usuarioId,
+  });
+  assert.equal(delChoferUno.total, 2);
+  assert.deepEqual(
+    delChoferUno.vehiculos.map((vehiculo) => vehiculo.patente),
+    ['AA111AA', 'AA222AA'],
+  );
+
+  const combinados = await contexto.casos.listarVehiculosAdministracion({
+    actor: ADMIN, estadoHabilitacion: 'pendiente',
+    conductorUsuarioId: choferUno.usuarioId,
+  });
+  assert.equal(combinados.total, 1);
+  assert.equal(combinados.vehiculos[0].patente, 'AA222AA');
+
+  const inexistente = await contexto.casos.listarVehiculosAdministracion({
+    actor: ADMIN, conductorUsuarioId: randomUUID(),
+  });
+  assert.equal(inexistente.total, 0);
+  assert.deepEqual(inexistente.vehiculos, []);
+
+  const primeraPagina = await contexto.casos.listarVehiculosAdministracion({
+    actor: ADMIN, limite: 1,
+  });
+  assert.equal(primeraPagina.vehiculos.length, 1);
+  assert.equal(primeraPagina.vehiculos[0].patente, 'AA111AA');
+  assert.equal(primeraPagina.siguienteCursor, '1');
+  assert.equal(primeraPagina.total, 3);
+
+  const segundaPagina = await contexto.casos.listarVehiculosAdministracion({
+    actor: ADMIN, limite: 1, cursor: primeraPagina.siguienteCursor,
+  });
+  assert.equal(segundaPagina.vehiculos[0].patente, 'AA222AA');
+  assert.equal(segundaPagina.siguienteCursor, '2');
+
+  const terceraPagina = await contexto.casos.listarVehiculosAdministracion({
+    actor: ADMIN, limite: 1, cursor: '2',
+  });
+  assert.equal(terceraPagina.vehiculos[0].patente, 'BB111BB');
+  assert.equal(terceraPagina.siguienteCursor, null);
+
+  const fueraDeRango = await contexto.casos.listarVehiculosAdministracion({
+    actor: ADMIN, cursor: '3',
+  });
+  assert.deepEqual(fueraDeRango.vehiculos, []);
+  assert.equal(fueraDeRango.siguienteCursor, null);
+  assert.equal(fueraDeRango.total, 3);
+
+  for (const cursor of ['abc', '-1', '', '1.5', '99999999999999999999']) {
+    await assert.rejects(
+      contexto.casos.listarVehiculosAdministracion({ actor: ADMIN, cursor }),
+      (error) => error.codigo === 'CURSOR_INVALIDO' && error.estadoHttp === 400,
+    );
+  }
+
+  for (const limite of [0, -1, 101]) {
+    await assert.rejects(
+      contexto.casos.listarVehiculosAdministracion({ actor: ADMIN, limite }),
+      (error) => error.codigo === 'LIMITE_INVALIDO' && error.estadoHttp === 400,
+    );
+  }
+
+  const serializado = JSON.stringify(resultado);
+  for (const prohibido of ['referencia', 'documentos', 'conductorId', 'hashContrasena']) {
+    assert.equal(serializado.includes(prohibido), false, `no debe incluir ${prohibido}`);
   }
 });
