@@ -132,6 +132,12 @@ export interface OpcionesSuscripcionSse<T> {
   signal?: AbortSignal;
   token?: () => string | null;
   onError?: (error: unknown) => void;
+  /** Se invoca cuando el stream HTTP quedó abierto. */
+  onConectado?: () => void;
+  /** Se invoca antes de esperar el backoff e intentar de nuevo. */
+  onReconectando?: (intento: number, error: unknown) => void;
+  /** Se invoca una sola vez cuando el cliente deja de leer el stream. */
+  onCerrado?: () => void;
   maxReintentos?: number;
   backoffBaseMs?: number;
   backoffMaxMs?: number;
@@ -154,6 +160,9 @@ export async function suscribirSse<T>(
     signal,
     token = obtenerTokenAcceso,
     onError,
+    onConectado,
+    onReconectando,
+    onCerrado,
     maxReintentos = Number.POSITIVE_INFINITY,
     backoffBaseMs = 1_000,
     backoffMaxMs = 30_000
@@ -162,6 +171,15 @@ export async function suscribirSse<T>(
   let ultimoId = lastEventId;
   let intento = 0;
   let refrescoIntentado = false;
+  let cerrado = false;
+
+  function cerrar(): void {
+    if (cerrado) {
+      return;
+    }
+    cerrado = true;
+    onCerrado?.();
+  }
 
   while (!signal?.aborted) {
     try {
@@ -204,6 +222,7 @@ export async function suscribirSse<T>(
 
       intento = 0;
       refrescoIntentado = false;
+      onConectado?.();
       const lector = respuesta.body.getReader();
       const decodificador = new TextDecoder();
       const analizador = new AnalizadorSse();
@@ -234,25 +253,32 @@ export async function suscribirSse<T>(
       }
     } catch (error) {
       if (signal?.aborted || esCancelacion(error)) {
+        cerrar();
         return;
       }
       // Errores definitivos de autorización/ruta: no tiene sentido reintentar.
       if (esErrorNoReintentable(error)) {
         onError?.(error);
+        cerrar();
         return;
       }
       onError?.(error);
+      onReconectando?.(intento + 1, error);
     }
 
     if (signal?.aborted) {
+      cerrar();
       return;
     }
     intento += 1;
     if (intento > maxReintentos) {
+      cerrar();
       return;
     }
     await esperar(esperaConJitter(intento, backoffBaseMs, backoffMaxMs), signal);
   }
+
+  cerrar();
 }
 
 function convertirEvento<T>(marco: MarcoSse): EventoSse<T> {

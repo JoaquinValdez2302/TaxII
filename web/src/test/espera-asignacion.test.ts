@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ViajeActivo } from '$lib/features/despacho/api.js';
+import type { Viaje } from '$lib/features/viajes/tipos.js';
 import type { SolicitudDespacho } from '$lib/features/despacho/tipos.js';
 import { servidor } from './servidor.js';
 import EsperaAsignacionHarness from './EsperaAsignacionHarness.svelte';
@@ -39,7 +39,7 @@ function crearSolicitud(estado: SolicitudDespacho['estado']): SolicitudDespacho 
   };
 }
 
-const VIAJE: ViajeActivo = {
+const VIAJE: Viaje = {
   id: VIAJE_ID,
   solicitudId: SOLICITUD_ID,
   clienteUsuarioId: CLIENTE_ID,

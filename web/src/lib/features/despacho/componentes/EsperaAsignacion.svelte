@@ -21,7 +21,8 @@
   } from '../errores.js';
   import { erroresDeZod, esquemaCancelacionSolicitud } from '../esquemas.js';
   import { usarMutacionCancelarSolicitud } from '../mutaciones.js';
-  import { opcionesSolicitud, opcionesViajeActivo } from '../queries.js';
+  import { opcionesSolicitud } from '../queries.js';
+  import { opcionesViajeActivo } from '$lib/features/viajes/queries.js';
   import type { EstadoSolicitud, PuntoDespacho, SolicitudDespacho } from '../tipos.js';
 
   type Props = {

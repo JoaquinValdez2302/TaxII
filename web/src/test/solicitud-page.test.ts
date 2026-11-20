@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DireccionFrecuente, PreferenciasCliente } from '$lib/features/clientes/tipos.js';
-import type { ViajeActivo } from '$lib/features/despacho/api.js';
+import type { Viaje } from '$lib/features/viajes/tipos.js';
 import type { RespuestaEstimacion, SolicitudDespacho } from '$lib/features/despacho/tipos.js';
 import { servidor } from './servidor.js';
 import SolicitudPageHarness from './SolicitudPageHarness.svelte';
@@ -76,7 +76,7 @@ function crearSolicitud(estado: SolicitudDespacho['estado'] = 'buscando'): Solic
   };
 }
 
-const VIAJE: ViajeActivo = {
+const VIAJE: Viaje = {
   id: VIAJE_ID,
   solicitudId: SOLICITUD_ID,
   clienteUsuarioId: CLIENTE_ID,

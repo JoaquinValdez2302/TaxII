@@ -18,9 +18,10 @@
     descripcion: string;
     proximos: string[];
     acciones?: Snippet;
+    contenido?: Snippet;
   };
 
-  let { titulo, descripcion, proximos, acciones }: Props = $props();
+  let { titulo, descripcion, proximos, acciones, contenido }: Props = $props();
 
   const usuario = $derived(sesion.usuario);
 </script>
@@ -35,6 +36,8 @@
       {@render acciones?.()}
       <RoleBadge rol={usuario.rol} />
     </PageHeader>
+
+    {@render contenido?.()}
 
     <Card>
       <CardHeader>

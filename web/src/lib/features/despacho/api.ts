@@ -1,5 +1,4 @@
 import { solicitar } from '$lib/api/http.js';
-import type { components } from '$lib/api/tipos.generated.js';
 import type {
   DatosCancelacionSolicitud,
   DatosEstimacion,
@@ -62,15 +61,4 @@ export async function cancelarSolicitud(
     }
   );
   return respuesta.solicitud;
-}
-
-export type ViajeActivo = components['schemas']['Viaje'];
-
-interface RespuestaViajeActivo {
-  viaje: ViajeActivo | null;
-}
-
-export async function obtenerViajeActivo(): Promise<ViajeActivo | null> {
-  const respuesta = await solicitar<RespuestaViajeActivo>('/viajes/me/activo');
-  return respuesta.viaje;
 }

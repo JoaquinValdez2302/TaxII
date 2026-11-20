@@ -1,6 +1,11 @@
 <script lang="ts">
-  import { CirclePlus } from '@lucide/svelte';
+  import { createQuery } from '@tanstack/svelte-query';
+  import { CirclePlus, Route } from '@lucide/svelte';
   import LandingRol from '$lib/components/layout/LandingRol.svelte';
+  import { ETIQUETAS_ESTADO_VIAJE } from '$lib/features/viajes/eventos.js';
+  import { opcionesViajeActivo } from '$lib/features/viajes/queries.js';
+
+  const activo = createQuery(() => opcionesViajeActivo());
 </script>
 
 <LandingRol
@@ -20,5 +25,28 @@
       <CirclePlus class="size-4" aria-hidden="true" />
       Pedir viaje
     </a>
+  {/snippet}
+
+  {#snippet contenido()}
+    {#if activo.data}
+      <a
+        href={`/pasajero/viaje/${activo.data.id}`}
+        class="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950 shadow-sm transition-colors hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <span
+          class="flex size-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"
+          aria-hidden="true"
+        >
+          <Route class="size-5" />
+        </span>
+        <span class="min-w-0">
+          <span class="block font-semibold">Tenés un viaje activo</span>
+          <span class="block text-sm">
+            Estado: {ETIQUETAS_ESTADO_VIAJE[activo.data.estado]}. Tocá para ver el detalle y las
+            acciones del viaje.
+          </span>
+        </span>
+      </a>
+    {/if}
   {/snippet}
 </LandingRol>
