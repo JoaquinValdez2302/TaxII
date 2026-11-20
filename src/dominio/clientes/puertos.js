@@ -27,6 +27,8 @@
  *
  * @typedef {Object} ServicioIdentidad
  * @property {(usuarioId: string) => Promise<{id: string, email: string, nombre: string, rol: string, estado: string, creadoEn: Date}|null>} obtenerUsuario
+ * @property {(usuarioIds: string[]) => Promise<Array<{id: string, email: string, nombre: string, rol: string, estado: string, creadoEn: Date}>>} obtenerUsuarios
+ *   Lectura en lote para listados administrativos; nunca expone hash, sesiones ni tokens.
  *
  * @typedef {Object} Viaje
  * @property {string} id

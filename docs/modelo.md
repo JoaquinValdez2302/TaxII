@@ -205,6 +205,17 @@ el administrador aprobó el registro. El documento es válido durante todo su d�
   un conductor puede valorar a cada pasajero de un viaje compartido una sola vez,
   sólo tras la finalización confirmada por M6.
 
+### Cola de habilitación
+
+El listado `GET /admin/conductores` es una vista de lectura, no una entidad nueva. M3
+pagina y cuenta sus perfiles por `creadoEn ASC` (desempate por `id`) y calcula
+`licenciaVigente`, `vehiculos` y `vehiculosPendientes` con sus propias tablas. La
+identidad (`nombre`, `email`, `estadoUsuario`) se compone después, en el caso de uso,
+mediante el puerto `ServicioIdentidad`; no se hace JOIN entre `identidad.usuarios` y
+`conductores.*`. El cursor es un desplazamiento en texto y `total` cuenta todos los
+perfiles que cumplen los filtros. No se exponen hashes, sesiones, tokens ni referencias
+documentales.
+
 ### Contrato con M4/M5/M6
 
 - M4 es dueño de las ubicaciones con TTL y de la proximidad; consulta la elegibilidad
@@ -446,7 +457,8 @@ candidatos a M4. M6 lee la asignación de M5 (`obtenerAsignacion`), le pide reab
 (`reabrirSolicitud`), libera al conductor en M3, obtiene de M3 la capacidad del vehículo
 (`obtenerCapacidadVehiculo`), calcula compatibilidad con `ServicioMapas` y consulta el importe
 del cargo o de la tarifa compartida al puerto `ServicioTarifas`. No hay claves foráneas ni joins
-entre esquemas.
+entre esquemas. La cola administrativa de conductores también compone M3 con M1 por el puerto
+`ServicioIdentidad` (`obtenerUsuarios` en lote) y nunca consulta el esquema `identidad`.
 
 M6 es quien implementa `ServicioViajes`, de modo que M2 y M3 dependen de M6 y M6 depende de
 M3: es un ciclo real, que se rompe con una referencia diferida en el punto de composición y no

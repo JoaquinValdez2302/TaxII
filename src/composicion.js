@@ -170,6 +170,9 @@ export async function crearAplicacion({
     dependencias.notificador ??
     (entorno.NODE_ENV === 'test' ? crearNotificadorMemoria() : crearNotificadorLog());
 
+  // M1 sigue siendo el dueño de la identidad. Este adaptador expone `obtenerUsuario` para
+  // las lecturas puntuales de M2/M3 y `obtenerUsuarios` en lote para la cola administrativa
+  // de M3; ambos modos (memoria y PostgreSQL) comparten el mismo puerto.
   const servicioIdentidad =
     dependencias.servicioIdentidad ??
     crearServicioIdentidad({ repositorioUsuarios: repositorios.usuarios });

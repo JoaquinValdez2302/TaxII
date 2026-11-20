@@ -496,6 +496,71 @@ Sólo se habilita un conductor con licencia vigente, y un vehículo con licencia
 seguro y cédula vigentes. Toda decisión registra `estadoAnterior`, `estadoNuevo`,
 `actorId`, `motivo` y `creadoEn`, sin endpoint de borrado.
 
+### Cola de habilitación (administración)
+
+`GET /admin/conductores` — sólo rol `administrador`. Es el listado de lectura que usa la
+pantalla de revisión para no depender de UUIDs conocidos de antemano:
+
+```text
+GET /admin/conductores?estadoHabilitacion=pendiente&estadoOperativo=desconectado&limite=20&cursor=0
+Authorization: Bearer <token-de-administrador>
+```
+
+Respuesta `200`:
+
+```json
+{
+  "conductores": [
+    {
+      "usuarioId": "uuid",
+      "nombre": "Chofer Uno",
+      "email": "driver1@taxii.test",
+      "telefono": "+54 11 5555-1234",
+      "estadoUsuario": "activo",
+      "estadoHabilitacion": "pendiente",
+      "motivoHabilitacion": null,
+      "estadoOperativo": "desconectado",
+      "licenciaVigente": true,
+      "vehiculos": 2,
+      "vehiculosPendientes": 1,
+      "creadoEn": "2026-11-20T10:00:00.000Z",
+      "actualizadoEn": "2026-11-20T10:00:00.000Z"
+    }
+  ],
+  "siguienteCursor": "20",
+  "total": 3
+}
+```
+
+Reglas:
+
+- Ambos filtros son opcionales. El orden es `creadoEn ASC` con `id` como desempate estable.
+- `limite` es un entero entre 1 y 100 (por defecto 20). `cursor` es un desplazamiento en
+  texto (`0`, `20`, `40`...); si no es un entero no negativo responde
+  `400 CURSOR_INVALIDO`, y un límite fuera de rango responde `400 LIMITE_INVALIDO`.
+- `siguienteCursor` es `string | null`; `total` cuenta todos los conductores que cumplen
+  los filtros, no sólo la página.
+- `nombre`, `email` y `estadoUsuario` provienen de M1 por el puerto `ServicioIdentidad`.
+  No hay JOIN entre `identidad.usuarios` y `conductores.*`.
+- `licenciaVigente` indica que existe una licencia del conductor con `venceEn >= hoy` (UTC).
+  `vehiculos` es la cantidad total y `vehiculosPendientes` la de vehículos en estado
+  `pendiente`.
+- La respuesta no expone `hashContrasena`, tokens, sesiones, referencias de documentos ni
+  coordenadas. El detalle sigue usando `GET /conductores/{usuarioId}`, `/vehiculos`,
+  `/documentos` y `/revisiones`.
+- Es una lectura acotada (máximo 100 filas, con índice de orden) y no crea efectos externos,
+  por lo que no exige `Idempotency-Key`. No se agrega un rate limit específico: el costo está
+  acotado por la paginación y el endpoint sigue detrás de autenticación y autorización.
+
+| Código | Descripción |
+|---|---|
+| `200` | Página de la cola de habilitación |
+| `400` | `DATOS_INVALIDOS`, `CURSOR_INVALIDO`, `LIMITE_INVALIDO` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `administrador` |
+
+Roles: `pasajero` ❌, `chofer` ❌, `operador` ❌, `administrador` ✅.
+
 ### Disponibilidad operativa
 
 `PUT /conductores/me/disponibilidad`, rol `chofer`:

@@ -4,7 +4,7 @@ import {
 } from '../errores.js';
 import { ROLES, ESTADOS_USUARIO } from '../identidad/Usuario.js';
 import { Conductor, Vehiculo, Documento, CalificacionCliente } from './modelos.js';
-import { documentoVigente, fechaISO, telefonoConductor, texto, validarPuntaje, validarVehiculo } from './valores.js';
+import { documentoVigente, desplazamientoDeCursor, fechaISO, limiteDePagina, telefonoConductor, texto, validarPuntaje, validarVehiculo } from './valores.js';
 
 function exigirConductor(actor) {
   if (actor.rol !== ROLES.CHOFER) {
@@ -12,9 +12,9 @@ function exigirConductor(actor) {
   }
 }
 
-function exigirAdministrador(actor) {
+function exigirAdministrador(actor, mensaje = 'Sólo un administrador puede habilitar recursos.') {
   if (actor.rol !== ROLES.ADMINISTRADOR) {
-    throw new ErrorDeAutorizacion('ROL_INSUFICIENTE', 'Sólo un administrador puede habilitar recursos.');
+    throw new ErrorDeAutorizacion('ROL_INSUFICIENTE', mensaje);
   }
 }
 
@@ -207,6 +207,57 @@ export function crearCasosConductores({ repositorio, servicioIdentidad, servicio
       puedeConsultar(actor, usuarioId);
       const perfil = await perfilRequerido(usuarioId);
       return { revisiones: await repositorio.listarRevisiones(perfil.id) };
+    },
+
+    /**
+     * Cola de habilitación para administración. M3 pagina y cuenta sus propios perfiles;
+     * nombre, email y estado de la cuenta se piden a M1 por el puerto, sin JOIN entre
+     * esquemas. El orden es `creadoEn ASC` (con `id` como desempate estable) y el cursor es
+     * un desplazamiento en texto, no una clave opaca.
+     */
+    async listarConductoresAdministracion({
+      actor, estadoHabilitacion, estadoOperativo, limite, cursor,
+    }) {
+      exigirAdministrador(actor, 'Sólo un administrador puede consultar la cola de habilitación.');
+      const limiteNumerico = limiteDePagina(limite);
+      const desplazamiento = desplazamientoDeCursor(cursor);
+      const { filas, total } = await repositorio.listarAdministracion({
+        estadoHabilitacion: estadoHabilitacion ?? null,
+        estadoOperativo: estadoOperativo ?? null,
+        limite: limiteNumerico,
+        desplazamiento,
+        ahora: ahora(),
+      });
+      const usuarios = await servicioIdentidad.obtenerUsuarios(
+        filas.map((fila) => fila.perfil.usuarioId),
+      );
+      const usuariosPorId = new Map(usuarios.map((usuario) => [usuario.id, usuario]));
+
+      return {
+        conductores: filas.map((fila) => {
+          const usuario = usuariosPorId.get(fila.perfil.usuarioId) ?? null;
+          return {
+            usuarioId: fila.perfil.usuarioId,
+            nombre: usuario?.nombre ?? null,
+            email: usuario?.email ?? null,
+            telefono: fila.perfil.telefono,
+            estadoUsuario: usuario?.estado ?? null,
+            estadoHabilitacion: fila.perfil.estadoHabilitacion,
+            motivoHabilitacion: fila.perfil.motivoHabilitacion,
+            estadoOperativo: fila.perfil.estadoOperativo,
+            licenciaVigente: fila.licenciaVigente,
+            vehiculos: fila.vehiculos,
+            vehiculosPendientes: fila.vehiculosPendientes,
+            creadoEn: fila.perfil.creadoEn,
+            actualizadoEn: fila.perfil.actualizadoEn,
+          };
+        }),
+        siguienteCursor:
+          desplazamiento + limiteNumerico < total
+            ? String(desplazamiento + limiteNumerico)
+            : null,
+        total,
+      };
     },
 
     async establecerDisponibilidad({ actor, datos }) {

@@ -118,6 +118,53 @@ export function crearRepositorioConductoresPg(pool) {
       );
       return rows.map(mapearVehiculo);
     },
+    /**
+     * Cola de habilitación: M3 pagina y cuenta sus perfiles con las dos consultas
+     * parametrizadas. La identidad no se consulta acá; M1 la compone en el caso de uso.
+     * `id` desempata el orden para que el cursor-desplazamiento sea estable.
+     */
+    async listarAdministracion({
+      estadoHabilitacion = null, estadoOperativo = null, limite, desplazamiento, ahora,
+    }) {
+      const filtros = [estadoHabilitacion, estadoOperativo];
+      const [pagina, conteo] = await Promise.all([
+        pool.query(
+          `SELECT ${PERFIL},
+             EXISTS (
+               SELECT 1 FROM conductores.documentos d
+                WHERE d.conductor_id = p.id AND d.tipo = 'licencia' AND d.vehiculo_id IS NULL
+                  AND d.vence_en >= ($5::timestamptz AT TIME ZONE 'UTC')::date
+             ) AS licencia_vigente,
+             (SELECT count(*)::integer FROM conductores.vehiculos v
+               WHERE v.conductor_id = p.id) AS vehiculos,
+             (SELECT count(*)::integer FROM conductores.vehiculos v
+               WHERE v.conductor_id = p.id AND v.estado_habilitacion = 'pendiente') AS vehiculos_pendientes
+            FROM conductores.perfiles p
+            WHERE ($1::text IS NULL OR p.estado_habilitacion = $1)
+              AND ($2::text IS NULL OR p.estado_operativo = $2)
+            ORDER BY p.creado_en ASC, p.id ASC
+            LIMIT $3 OFFSET $4`,
+          [...filtros, limite, desplazamiento, ahora],
+        ),
+        pool.query(
+          `SELECT count(*)::integer AS total
+             FROM conductores.perfiles p
+            WHERE ($1::text IS NULL OR p.estado_habilitacion = $1)
+              AND ($2::text IS NULL OR p.estado_operativo = $2)`,
+          filtros,
+        ),
+      ]);
+
+      return {
+        filas: pagina.rows.map((fila) => ({
+          perfil: mapearPerfil(fila),
+          licenciaVigente: Boolean(fila.licencia_vigente),
+          vehiculos: fila.vehiculos,
+          vehiculosPendientes: fila.vehiculos_pendientes,
+        })),
+        total: conteo.rows[0]?.total ?? 0,
+      };
+    },
     async guardarVehiculo(vehiculo) {
       try {
         return await transaccion(pool, async (cliente) => {

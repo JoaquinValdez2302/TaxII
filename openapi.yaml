@@ -1,15 +1,17 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores y ubicación
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
-    M3 (conductores, vehículos, habilitaciones, documentación y disponibilidad)
-    y M4 (posiciones de conductores, cercanía, ETA y geocodificación).
+    M3 (conductores, vehículos, habilitaciones, documentación, disponibilidad y cola
+    administrativa) y M4 (posiciones de conductores, cercanía, ETA y geocodificación).
     M3 ofrece puertos internos para M4/M5/M6; la validación de calificaciones requiere M6.
     La búsqueda de conductores cercanos es una operación interna de M5; por HTTP sólo la
-    consultan operadores y administradores (privacidad RF-4.7).
+    consultan operadores y administradores (privacidad RF-4.7). El listado
+    `GET /admin/conductores` compone identidad de M1 y perfiles de M3 exclusivamente por
+    puertos, sin JOIN entre esquemas.
   license:
     name: Uso académico
     url: https://example.org/licencia-academica
@@ -28,7 +30,7 @@ tags:
   - name: Conductores
     description: Perfil, vehículos, documentos, disponibilidad y calificaciones de clientes.
   - name: Habilitaciones
-    description: Revisión administrativa, suspensiones y auditoría de conductores y vehículos.
+    description: Cola de habilitación, revisión administrativa, suspensiones y auditoría de conductores y vehículos.
   - name: Ubicación
     description: Posiciones de conductores, cercanía, ETA y geocodificación (M4).
   - name: Despacho
@@ -88,6 +90,32 @@ components:
       in: path
       required: true
       schema: {type: string, enum: [seguro, cedula]}
+    EstadoHabilitacionConductor:
+      name: estadoHabilitacion
+      in: query
+      required: false
+      description: Filtra la cola por estado de habilitación del conductor.
+      schema: {type: string, enum: [pendiente, observado, habilitado, suspendido, rechazado]}
+    EstadoOperativoConductor:
+      name: estadoOperativo
+      in: query
+      required: false
+      description: Filtra la cola por estado operativo del conductor.
+      schema: {type: string, enum: [desconectado, no_disponible, disponible, reservado, ocupado]}
+    LimiteConductores:
+      name: limite
+      in: query
+      required: false
+      description: Cantidad de conductores por página. Fuera del rango responde LIMITE_INVALIDO.
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    CursorConductores:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+        `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+      schema: {type: string, pattern: '^[0-9]+$'}
   schemas:
     Rol:
       type: string
@@ -567,6 +595,54 @@ components:
         vehiculos:
           type: array
           items: {$ref: '#/components/schemas/VehiculoConductor'}
+    ConductorAdministracion:
+      type: object
+      required: [usuarioId, nombre, email, telefono, estadoUsuario, estadoHabilitacion,
+        motivoHabilitacion, estadoOperativo, licenciaVigente, vehiculos, vehiculosPendientes,
+        creadoEn, actualizadoEn]
+      properties:
+        usuarioId: {type: string, format: uuid}
+        nombre:
+          type: [string, 'null']
+          description: Proviene de M1 por el puerto ServicioIdentidad; no se consulta su esquema.
+        email:
+          type: [string, 'null']
+          format: email
+        telefono: {type: [string, 'null']}
+        estadoUsuario:
+          description: Proviene de M1. Nulo sólo ante un perfil huérfano inconsistente.
+          oneOf:
+            - $ref: '#/components/schemas/EstadoUsuario'
+            - type: 'null'
+        estadoHabilitacion: {type: string, enum: [pendiente, observado, habilitado, suspendido, rechazado]}
+        motivoHabilitacion: {type: [string, 'null']}
+        estadoOperativo: {type: string, enum: [desconectado, no_disponible, disponible, reservado, ocupado]}
+        licenciaVigente:
+          type: boolean
+          description: Existe una licencia del conductor con venceEn mayor o igual a hoy (UTC).
+        vehiculos:
+          type: integer
+          minimum: 0
+          description: Cantidad total de vehículos del conductor.
+        vehiculosPendientes:
+          type: integer
+          minimum: 0
+          description: Cantidad de vehículos con estadoHabilitacion pendiente.
+        creadoEn: {type: string, format: date-time}
+        actualizadoEn: {type: string, format: date-time}
+    ListaConductoresAdministracion:
+      type: object
+      required: [conductores, siguienteCursor, total]
+      properties:
+        conductores:
+          type: array
+          items: {$ref: '#/components/schemas/ConductorAdministracion'}
+        siguienteCursor:
+          type: [string, 'null']
+        total:
+          type: integer
+          minimum: 0
+          description: Total de conductores que cumplen los filtros, no sólo la página.
     DocumentoConductorEntrada:
       type: object
       additionalProperties: false
@@ -1173,6 +1249,9 @@ components:
     Vehiculos200:
       description: Lista de vehículos
       content: {application/json: {schema: {$ref: '#/components/schemas/ListaVehiculos'}}}
+    ConductoresAdministracion200:
+      description: Página de la cola de habilitación con identidad compuesta
+      content: {application/json: {schema: {$ref: '#/components/schemas/ListaConductoresAdministracion'}}}
     Documento200:
       description: Metadatos documentales actualizados
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaDocumento'}}}
@@ -2301,6 +2380,32 @@ paths:
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
         '404': {$ref: '#/components/responses/Error404'}
+  /admin/conductores:
+    get:
+      operationId: listarConductoresAdministracion
+      tags: [Habilitaciones]
+      summary: Cola de habilitación de conductores
+      description: |
+        Sólo rol `administrador`. Devuelve los perfiles de conductor ordenados por
+        `creadoEn ASC` (desempate por `id`) para atender primero a quienes esperan revisión.
+        `nombre`, `email` y `estadoUsuario` se piden a M1 por el puerto `ServicioIdentidad`;
+        no hay JOIN entre `identidad.usuarios` y `conductores.*`. `licenciaVigente` exige una
+        licencia del conductor con vencimiento mayor o igual a hoy (UTC). `vehiculos` y
+        `vehiculosPendientes` cuentan los vehículos del perfil. `total` cuenta todos los que
+        cumplen los filtros, no sólo la página. La paginación usa un cursor de texto que
+        representa un desplazamiento; un cursor mal formado responde `CURSOR_INVALIDO`.
+        Endpoint de sólo lectura: no crea recursos y no usa `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/EstadoHabilitacionConductor'
+        - $ref: '#/components/parameters/EstadoOperativoConductor'
+        - $ref: '#/components/parameters/LimiteConductores'
+        - $ref: '#/components/parameters/CursorConductores'
+      responses:
+        '200': {$ref: '#/components/responses/ConductoresAdministracion200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
   /ubicaciones/conductores/me:
     get:
       operationId: obtenerMiPosicion

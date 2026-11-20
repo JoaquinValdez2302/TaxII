@@ -16,5 +16,20 @@
  * @property {(datos: {usuarioId:string}) => Promise<{usuarioId:string, estadoOperativo:string, vehiculoActivoId:string|null}|null>} consultarEstadoOperativo
  * @property {(datos: {usuarioId:string, vehiculoId?:string}) => Promise<number|null>} obtenerCapacidadVehiculo
  *   Capacidad congelada del vehículo activo o del indicado. M6 la guarda al abrir el viaje.
+ *
+ * @typedef {Object} ServicioIdentidadConductores
+ * @property {(usuarioId:string) => Promise<{id:string, email:string, nombre:string, rol:string, estado:string, creadoEn:Date}|null>} obtenerUsuario
+ * @property {(usuarioIds:string[]) => Promise<Array<{id:string, email:string, nombre:string, rol:string, estado:string, creadoEn:Date}>>} obtenerUsuarios
+ *   Lectura en lote para composiciones de listados; M1 sigue siendo el dueño de la identidad.
+ *
+ * @typedef {Object} FilaAdministracionConductor
+ * @property {import('./modelos.js').Conductor} perfil
+ * @property {boolean} licenciaVigente
+ * @property {number} vehiculos
+ * @property {number} vehiculosPendientes
+ *
+ * @typedef {Object} RepositorioConductores
+ * @property {(datos: {estadoHabilitacion:string|null, estadoOperativo:string|null, limite:number, desplazamiento:number, ahora:Date}) => Promise<{filas:FilaAdministracionConductor[], total:number}>} listarAdministracion
+ *   Página y total de perfiles que cumplen los filtros, ordenados por `creadoEn ASC`.
  */
 export {};

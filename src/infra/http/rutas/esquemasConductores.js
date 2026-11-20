@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { ESTADOS_HABILITACION, TIPOS_VEHICULO } from '../../../dominio/conductores/modelos.js';
+import {
+  ESTADOS_HABILITACION, ESTADOS_OPERATIVOS, TIPOS_VEHICULO,
+} from '../../../dominio/conductores/modelos.js';
 
 export const esquemaPerfilConductor = z.strictObject({
   telefono: z.string().trim().max(25).nullable().optional(),
@@ -45,4 +47,16 @@ export const parametroConductor = z.strictObject({ usuarioId: z.uuid() });
 export const parametroVehiculo = z.strictObject({ vehiculoId: z.uuid() });
 export const parametroDocumentoVehiculo = z.strictObject({
   vehiculoId: z.uuid(), tipo: z.enum(['seguro', 'cedula']),
+});
+
+/**
+ * La cola administrativa acepta un cursor de texto y un límite numérico. El rango 1..100 y
+ * el formato del cursor se validan además en el dominio, que es quien devuelve
+ * `LIMITE_INVALIDO` y `CURSOR_INVALIDO`; Zod sólo rechaza valores que no son numéricos.
+ */
+export const esquemaListarConductoresAdministracion = z.strictObject({
+  estadoHabilitacion: z.enum(ESTADOS_HABILITACION).optional(),
+  estadoOperativo: z.enum(ESTADOS_OPERATIVOS).optional(),
+  limite: z.coerce.number().int().optional(),
+  cursor: z.string().optional(),
 });

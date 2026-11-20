@@ -13,6 +13,10 @@ export function crearRepositorioUsuariosMemoria() {
       return porId.get(id) ?? null;
     },
 
+    async buscarPorIds(ids) {
+      return ids.map((id) => porId.get(id)).filter(Boolean);
+    },
+
     async guardar(usuario) {
       if (porEmail.has(usuario.email)) {
         throw new ErrorDeConflicto('EMAIL_YA_REGISTRADO', 'Ya existe una cuenta con ese email.');

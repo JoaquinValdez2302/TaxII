@@ -40,6 +40,17 @@ export function crearRepositorioUsuariosPg(pool) {
       return mapear(rows[0]);
     },
 
+    async buscarPorIds(ids) {
+      if (!ids?.length) return [];
+      const { rows } = await pool.query(
+        `SELECT id, email, nombre, rol, hash_contrasena, estado, creado_en, actualizado_en
+           FROM identidad.usuarios
+          WHERE id = ANY($1::uuid[])`,
+        [ids],
+      );
+      return rows.map(mapear);
+    },
+
     async guardar(usuario) {
       try {
         await pool.query(

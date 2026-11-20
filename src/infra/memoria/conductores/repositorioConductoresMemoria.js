@@ -43,6 +43,29 @@ export function crearRepositorioConductoresMemoria() {
     async listarVehiculos(conductorId) {
       return [...vehiculos.values()].filter((v) => v.conductorId === conductorId);
     },
+    async listarAdministracion({
+      estadoHabilitacion = null, estadoOperativo = null, limite, desplazamiento, ahora,
+    }) {
+      const filtrados = [...perfiles.values()]
+        .filter((perfil) => (!estadoHabilitacion || perfil.estadoHabilitacion === estadoHabilitacion) &&
+          (!estadoOperativo || perfil.estadoOperativo === estadoOperativo))
+        .sort((a, b) => new Date(a.creadoEn).getTime() - new Date(b.creadoEn).getTime() ||
+          (a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)))
+
+      const filas = filtrados.slice(desplazamiento, desplazamiento + limite).map((perfil) => {
+        const propios = [...vehiculos.values()].filter((v) => v.conductorId === perfil.id);
+        const licencia = [...documentos.values()].find((d) => d.conductorId === perfil.id &&
+          d.tipo === 'licencia' && d.vehiculoId === null);
+        return {
+          perfil,
+          licenciaVigente: documentoVigente(licencia, ahora),
+          vehiculos: propios.length,
+          vehiculosPendientes: propios.filter((v) => v.estadoHabilitacion === 'pendiente').length,
+        };
+      });
+
+      return { filas, total: filtrados.length };
+    },
     async guardarVehiculo(vehiculo) {
       if ([...vehiculos.values()].some((v) => v.id !== vehiculo.id && v.patente === vehiculo.patente)) {
         throw new ErrorDeConflicto('PATENTE_DUPLICADA', 'La patente ya está registrada.');

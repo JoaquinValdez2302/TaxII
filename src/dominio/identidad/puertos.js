@@ -5,6 +5,8 @@
  * @typedef {Object} RepositorioUsuarios
  * @property {(emailNormalizado: string) => Promise<import('./Usuario.js').Usuario|null>} buscarPorEmailNormalizado
  * @property {(id: string) => Promise<import('./Usuario.js').Usuario|null>} buscarPorId
+ * @property {(ids: string[]) => Promise<import('./Usuario.js').Usuario[]>} buscarPorIds
+ *   Lectura en lote para que otros módulos compongan listados sin consultar este esquema.
  * @property {(usuario: import('./Usuario.js').Usuario) => Promise<void>} guardar
  * @property {(id: string, hashContrasena: string, fecha: Date) => Promise<void>} actualizarHashContrasena
  * @property {(id: string, estado: string, fecha: Date) => Promise<void>} actualizarEstado
