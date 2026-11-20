@@ -34,8 +34,8 @@ The system must be runnable on a machine with none of the external technologies 
 
 Project agents live in `.opencode/agents/`:
 
-- `backend-planner` — read-only planning agent; loads the backend skills and does not edit code.
-- `backend-dev` — implementation agent; can be selected as primary or launched as a subagent.
+- `backend-planner` — primary planning/orchestration agent; delegates approved implementation slices to `backend-dev` and reviews/commits them.
+- `backend-dev` — backend implementation subagent; cannot be selected directly as a primary agent.
 - `frontend-orchestrator` — coordinates frontend work and delegates to `frontend-dev`.
 - `frontend-dev` — implements the SvelteKit frontend.
 

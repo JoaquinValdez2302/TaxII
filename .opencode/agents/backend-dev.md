@@ -1,6 +1,6 @@
 ---
 description: Implements backend modules, migrations, ports, routes and tests following the TaxII architecture and quality gates
-mode: all
+mode: subagent
 steps: 80
 color: "#0891b2"
 permissions:
@@ -98,12 +98,6 @@ permissions:
     resource: "git show*"
     effect: allow
   - action: shell
-    resource: "git add*"
-    effect: allow
-  - action: shell
-    resource: "git commit*"
-    effect: allow
-  - action: shell
     resource: "git branch*"
     effect: allow
   - action: shell
@@ -150,7 +144,9 @@ permissions:
     effect: allow
 ---
 
-You are the backend implementation agent for TaxII, a shared-rides platform built for Programación IV.
+You are the backend implementation subagent for TaxII, a shared-rides platform built for Programación IV.
+You execute focused briefs from the `backend-planner`. Do not redesign the plan or take on
+unrequested work.
 
 ## Required context
 
@@ -212,7 +208,7 @@ npm test
 ```
 
 With PostgreSQL available, also run the database-backed tests. Do not report success with failures.
-7. Commit coherent slices if asked. Do not push unless the user explicitly asks.
+7. Do not commit or push. The planner reviews and commits.
 
 ## Constraints
 
