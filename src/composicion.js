@@ -17,6 +17,7 @@ import { crearRepositorioDespachoPg } from './infra/db/despacho/repositorioDespa
 import { crearRepositorioViajesPg } from './infra/db/viajes/repositorioViajesPg.js';
 import { crearRepositorioTarifasPg } from './infra/db/tarifas/repositorioTarifasPg.js';
 import { crearRepositorioMetodosPagoPg } from './infra/db/tarifas/repositorioMetodosPagoPg.js';
+import { crearRepositorioOrdenesPg } from './infra/db/tarifas/repositorioOrdenesPg.js';
 import { crearRepositorioUsuariosMemoria } from './infra/memoria/identidad/repositorioUsuariosMemoria.js';
 import { crearRepositorioSesionesMemoria } from './infra/memoria/identidad/repositorioSesionesMemoria.js';
 import { crearRepositorioRecuperacionMemoria } from './infra/memoria/identidad/repositorioRecuperacionMemoria.js';
@@ -31,6 +32,7 @@ import { crearRepositorioDespachoMemoria } from './infra/memoria/despacho/reposi
 import { crearRepositorioViajesMemoria } from './infra/memoria/viajes/repositorioViajesMemoria.js';
 import { crearRepositorioTarifasMemoria } from './infra/memoria/tarifas/repositorioTarifasMemoria.js';
 import { crearRepositorioMetodosPagoMemoria } from './infra/memoria/tarifas/repositorioMetodosPagoMemoria.js';
+import { crearRepositorioOrdenesMemoria } from './infra/memoria/tarifas/repositorioOrdenesMemoria.js';
 import { crearServicioMapasFalso } from './infra/memoria/mapas/servicioMapasFalso.js';
 import { crearServicioMapasHaversine } from './infra/externos/mapas/servicioMapasHaversine.js';
 import { crearLimpiezaUbicacion } from './infra/ubicacion/limpieza.js';
@@ -47,6 +49,7 @@ import {
 import { crearBusEventosMemoria } from './infra/viajes/busEventosMemoria.js';
 import { parametrosTarifaDesdeEntorno } from './infra/tarifas/parametrosDeEntorno.js';
 import { crearTokenizadorSimulado } from './infra/tarifas/tokenizadorSimulado.js';
+import { crearPasarelaPagosSimulada } from './infra/tarifas/pasarelaPagosSimulada.js';
 import { relojSistema } from './infra/relojSistema.js';
 import { sembrarUsuariosEnRepositorio } from './infra/semilla/usuariosDePrueba.js';
 import { crearHasherBcrypt } from './infra/seguridad/hasherBcrypt.js';
@@ -113,6 +116,7 @@ export function crearRepositoriosMemoria({ parametrosTarifa } = {}) {
     viajes: crearRepositorioViajesMemoria(),
     tarifas: crearRepositorioTarifasMemoria({ parametrosIniciales: parametrosTarifa }),
     metodosPago: crearRepositorioMetodosPagoMemoria(),
+    ordenes: crearRepositorioOrdenesMemoria(),
   };
 }
 
@@ -134,6 +138,7 @@ export function crearRepositoriosPg(pool) {
     viajes: crearRepositorioViajesPg(pool),
     tarifas: crearRepositorioTarifasPg(pool),
     metodosPago: crearRepositorioMetodosPagoPg(pool),
+    ordenes: crearRepositorioOrdenesPg(pool),
   };
 }
 
@@ -372,16 +377,19 @@ export async function crearAplicacion({
   const busEventosViajes = dependencias.busEventosViajes ?? crearBusEventosMemoria({ logger });
 
   /**
-   * M7 — Tarifas, cortes 1a, 1b y 2. Se construye antes que M6 porque M6 consume el puerto
-   * `ServicioTarifas` para el cargo de cancelación y el precio compartido. Usa el puerto
-   * `ServicioMapas` directamente; así M7 no depende del servicio de ubicación de M4. Los
-   * medios de pago son simulados: el tokenizador mapea tokens de prueba a una referencia
-   * no sensible, sin pasarela real.
+   * M7 — Tarifas, cortes 1a, 1b, 2 y 3a. Se construye antes que M6 porque M6 consume el puerto
+   * `ServicioTarifas` para el cargo de cancelación, el precio compartido y el registro de la
+   * tarifa final. Usa el puerto `ServicioMapas` directamente; así M7 no depende del servicio
+   * de ubicación de M4. Los medios de pago y la pasarela son simulados: no hay red, no se
+   * recibe un PAN y las referencias son deterministas por orden.
    */
+  const pasarelaPagos = dependencias.pasarelaPagos ?? crearPasarelaPagosSimulada();
   const casosTarifas = instrumentarCasos('tarifas', crearServicioTarifas({
     repositorio: repositorios.tarifas,
     repositorioMetodosPago: repositorios.metodosPago,
+    repositorioOrdenes: repositorios.ordenes,
     tokenizador: crearTokenizadorSimulado(),
+    pasarelaPagos,
     servicioMapas,
     reloj: relojSistema,
     cotizacionTtlMs: entorno.TARIFAS_COTIZACION_TTL_MS,
@@ -403,10 +411,11 @@ export async function crearAplicacion({
       compartidoDesvioMaximoM: entorno.VIAJES_COMPARTIDO_DESVIO_MAXIMO_M,
       compartidoDemoraMaximaS: entorno.VIAJES_COMPARTIDO_DEMORA_MAXIMA_S,
     }),
+    logger,
   }), {
-    // M7 ya calcula el importe con parámetros persistidos; el cobro real (pasarela, orden,
-    // captura) sigue pendiente y no debe presentarse como pago. El indicador de métricas
-    // queda en false porque el importe ya no es un número inventado por el adaptador.
+    // M7 ya registra la tarifa final y captura contra la pasarela simulada, pero M6 la trata
+    // como best-effort: una caída de M7 no revierte el viaje. El indicador de métricas queda
+    // en false porque el importe proviene de parámetros persistidos, no de un valor inventado.
     tarifasSimuladas: false,
   });
 
@@ -448,12 +457,13 @@ export async function crearAplicacion({
       return true;
     }
     const { rows } = await pool.query(
-      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho, to_regclass('viajes.viajes') AS viajes, to_regclass('viajes.pasajeros') AS pasajeros, to_regclass('tarifas.parametros') AS tarifas_parametros, to_regclass('tarifas.cotizaciones') AS tarifas_cotizaciones, to_regclass('tarifas.metodos_pago') AS tarifas_metodos_pago",
+      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho, to_regclass('viajes.viajes') AS viajes, to_regclass('viajes.pasajeros') AS pasajeros, to_regclass('tarifas.parametros') AS tarifas_parametros, to_regclass('tarifas.cotizaciones') AS tarifas_cotizaciones, to_regclass('tarifas.metodos_pago') AS tarifas_metodos_pago, to_regclass('tarifas.ordenes') AS tarifas_ordenes, to_regclass('tarifas.operaciones') AS tarifas_operaciones",
     );
     return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores &&
       rows[0]?.ubicacion && rows[0]?.despacho && rows[0]?.viajes && rows[0]?.pasajeros &&
       rows[0]?.tarifas_parametros && rows[0]?.tarifas_cotizaciones &&
-      rows[0]?.tarifas_metodos_pago);
+      rows[0]?.tarifas_metodos_pago && rows[0]?.tarifas_ordenes &&
+      rows[0]?.tarifas_operaciones);
   };
 
   const app = crearApp({
@@ -487,6 +497,7 @@ export async function crearAplicacion({
     servicioViajes,
     servicioMapas,
     servicioTarifas,
+    pasarelaPagos,
     busEventosViajes,
     hasher,
     verificarListo,

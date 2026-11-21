@@ -177,6 +177,23 @@ export function repartirEnCentavos(totalCentavos, cantidad) {
   );
 }
 
+/**
+ * Comisión y neto de una captura, en centavos enteros. La comisión se redondea una sola vez
+ * al centavo y el neto es la diferencia exacta, de modo que `comision + neto = importe`.
+ * La alícuota sale de la versión vigente de parámetros (ADR 11, decisión 8).
+ */
+export function comisionYNeto(importeCentavos, comisionPct) {
+  if (!Number.isInteger(importeCentavos) || importeCentavos < 0) {
+    invalido('importe', 'Debe ser un importe entero no negativo.');
+  }
+  if (typeof comisionPct !== 'number' || !Number.isFinite(comisionPct) ||
+    comisionPct < 0 || comisionPct > 100) {
+    invalido('comisionPct', 'Debe ser un porcentaje entre 0 y 100.');
+  }
+  const comisionCentavos = Math.round((importeCentavos * comisionPct) / 100);
+  return { comisionCentavos, netoCentavos: importeCentavos - comisionCentavos };
+}
+
 /** Valida y convierte los parámetros que acepta un reemplazo administrativo. */
 export function parametrosDesdeDatos(datos) {
   if (!datos || typeof datos !== 'object') {

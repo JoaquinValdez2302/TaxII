@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { crearAppDePrueba, peticion } from '../ayudas/app.js';
-import { viajeAsignado, sesionPasajero } from '../ayudas/viajes.js';
+import {
+  iniciarViaje, sesionPasajero, viajeAsignado,
+} from '../ayudas/viajes.js';
 
 const ORIGEN = { latitud: -34.6037, longitud: -58.3816, direccion: 'Av. de Mayo 1370' };
 const DESTINO = { latitud: -34.5889, longitud: -58.3930, direccion: 'Av. Córdoba 1200' };
@@ -86,10 +88,14 @@ test('M6: la cotización e incorporación compartidas usan el reparto de M7', as
   assert.equal(incorporacion.cuerpo.pasajero.precio.reglaReparto, 'partes_iguales');
   assert.ok(incorporacion.cuerpo.pasajero.precio.importe > 0);
 
-  // M7 todavía no expone cobros: no hay orden, cobro, liquidación ni reintegro entre los
-  // casos de uso. Los métodos de pago simulados (RF-7.2) sí existen desde el corte 2.
-  const metodos = Object.keys(app.casosTarifas);
-  assert.ok(metodos.every((metodo) => !/orden|cobro|liquidacion|reintegro/i.test(metodo)));
+  // El corte 3a agrega órdenes y capturas simuladas al dominio de M7. Todavía no hay rutas
+  // HTTP para ellas: el contrato y los endpoints son del corte 3b. Los medios de pago y las
+  // órdenes conviven en el mismo servicio sin exponer tokens ni operaciones internas.
+  assert.equal(typeof app.casosTarifas.registrarTarifaFinal, 'function');
+  assert.equal(typeof app.casosTarifas.pagarOrden, 'function');
+  assert.equal(typeof app.casosTarifas.obtenerOrden, 'function');
+  assert.equal(typeof app.casosTarifas.listarPagosDeUsuario, 'function');
+  assert.equal(typeof app.casosTarifas.listarOrdenesDeViaje, 'function');
   assert.equal(app.casosTarifas.crearOrdenPago, undefined);
   assert.equal(app.casosTarifas.registrarPago, undefined);
 });
@@ -113,3 +119,118 @@ test('M7: la cotización pública existe en el dominio y la ruta exige sesión',
     assert.equal(ruta.estado, 401, JSON.stringify(ruta.cuerpo));
     assert.equal(ruta.cuerpo.error.codigo, 'TOKEN_REQUERIDO');
   });
+
+test('M6: al finalizar, M7 registra y captura la tarifa final del pagador', async (t) => {
+  const app = await crearAppDePrueba();
+  t.after(() => app.cerrar());
+
+  const { cliente, conductor, viaje } = await viajeAsignado(app);
+  const metodo = await peticion(app.baseUrl, '/tarifas/me/metodos-pago', {
+    method: 'POST', token: cliente.token, body: { token: 'tok_visa_4242' },
+  });
+  assert.equal(metodo.estado, 201, JSON.stringify(metodo.cuerpo));
+
+  await iniciarViaje(app, { cliente, conductor, viaje });
+  const finalizacion = await peticion(app.baseUrl, `/viajes/${viaje.id}/finalizacion`, {
+    method: 'POST', token: conductor.token,
+    body: { distanciaMetros: 2_450, duracionSegundos: 600 },
+  });
+  assert.equal(finalizacion.estado, 200, JSON.stringify(finalizacion.cuerpo));
+  assert.equal(finalizacion.cuerpo.viaje.estado, 'finalizado');
+  // El contrato de M6 no cambia: la orden vive en M7 y no se agrega al viaje.
+  assert.equal(finalizacion.cuerpo.viaje.ordenes, undefined);
+
+  const { ordenes } = await app.casosTarifas.listarOrdenesDeViaje({
+    actor: cliente.usuario,
+    viajeId: viaje.id,
+  });
+  assert.equal(ordenes.length, 1);
+  const [orden] = ordenes;
+  // 800 + 300 * 2,45 km + 50 * 10 min = 2.035,00.
+  assert.equal(orden.importe, 2_035);
+  assert.equal(orden.estado, 'capturada');
+  assert.equal(orden.usuarioId, cliente.usuario.id);
+  assert.equal(orden.conductorUsuarioId, conductor.usuario.id);
+  assert.equal(orden.metodoPagoId, metodo.cuerpo.metodo.id);
+  // Comisión del 20 %: 407,00; neto 1.628,00.
+  assert.equal(orden.comision, 407);
+  assert.equal(orden.neto, 1_628);
+  assert.equal(orden.token, undefined);
+});
+
+test('M6: un viaje compartido deja una orden capturada por pagador', async (t) => {
+  const app = await crearAppDePrueba();
+  t.after(() => app.cerrar());
+
+  const { cliente, conductor, viaje } = await viajeAsignado(app);
+  const acompanante = await sesionPasajero(app);
+  for (const sesion of [cliente, acompanante]) {
+    const metodo = await peticion(app.baseUrl, '/tarifas/me/metodos-pago', {
+      method: 'POST', token: sesion.token, body: { token: 'tok_visa_4242' },
+    });
+    assert.equal(metodo.estado, 201, JSON.stringify(metodo.cuerpo));
+  }
+
+  const incorporacion = await peticion(app.baseUrl, `/viajes/${viaje.id}/pasajeros`, {
+    method: 'POST', token: acompanante.token, body: { origen: ORIGEN, destino: DESTINO },
+  });
+  assert.equal(incorporacion.estado, 201, JSON.stringify(incorporacion.cuerpo));
+
+  await iniciarViaje(app, { cliente, conductor, viaje });
+  const finalizacion = await peticion(app.baseUrl, `/viajes/${viaje.id}/finalizacion`, {
+    method: 'POST', token: conductor.token,
+    body: { distanciaMetros: 2_455, duracionSegundos: 600 },
+  });
+  assert.equal(finalizacion.estado, 200, JSON.stringify(finalizacion.cuerpo));
+
+  const { ordenes } = await app.casosTarifas.listarOrdenesDeViaje({
+    actor: conductor.usuario,
+    viajeId: viaje.id,
+  });
+  assert.equal(ordenes.length, 2);
+  assert.deepEqual(
+    ordenes.map((orden) => orden.usuarioId).sort(),
+    [cliente.usuario.id, acompanante.usuario.id].sort(),
+  );
+  assert.ok(ordenes.every((orden) => orden.estado === 'capturada'));
+  const totalCentavos = ordenes.reduce(
+    (total, orden) => total + Math.round(orden.importe * 100),
+    0,
+  );
+  // 800 + 300 * 2,455 km + 50 * 10 min = 2.036,50.
+  assert.equal(totalCentavos, 203_650);
+  assert.deepEqual(
+    ordenes.map((orden) => Math.round(orden.importe * 100)).sort((a, b) => a - b),
+    [101_825, 101_825],
+  );
+});
+
+test('M6: la finalización no falla si M7 o la pasarela no están disponibles', async (t) => {
+  const app = await crearAppDePrueba({}, {
+    servicioTarifas: {
+      async calcularCargoCancelacion() {
+        throw new Error('M7 caído');
+      },
+      async estimarViajeCompartido() {
+        throw new Error('M7 caído');
+      },
+      async registrarTarifaFinal() {
+        throw new Error('M7 caído');
+      },
+    },
+  });
+  t.after(() => app.cerrar());
+
+  const { cliente, conductor, viaje } = await viajeAsignado(app);
+  await iniciarViaje(app, { cliente, conductor, viaje });
+  const finalizacion = await peticion(app.baseUrl, `/viajes/${viaje.id}/finalizacion`, {
+    method: 'POST', token: conductor.token,
+    body: { distanciaMetros: 2_450, duracionSegundos: 600 },
+  });
+
+  assert.equal(finalizacion.estado, 200, JSON.stringify(finalizacion.cuerpo));
+  assert.equal(finalizacion.cuerpo.viaje.estado, 'finalizado');
+  assert.equal(finalizacion.cuerpo.viaje.finalizadoEn !== null, true);
+  const ordenes = await app.repositorios.ordenes.listarPorViaje({ viajeId: viaje.id });
+  assert.deepEqual(ordenes, []);
+});

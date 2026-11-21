@@ -1,17 +1,18 @@
 /**
- * M7 es propietario del esquema `tarifas` (parámetros versionados y cotizaciones). Ningún
- * otro módulo escribe ni consulta ese esquema: M6 consume el puerto `ServicioTarifas` que se
- * declara acá y es el contrato canónico.
+ * M7 es propietario del esquema `tarifas` (parámetros versionados, cotizaciones, medios de
+ * pago, órdenes de cobro y operaciones). Ningún otro módulo escribe ni consulta ese esquema:
+ * M6 consume el puerto `ServicioTarifas` que se declara acá y es el contrato canónico.
  *
  * Dependencias de M7:
  * - `ServicioMapas` (M4), **directamente**, para estimar distancia y duración. Se usa el
  *   puerto compartido y no el servicio de ubicación para no agregar la arista
  *   M3 → M6 → M7 → M4 → M3 al ciclo que ya se rompe en composición (ADR 6 y ADR 8).
- * - `Reloj` para la vigencia de las cotizaciones.
+ * - `Reloj` para la vigencia de las cotizaciones y las marcas de las operaciones.
+ * - `RepositorioOrdenes` y `PasarelaPagos` para el cobro simulado de los cortes 3a en
+ *   adelante. La pasarela no tiene red: es determinista e idempotente por orden.
  *
- * Este corte implementa parámetros, cotizaciones y medios de pago simulados. No hay órdenes,
- * autorizaciones, capturas, reintegros ni liquidaciones: los métodos que los necesiten se
- * agregarán en los cortes siguientes con sus propias claves de idempotencia.
+ * Los reintegros, el historial financiero completo y las liquidaciones siguen pendientes de
+ * los cortes 4 y 5; las órdenes y operaciones de este corte ya dejan el rumbo preparado.
  *
  * @typedef {Object} RepositorioTarifas
  * @property {() => Promise<import('./modelos.js').ParametrosTarifa|null>} obtenerVigentes
@@ -44,6 +45,38 @@
  * @property {(datos: {id: string, ahora: Date}) => Promise<boolean>} eliminar
  *   Borrado lógico: `estado = 'eliminado'` y `predeterminado = false`. Devuelve `false` si la
  *   fila no existe o ya estaba eliminada.
+ *
+ * @typedef {Object} RepositorioOrdenes
+ * @property {(orden: import('./modelos.js').OrdenCobro) => Promise<import('./modelos.js').OrdenCobro>} crearSiFalta
+ *   Idempotente por las claves de negocio `(viaje_id, usuario_id, tipo)` y
+ *   `(reserva_id, usuario_id, tipo)`. Ante una violación del índice único devuelve la orden
+ *   existente, no un error. La orden se crea en `pendiente`.
+ * @property {(datos: {viajeId: string, usuarioId: string, tipo: string}) => Promise<import('./modelos.js').OrdenCobro|null>} buscarPorViajeYUsuario
+ * @property {(datos: {viajeId: string}) => Promise<Array<import('./modelos.js').OrdenCobro>>} listarPorViaje
+ *   Todas las órdenes del viaje, en orden de creación ascendente.
+ * @property {(datos: {usuarioId: string, limite: number, desplazamiento: number}) => Promise<{ordenes: Array<import('./modelos.js').OrdenCobro>, total: number}>} listarPorUsuario
+ *   Sólo las órdenes del usuario, orden `creadoEn DESC, id DESC`; `total` cuenta todas las
+ *   filas, no sólo la página.
+ * @property {(id: string) => Promise<import('./modelos.js').OrdenCobro|null>} buscar
+ * @property {(orden: import('./modelos.js').OrdenCobro, opciones?: {desdeEstado?: string|null, operaciones?: Array<import('./modelos.js').OperacionPago>}) => Promise<import('./modelos.js').OrdenCobro|null>} actualizar
+ *   Actualización condicional por `id` y, si se indica `desdeEstado`, por el estado actual
+ *   (`UPDATE ... WHERE estado = $n`). Devuelve `null` si la fila cambió de estado. Las
+ *   operaciones se insertan en la misma transacción que la actualización; repetir una
+ *   operación con la misma `(orden_id, tipo, referencia)` no la duplica.
+ * @property {(operacion: import('./modelos.js').OperacionPago) => Promise<import('./modelos.js').OperacionPago>} registrarOperacion
+ *   Inserta un evento inmutable del historial; si ya existe la misma
+ *   `(orden_id, tipo, referencia)`, devuelve el existente.
+ * @property {(ordenId: string) => Promise<Array<import('./modelos.js').OperacionPago>>} listarOperaciones
+ *   Orden `ocurridoEn ASC, id ASC`.
+ *
+ * @typedef {Object} PasarelaPagos
+ * @property {(datos: {orden: object, metodo: object}) => Promise<{estado: string, referencia?: string, motivo?: string}>} autorizar
+ *   Determinista por orden. La referencia del método `sim-rechazo-0000` produce
+ *   `{ estado: 'rechazada', motivo: 'FONDOS_INSUFICIENTES' }`; cualquier otra produce
+ *   `{ estado: 'autorizada', referencia: 'sim-aut-<ordenId>' }`. No hay red ni PAN.
+ * @property {(datos: {orden: object, autorizacion: object}) => Promise<{estado: string, referencia?: string, motivo?: string}>} capturar
+ *   Captura una autorización aprobada con referencia determinista `sim-cap-<ordenId>`. Un
+ *   reintento de la misma orden devuelve la misma referencia (RF-7.6).
  *
  * @typedef {Object} TokenizadorPagos
  * @property {(datos: {token: string}) => Promise<{marca: string, ultimos4: string, referencia: string}>} tokenizar
@@ -85,6 +118,24 @@
  *   desmarca el anterior de forma atómica; desmarcarlo deja al usuario sin predeterminado.
  * @property {(datos: {actor: {id: string, rol: string}, metodoId: string}) => Promise<void>} eliminarMetodoPago
  *   Sólo el dueño. Borrado lógico: la fila queda para referencias históricas.
+ * @property {(datos: {viaje: object, pasajeros: Array<string|object>}) => Promise<{ordenes: Array<object>, total: number, moneda: string, versionParametros: number}>} registrarTarifaFinal
+ *   Puerto interno que M6 llama al finalizar. Calcula la tarifa final, crea una orden por
+ *   pagador de forma idempotente y, si hay método predeterminado, autoriza y captura en la
+ *   pasarela simulada. Un rechazo deja la orden `pendiente` con `PAGO_RECHAZADO`; sin método,
+ *   `SIN_METODO_PAGO`. No hace fallar el viaje: M6 absorbe el error en su frontera.
+ * @property {(datos: {actor: {id: string, rol: string}, ordenId: string, metodoPagoId?: string}) => Promise<{orden: object}>} pagarOrden
+ *   Sólo el pagador. Si la orden ya está `capturada`, la devuelve sin cambios. Usa el método
+ *   indicado o el predeterminado activo; ambos deben pertenecer al pagador. Un rechazo
+ *   responde `402 PAGO_RECHAZADO` y deja la orden `pendiente` para reintentar.
+ * @property {(datos: {actor: {id: string, rol: string}, ordenId: string}) => Promise<{orden: object}>} obtenerOrden
+ *   Pagador, conductor del viaje o personal de operación. Otro usuario recibe
+ *   `403 ORDEN_AJENA`; una orden inexistente, `404 ORDEN_NO_ENCONTRADA`.
+ * @property {(datos: {actor: {id: string, rol: string}, limite?: number, cursor?: string}) => Promise<{ordenes: Array<object>, siguienteCursor: string|null, total: number}>} listarPagosDeUsuario
+ *   Historial del pasajero: sólo sus órdenes, orden `creadoEn DESC, id DESC`, cursor-
+ *   desplazamiento y total. El historial financiero completo es de cortes posteriores.
+ * @property {(datos: {actor: {id: string, rol: string}, viajeId: string}) => Promise<{viajeId: string, ordenes: Array<object>}>} listarOrdenesDeViaje
+ *   Pagador, conductor del viaje o personal. Si el viaje no tiene órdenes, el personal recibe
+ *   una lista vacía y cualquier otro usuario `404 ORDEN_NO_ENCONTRADA`.
  *
  * @typedef {Object} Reloj
  * @property {() => Date} ahora

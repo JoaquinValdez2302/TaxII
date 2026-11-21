@@ -1,28 +1,39 @@
 import { randomUUID } from 'node:crypto';
 import {
-  ErrorDeAutorizacion, ErrorDeDominio, ErrorDeValidacion, ErrorNoEncontrado,
+  ErrorDeAutorizacion, ErrorDeConflicto, ErrorDeDominio, ErrorDeValidacion,
+  ErrorNoEncontrado,
 } from '../errores.js';
 import { ROLES } from '../identidad/Usuario.js';
+import { desplazamientoDeCursor, limiteDePagina } from '../paginacion.js';
 import {
-  Cotizacion, ESTADO_METODO_PAGO_ACTIVO, MetodoPago, ORIGEN_TARIFAS, ParametrosTarifa,
-  REGLA_REPARTO_PARTES_IGUALES, TIPO_METODO_PAGO_SIMULADO,
+  Cotizacion, ESTADO_METODO_PAGO_ACTIVO, ESTADO_ORDEN_CAPTURADA, ESTADO_ORDEN_PENDIENTE,
+  ESTADO_OPERACION_APROBADA, ESTADO_OPERACION_CAPTURADA, ESTADO_OPERACION_RECHAZADA,
+  MetodoPago, MOTIVO_CAPTURA_NO_DISPONIBLE, MOTIVO_PAGO_RECHAZADO, MOTIVO_SIN_METODO_PAGO,
+  OperacionPago, OrdenCobro, ORIGEN_TARIFAS, ParametrosTarifa,
+  REGLA_REPARTO_PARTES_IGUALES, TIPO_METODO_PAGO_SIMULADO, TIPO_OPERACION_AUTORIZACION,
+  TIPO_OPERACION_CAPTURA, TIPO_OPERACION_RECHAZO, TIPO_ORDEN_VIAJE,
 } from './modelos.js';
 import {
   accesibleTarifa, aliasMetodoPago, cantidadPasajerosTarifa, centavosADecimal,
-  datosTokenizado, desglosePublico, parametrosDesdeDatos, pasajerosTarifa, plazasTarifa,
-  predeterminadoMetodoPago, puntoTarifa, recorridoValido, repartirEnCentavos, rutaTarifa,
-  tipoVehiculoTarifa, ttlValido,
+  comisionYNeto, datosTokenizado, desglosePublico, parametrosDesdeDatos, pasajerosTarifa,
+  plazasTarifa, predeterminadoMetodoPago, puntoTarifa, recorridoValido,
+  repartirEnCentavos, rutaTarifa, tipoVehiculoTarifa, ttlValido,
 } from './valores.js';
 
 /**
- * M7 — Tarifas, cortes 1a, 1b y 2: parámetros persistidos, cotizaciones, precios que consume
- * M6 y medios de pago simulados de los pasajeros (RF-7.2).
+ * M7 — Tarifas, cortes 1a, 1b, 2 y 3a: parámetros persistidos, cotizaciones, precios que
+ * consume M6, medios de pago simulados (RF-7.2) y órdenes de cobro con autorización y
+ * captura simuladas (RF-7.3 y RF-7.6).
  *
- * No hay pasarela real, órdenes de pago, cobros, reintegros ni liquidaciones en este corte.
- * Los tokens son opacos y el tokenizador los convierte en una referencia no sensible: ni el
- * token ni un PAN/CVV se persisten, se devuelven o se registran. Todos los cálculos se hacen
- * en centavos enteros para no acumular errores de punto flotante; la vista pública los
- * convierte a importes con dos decimales.
+ * No hay pasarela real ni red. La pasarela simulada es determinista e idempotente por orden,
+ * y el tokenizador convierte los tokens opacos en una referencia no sensible: ni el token ni
+ * un PAN/CVV se persisten, se devuelven o se registran. Todos los cálculos se hacen en
+ * centavos enteros; la vista pública los convierte a importes con dos decimales.
+ *
+ * La finalización del viaje (M6) no depende de este servicio: M6 llama a
+ * `registrarTarifaFinal` y absorbe cualquier error, de modo que el viaje queda finalizado
+ * aunque M7 o la pasarela no estén disponibles. La orden se puede reintentar con
+ * `pagarOrden`.
  *
  * `servicioMapas` es el puerto compartido de M4, no el servicio de ubicación: M7 sólo necesita
  * `estimarRuta` y usarlo directo evita agregar la arista M7 → M4 al ciclo de composición.
@@ -30,7 +41,9 @@ import {
 export function crearServicioTarifas({
   repositorio,
   repositorioMetodosPago,
+  repositorioOrdenes,
   tokenizador,
+  pasarelaPagos,
   servicioMapas,
   reloj,
   cotizacionTtlMs,
@@ -95,6 +108,222 @@ export function crearServicioTarifas({
     return { metodos, metodo };
   }
 
+  function repositorioDeOrdenes() {
+    if (!repositorioOrdenes) {
+      noDisponible('Las órdenes de cobro no están disponibles.');
+    }
+    return repositorioOrdenes;
+  }
+
+  function pasarelaDePagos() {
+    if (!pasarelaPagos || typeof pasarelaPagos.autorizar !== 'function' ||
+      typeof pasarelaPagos.capturar !== 'function') {
+      noDisponible('No hay una pasarela de pagos disponible.');
+    }
+    return pasarelaPagos;
+  }
+
+  function esPersonal(actor) {
+    return [ROLES.OPERADOR, ROLES.ADMINISTRADOR].includes(actor?.rol);
+  }
+
+  /** Método predeterminado activo del pagador, o `null`: sin método no se intenta cobrar. */
+  async function metodoPredeterminadoOpcional(usuarioId) {
+    if (!repositorioMetodosPago) return null;
+    const metodos = await repositorioMetodosPago.listarActivosPorUsuario(usuarioId);
+    return metodos.find((metodo) => metodo.predeterminado) ?? null;
+  }
+
+  /**
+   * `pagarOrden` exige un método: si el pagador no indicó uno, se usa el predeterminado y,
+   * si no existe, la operación responde `409 SIN_METODO_PAGO` en vez de inventarlo.
+   */
+  async function metodoPredeterminadoDelActor(actor) {
+    exigirPasajero(actor, 'Se requiere el rol de pasajero para pagar una orden.');
+    const metodo = await metodoPredeterminadoOpcional(actor.id);
+    if (!metodo) {
+      throw new ErrorDeConflicto(
+        'SIN_METODO_PAGO',
+        'El pasajero no tiene un método de pago predeterminado activo.',
+      );
+    }
+    return metodo;
+  }
+
+  function operacionDePago({
+    orden, tipo, estado, referencia, datos = {}, actorUsuarioId = null, instante,
+  }) {
+    return new OperacionPago({
+      id: randomUUID(),
+      ordenId: orden.id,
+      tipo,
+      estado,
+      importeCentavos: orden.importeCentavos,
+      moneda: orden.moneda,
+      referencia,
+      datos,
+      ocurridoEn: instante,
+      actorUsuarioId,
+    });
+  }
+
+  /**
+   * Actualiza una orden que sigue `pendiente`: motivo del último intento y, si corresponde,
+   * el método usado y las operaciones del historial en la misma transacción del adaptador.
+   * El `UPDATE ... WHERE estado = 'pendiente'` evita pisar una captura concurrente.
+   */
+  async function actualizarOrdenPendiente({
+    orden, motivo, metodoPagoId = orden.metodoPagoId, operaciones = [], instante,
+  }) {
+    const actualizada = await repositorioDeOrdenes().actualizar(new OrdenCobro({
+      ...orden,
+      motivoEstado: motivo,
+      metodoPagoId,
+      actualizadoEn: instante,
+    }), { desdeEstado: ESTADO_ORDEN_PENDIENTE, operaciones });
+    return actualizada ?? await repositorioDeOrdenes().buscar(orden.id) ?? orden;
+  }
+
+  /**
+   * Autoriza y captura una orden fuera de la transacción de base. La pasarela es simulada y
+   * determinista: repetir el intento con la misma orden devuelve las mismas referencias.
+   *
+   * Un rechazo no es terminal: la orden sigue `pendiente` con `motivoEstado = PAGO_RECHAZADO`
+   * y se registra una operación `rechazo` con referencia determinista, de modo que el
+   * historial no se duplica al reintentar (RF-7.6).
+   */
+  async function intentarCobro({ orden, metodo, actorUsuarioId = null }) {
+    const pasarela = pasarelaDePagos();
+    let autorizacion;
+    try {
+      autorizacion = await pasarela.autorizar({ orden, metodo });
+    } catch {
+      // Una pasarela caída se trata como rechazo recuperable, no como caída del viaje.
+      autorizacion = { estado: 'rechazada', motivo: 'PASARELA_NO_DISPONIBLE' };
+    }
+
+    if (autorizacion?.estado !== 'autorizada') {
+      const instante = ahora();
+      const motivo = autorizacion?.motivo ?? MOTIVO_PAGO_RECHAZADO;
+      const rechazo = operacionDePago({
+        orden,
+        tipo: TIPO_OPERACION_RECHAZO,
+        estado: ESTADO_OPERACION_RECHAZADA,
+        referencia: `sim-rechazo-${orden.id}`,
+        datos: { motivo },
+        actorUsuarioId,
+        instante,
+      });
+      const actualizada = await actualizarOrdenPendiente({
+        orden,
+        motivo: MOTIVO_PAGO_RECHAZADO,
+        metodoPagoId: metodo.id,
+        operaciones: [rechazo],
+        instante,
+      });
+      return { orden: actualizada, capturada: false, rechazada: true, motivo };
+    }
+
+    let captura;
+    try {
+      captura = await pasarela.capturar({ orden, autorizacion });
+    } catch {
+      captura = null;
+    }
+
+    const instante = ahora();
+    const autorizacionRegistrada = operacionDePago({
+      orden,
+      tipo: TIPO_OPERACION_AUTORIZACION,
+      estado: ESTADO_OPERACION_APROBADA,
+      referencia: autorizacion.referencia,
+      actorUsuarioId,
+      instante,
+    });
+
+    if (captura?.estado !== 'capturada') {
+      // La autorización existió pero no se pudo capturar: queda `autorizada` para conciliar.
+      // La pasarela simulada no recorre este camino en el flujo normal.
+      const actualizada = await repositorioDeOrdenes().actualizar(new OrdenCobro({
+        ...orden,
+        estado: 'autorizada',
+        metodoPagoId: metodo.id,
+        motivoEstado: MOTIVO_CAPTURA_NO_DISPONIBLE,
+        actualizadoEn: instante,
+      }), {
+        desdeEstado: ESTADO_ORDEN_PENDIENTE,
+        operaciones: [autorizacionRegistrada],
+      });
+      return {
+        orden: actualizada ?? await repositorioDeOrdenes().buscar(orden.id) ?? orden,
+        capturada: false,
+        rechazada: false,
+        falloCaptura: true,
+        motivo: captura?.motivo ?? MOTIVO_CAPTURA_NO_DISPONIBLE,
+      };
+    }
+
+    const parametros = await parametrosVigentes();
+    const { comisionCentavos, netoCentavos } = comisionYNeto(
+      orden.importeCentavos,
+      parametros.comisionPct,
+    );
+    const capturaRegistrada = operacionDePago({
+      orden,
+      tipo: TIPO_OPERACION_CAPTURA,
+      estado: ESTADO_OPERACION_CAPTURADA,
+      referencia: captura.referencia,
+      actorUsuarioId,
+      instante,
+    });
+
+    const actualizada = await repositorioDeOrdenes().actualizar(new OrdenCobro({
+      ...orden,
+      estado: ESTADO_ORDEN_CAPTURADA,
+      comisionCentavos,
+      netoCentavos,
+      metodoPagoId: metodo.id,
+      motivoEstado: null,
+      capturadoEn: instante,
+      actualizadoEn: instante,
+    }), {
+      desdeEstado: ESTADO_ORDEN_PENDIENTE,
+      operaciones: [autorizacionRegistrada, capturaRegistrada],
+    });
+
+    if (!actualizada) {
+      // Otra petición capturó la misma orden: se devuelve la fila vigente sin duplicar
+      // operaciones. El `UPDATE` condicional es la única sección crítica.
+      const actual = await repositorioDeOrdenes().buscar(orden.id);
+      return {
+        orden: actual ?? orden,
+        capturada: actual?.estado === ESTADO_ORDEN_CAPTURADA,
+        rechazada: false,
+        motivo: null,
+      };
+    }
+
+    return { orden: actualizada, capturada: true, rechazada: false, motivo: null };
+  }
+
+  /**
+   * Intento automático al cerrar el viaje: sólo si el pagador tiene un método predeterminado
+   * activo. Si no lo tiene, la orden queda `pendiente` con `SIN_METODO_PAGO` y se reintenta
+   * con `pagarOrden`.
+   */
+  async function intentarCobroAutomatico(orden) {
+    const metodo = await metodoPredeterminadoOpcional(orden.usuarioId);
+    if (!metodo) {
+      return actualizarOrdenPendiente({
+        orden,
+        motivo: MOTIVO_SIN_METODO_PAGO,
+        instante: ahora(),
+      });
+    }
+    const resultado = await intentarCobro({ orden, metodo });
+    return resultado.orden;
+  }
+
   async function parametrosVigentes() {
     const parametros = await repositorio.obtenerVigentes();
     if (!parametros) {
@@ -156,6 +385,33 @@ export function crearServicioTarifas({
       distanciaMetros: recorrido.distanciaMetros,
       duracionSegundos: recorrido.duracionSegundos,
     });
+  }
+
+  /**
+   * Tarifa final con el recorrido real (RF-7.1). Es cálculo puro: no persiste el cobro ni
+   * liquida al conductor. El reparto usa centavos y el último pasajero absorbe el residuo.
+   */
+  async function calcularTarifaFinal({ viaje, pasajeros }) {
+    const parametros = await parametrosVigentes();
+    const ruta = rutaRecorrida(viaje);
+    const ids = pasajerosTarifa(pasajeros);
+    const desglose = desgloseCalculado(parametros, ruta);
+    const partes = repartirEnCentavos(desglose.totalCentavos, ids.length)
+      .map((importeCentavos, indice) => ({
+        usuarioId: ids[indice],
+        importeCentavos,
+      }));
+
+    return {
+      importe: centavosADecimal(desglose.totalCentavos),
+      moneda: parametros.moneda,
+      origen: ORIGEN_TARIFAS,
+      reglaReparto: REGLA_REPARTO_PARTES_IGUALES,
+      parametrosId: parametros.id,
+      versionParametros: parametros.version,
+      desglose: desglosePublico(desglose),
+      partes,
+    };
   }
 
   function usuarioRequerido(usuarioId) {
@@ -278,27 +534,229 @@ export function crearServicioTarifas({
      * Tarifa final con el recorrido real (RF-7.1). Es cálculo puro: no persiste el cobro ni
      * liquida al conductor. El reparto usa centavos y el último pasajero absorbe el residuo.
      */
-    async calcularTarifaFinal({ viaje, pasajeros }) {
-      const parametros = await parametrosVigentes();
-      const ruta = rutaRecorrida(viaje);
-      const ids = pasajerosTarifa(pasajeros);
-      const desglose = desgloseCalculado(parametros, ruta);
-      const partes = repartirEnCentavos(desglose.totalCentavos, ids.length)
-        .map((importeCentavos, indice) => ({
-          usuarioId: ids[indice],
-          importeCentavos,
+    calcularTarifaFinal,
+
+    /**
+     * RF-7.3 y RF-7.6 — puerto interno que M6 llama al finalizar el viaje. Calcula la tarifa
+     * final con el recorrido real, crea **una orden por pagador** de forma idempotente
+     * (`viajeId + usuarioId + tipo`) y, si el pagador tiene método predeterminado activo,
+     * autoriza y captura en la pasarela simulada.
+     *
+     * No lanza por un rechazo: la orden queda `pendiente` con `PAGO_RECHAZADO` y puede
+     * reintentarse con `pagarOrden`. Tampoco lanza si el pagador no tiene método: queda
+     * `SIN_METODO_PAGO`. M6 absorbe cualquier error inesperado, de modo que el viaje igual
+     * queda finalizado; la conciliación es volver a llamar a este método o pagar la orden.
+     */
+    async registrarTarifaFinal({ viaje, pasajeros }) {
+      const ordenes = repositorioDeOrdenes();
+      // Falla temprano si la pasarela no está configurada: M6 lo registra y no finaliza mal.
+      pasarelaDePagos();
+
+      if (typeof viaje?.id !== 'string' || viaje.id.trim().length === 0) {
+        throw new ErrorDeValidacion(
+          'DATO_TARIFA_INVALIDO',
+          'Los datos de la tarifa no son válidos.',
+          [{ campo: 'viaje.id', mensaje: 'Debe indicar el viaje que se va a cobrar.' }],
+        );
+      }
+
+      const tarifa = await calcularTarifaFinal({ viaje, pasajeros });
+      const totalCentavos = tarifa.partes.reduce(
+        (total, parte) => total + parte.importeCentavos,
+        0,
+      );
+      const instante = ahora();
+      const registradas = [];
+
+      for (const parte of tarifa.partes) {
+        const creada = await ordenes.crearSiFalta(new OrdenCobro({
+          id: randomUUID(),
+          usuarioId: parte.usuarioId,
+          conductorUsuarioId: viaje.conductorUsuarioId ?? null,
+          viajeId: viaje.id,
+          reservaId: viaje.reservaId ?? null,
+          cotizacionId: viaje.cotizacionId ?? null,
+          tipo: TIPO_ORDEN_VIAJE,
+          estado: ESTADO_ORDEN_PENDIENTE,
+          importeCentavos: parte.importeCentavos,
+          moneda: tarifa.moneda,
+          comisionCentavos: null,
+          netoCentavos: null,
+          reintegradoCentavos: 0,
+          metodoPagoId: null,
+          reglaReparto: tarifa.reglaReparto,
+          detalle: {
+            versionParametros: tarifa.versionParametros,
+            parametrosId: tarifa.parametrosId,
+            reglaReparto: tarifa.reglaReparto,
+            desglose: tarifa.desglose,
+            importeCentavos: parte.importeCentavos,
+            totalCentavos,
+            cantidadPasajeros: tarifa.partes.length,
+          },
+          motivoEstado: null,
+          creadoEn: instante,
+          actualizadoEn: instante,
+          capturadoEn: null,
         }));
 
+        if (!creada) {
+          noDisponible('No se pudo registrar la orden de cobro del viaje.');
+        }
+
+        // Una orden ya capturada (reintento idempotente) no se vuelve a cobrar.
+        if (creada.estado === ESTADO_ORDEN_PENDIENTE) {
+          registradas.push(await intentarCobroAutomatico(creada));
+        } else {
+          registradas.push(creada);
+        }
+      }
+
       return {
-        importe: centavosADecimal(desglose.totalCentavos),
-        moneda: parametros.moneda,
-        origen: ORIGEN_TARIFAS,
-        reglaReparto: REGLA_REPARTO_PARTES_IGUALES,
-        parametrosId: parametros.id,
-        versionParametros: parametros.version,
-        desglose: desglosePublico(desglose),
-        partes,
+        ordenes: registradas.map((orden) => orden.aPublico()),
+        total: centavosADecimal(totalCentavos),
+        moneda: tarifa.moneda,
+        versionParametros: tarifa.versionParametros,
       };
+    },
+
+    /**
+     * RF-7.3 — pago de una orden pendiente por su pagador. Sólo el dueño de la orden puede
+     * pagarla; el conductor y el personal de operación sólo la leen. Si ya está `capturada`
+     * se devuelve sin cambios (idempotencia). Un rechazo responde `402 PAGO_RECHAZADO` y
+     * deja la orden `pendiente`; el método puede cambiarse y reintentarse.
+     */
+    async pagarOrden({ actor, ordenId, metodoPagoId }) {
+      const ordenes = repositorioDeOrdenes();
+      const orden = await ordenes.buscar(ordenId);
+      if (!orden) {
+        throw new ErrorNoEncontrado('ORDEN_NO_ENCONTRADA', 'La orden de cobro no existe.');
+      }
+      if (orden.usuarioId !== actor?.id) {
+        throw new ErrorDeAutorizacion(
+          'ORDEN_AJENA',
+          'La orden de cobro pertenece a otro usuario.',
+        );
+      }
+      if (orden.estado === ESTADO_ORDEN_CAPTURADA) {
+        return { orden: orden.aPublico() };
+      }
+      if (orden.estado !== ESTADO_ORDEN_PENDIENTE) {
+        throw new ErrorDeConflicto(
+          'ORDEN_NO_PAGABLE',
+          `Una orden en estado ${orden.estado} no admite un nuevo cobro.`,
+        );
+      }
+
+      let metodo;
+      if (metodoPagoId === undefined || metodoPagoId === null) {
+        metodo = await metodoPredeterminadoDelActor(actor);
+      } else {
+        // La pertenencia y el estado activo se validan en el dominio, no en la ruta.
+        ({ metodo } = await metodoPagoDelActor(
+          { actor, metodoId: metodoPagoId },
+          'Se requiere el rol de pasajero para pagar una orden.',
+        ));
+      }
+
+      const resultado = await intentarCobro({ orden, metodo, actorUsuarioId: actor.id });
+      if (resultado.rechazada) {
+        throw new ErrorDeDominio({
+          codigo: 'PAGO_RECHAZADO',
+          mensaje: 'El pago fue rechazado. La orden sigue pendiente para reintentar.',
+          estadoHttp: 402,
+          detalles: [{ campo: 'pago', mensaje: resultado.motivo }],
+        });
+      }
+      if (resultado.falloCaptura) {
+        throw new ErrorDeDominio({
+          codigo: 'PAGO_NO_CAPTURADO',
+          mensaje: 'La autorización se registró pero la captura no se pudo completar.',
+          estadoHttp: 502,
+          detalles: [{ campo: 'pago', mensaje: resultado.motivo }],
+        });
+      }
+      return { orden: resultado.orden.aPublico() };
+    },
+
+    /**
+     * Lectura de una orden (corte 3b la expone por HTTP). Pagador, conductor del viaje y
+     * personal de operación; cualquier otro usuario recibe `403 ORDEN_AJENA` y una orden
+     * inexistente `404 ORDEN_NO_ENCONTRADA`.
+     */
+    async obtenerOrden({ actor, ordenId }) {
+      const orden = await repositorioDeOrdenes().buscar(ordenId);
+      if (!orden) {
+        throw new ErrorNoEncontrado('ORDEN_NO_ENCONTRADA', 'La orden de cobro no existe.');
+      }
+      const autorizado = orden.usuarioId === actor?.id ||
+        orden.conductorUsuarioId === actor?.id ||
+        esPersonal(actor);
+      if (!autorizado) {
+        throw new ErrorDeAutorizacion(
+          'ORDEN_AJENA',
+          'La orden de cobro pertenece a otro usuario.',
+        );
+      }
+      return { orden: orden.aPublico() };
+    },
+
+    /**
+     * Historial de pagos del pasajero autenticado (RF-7.7 parcial). Sólo sus órdenes, orden
+     * `creadoEn DESC, id DESC`, cursor-desplazamiento y total. El inicio del historial
+     * financiero completo corresponde a los cortes siguientes.
+     */
+    async listarPagosDeUsuario({ actor, limite, cursor }) {
+      exigirPasajero(
+        actor,
+        'Se requiere el rol de pasajero para consultar sus pagos.',
+      );
+      const limiteNumerico = limiteDePagina(limite);
+      const desplazamiento = desplazamientoDeCursor(cursor);
+      const { ordenes, total } = await repositorioDeOrdenes().listarPorUsuario({
+        usuarioId: actor.id,
+        limite: limiteNumerico,
+        desplazamiento,
+      });
+
+      return {
+        ordenes: ordenes.map((orden) => orden.aPublico()),
+        siguienteCursor:
+          desplazamiento + limiteNumerico < total
+            ? String(desplazamiento + limiteNumerico)
+            : null,
+        total,
+      };
+    },
+
+    /**
+     * Órdenes de un viaje para el pagador, el conductor o el personal. Si el viaje no tiene
+     * órdenes, el personal recibe una lista vacía y cualquier otro usuario `404`: no se
+     * revela la existencia de viajes ajenos.
+     */
+    async listarOrdenesDeViaje({ actor, viajeId }) {
+      const ordenes = await repositorioDeOrdenes().listarPorViaje({ viajeId });
+      if (ordenes.length === 0) {
+        if (esPersonal(actor)) {
+          return { viajeId, ordenes: [] };
+        }
+        throw new ErrorNoEncontrado(
+          'ORDEN_NO_ENCONTRADA',
+          'El viaje no tiene órdenes de cobro.',
+        );
+      }
+
+      const autorizado = esPersonal(actor) || ordenes.some(
+        (orden) => orden.usuarioId === actor?.id || orden.conductorUsuarioId === actor?.id,
+      );
+      if (!autorizado) {
+        throw new ErrorDeAutorizacion(
+          'ORDEN_AJENA',
+          'Las órdenes de cobro pertenecen a otro usuario.',
+        );
+      }
+
+      return { viajeId, ordenes: ordenes.map((orden) => orden.aPublico()) };
     },
 
     /**

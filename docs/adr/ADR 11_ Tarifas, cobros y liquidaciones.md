@@ -3,7 +3,9 @@
 - **Estado:** Aceptado.
 - **Fecha:** 21 de noviembre de 2026.
 - **Módulos afectados:** M7 (tarifas), M6 (viajes), M4 (ubicación/mapas), M9 (reservas).
-- **Requisitos:** RF-7.1 implementado en este corte; RF-7.2 a RF-7.8 pendientes.
+- **Requisitos:** RF-7.1 implementado en el corte 1a; RF-7.2 en el corte 2 (medios simulados);
+  RF-7.3 y RF-7.6 parcialmente en el corte 3a (dominio y persistencia, sin HTTP todavía); RF-7.4
+  sólo cálculo; RF-7.5, RF-7.7 completo y RF-7.8 pendientes de los cortes 4 y 5.
 
 ## Contexto
 
@@ -171,6 +173,92 @@ Este ADR fija el rumbo, aunque el código todavía no lo implemente:
 - **M9.** Las reservas usarán `calcularCotizacion` para mostrar el precio antes de confirmar y
   volverán a cotizar al activar la solicitud. La cotización vencida no es una promesa de precio:
   la reserva deberá pedir una nueva o aceptar la vigente según su propia regla.
+
+## Adenda (corte 3a): órdenes, captura simulada y finalización no bloqueante
+
+Esta adenda documenta lo implementado en el corte 3a. **RF-7.3 (autorización y captura) y
+RF-7.6 (idempotencia de pago) quedan cubiertos a nivel de dominio y persistencia con una
+pasarela simulada**; sus endpoints HTTP son del corte 3b. RF-7.5 (reintegros) y RF-7.8
+(liquidaciones) siguen fuera de alcance, igual que el historial financiero completo de RF-7.7
+(este corte sólo deja el ledger de operaciones de cobro).
+
+### Decisión 9: estados de la orden y política de reintento
+
+La orden de cobro (`tarifas.ordenes`) tiene estos estados:
+
+```text
+pendiente -> autorizada -> capturada
+pendiente -> capturada
+capturada -> reintegrada_parcial | reintegrada_total   (corte 5)
+pendiente -> cancelada                                  (corte posterior)
+```
+
+Un **rechazo no es terminal**. La orden permanece `pendiente` con
+`motivoEstado = 'PAGO_RECHAZADO'` y se registra una operación `rechazo` en
+`tarifas.operaciones`; el pagador puede reintentar con otro método mediante `pagarOrden`. Si el
+pagador no tiene método, la orden queda `pendiente` con `motivoEstado = 'SIN_METODO_PAGO'`. La
+captura sólo se permite una vez: el `UPDATE` condicional exige `estado = 'pendiente'`, y el
+historial usa `(orden_id, tipo, referencia)` como clave única. Esta última es la idempotencia
+de negocio de RF-7.6, independiente de la `Idempotency-Key` HTTP que agregará el corte 3b.
+
+### Decisión 10: una orden por pagador y reparto exacto
+
+Cada viaje genera **una orden por pagador** (principal y acompañantes). Un índice único
+parcial sobre `(viaje_id, usuario_id, tipo)` garantiza que repetir la finalización no cree
+otra orden; el patrón equivalente queda preparado para `(reserva_id, usuario_id, tipo)` de M9.
+El importe de cada orden es la parte exacta del reparto de ADR 9: `floor(total / n)` y el
+residuo al último, de modo que la suma de las órdenes es exactamente el total del viaje. La
+orden no se reescribe cuando cambia la tarifa: guarda versión de parámetros, desglose y regla
+en `detalle`, y la comisión y el neto se calculan con la versión vigente al capturar.
+
+### Decisión 11: contrato de la pasarela simulada e idempotencia
+
+`PasarelaPagos` es un puerto de dominio con un único adaptador, `crearPasarelaPagosSimulada`:
+
+```text
+autorizar({ orden, metodo })
+  -> { estado: 'autorizada', referencia: 'sim-aut-<ordenId>' }
+  -> { estado: 'rechazada', motivo: 'FONDOS_INSUFICIENTES' }   // referencia sim-rechazo-0000
+
+capturar({ orden, autorizacion })
+  -> { estado: 'capturada', referencia: 'sim-cap-<ordenId>' }
+```
+
+No hay red, no se recibe un PAN ni un CVV y no se registran tokens. Las referencias son
+deterministas por orden, así que repetir autorización o captura devuelve el mismo valor. El
+rechazo **no se memoriza**: es determinista por la referencia del método, de modo que el
+mismo método vuelve a rechazar y uno distinto puede aprobar. El historial conserva el rechazo
+con una referencia también determinista (`sim-rechazo-<ordenId>`) y no lo duplica.
+
+### Decisión 12: atomicidad de la captura
+
+La llamada a la pasarela ocurre **fuera** de la transacción de base. Después, el adaptador
+PostgreSQL actualiza la orden con `UPDATE ... WHERE id = $1 AND estado = 'pendiente'` e
+inserta las operaciones `autorizacion` y `captura` en la misma transacción. Si dos pagos
+concurrentes llegan a la pasarela, ambos reciben las mismas referencias, pero sólo uno gana la
+actualización condicional: el otro lee la orden ya capturada y no duplica operaciones. En
+memoria, la verificación y la escritura no tienen `await` intermedio.
+
+### Decisión 13: M6 finaliza aunque M7 falle
+
+M6 llama a `registrarTarifaFinal` después de completar la solicitud y liberar al conductor. La
+llamada está envuelta en `try/catch` y se registra en el logger; **el viaje permanece
+finalizado** aunque M7 o la pasarela no estén disponibles. No se agrega un campo nuevo al
+viaje ni se cambia su respuesta. La conciliación es reintentar `registrarTarifaFinal` (es
+idempotente por viaje/pagador) o pagar la orden pendiente con `pagarOrden`. M6 tampoco depende
+de que el pagador tenga método: la orden queda pendiente con su motivo.
+
+### Consecuencias de la adenda
+
+- El cobro sigue siendo **simulado**: no hay pasarela real, red ni conciliación bancaria.
+- El historial financiero de RF-7.7 se limita a las operaciones de cobro de este corte; los
+  reintegros de RF-7.5 y las liquidaciones de RF-7.8 quedan para los cortes 4 y 5.
+- Los endpoints HTTP de órdenes, sus esquemas Zod y su `Idempotency-Key` se agregan en el
+  corte 3b; este corte no modifica `openapi.yaml` ni `docs/api.md`.
+- La creación de órdenes y la captura tienen garantías distintas: PostgreSQL aporta índices
+  únicos, `UPDATE` condicional y transacción; el adaptador en memoria reproduce la semántica
+  pero su atomicidad depende del hilo único de Node. `tests/integracion/tarifas-ordenes-pg.test.js`
+  prueba las garantías reales.
 
 ## Alternativas consideradas
 

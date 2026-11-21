@@ -51,6 +51,7 @@ export function crearCasosViajes({
   busEventos,
   reloj,
   configuracion,
+  logger = { warn: () => {} },
 }) {
   const ahora = () => reloj.ahora();
 
@@ -658,6 +659,32 @@ export function crearCasosViajes({
       // cierre cruza a M5 de forma secuencial y su idempotencia es el estado condicional: si
       // la solicitud ya era terminal, el puerto devuelve `null` y la finalización no falla.
       await servicioDespacho.completarSolicitud({ solicitudId: finalizado.solicitudId });
+
+      /**
+       * RF-7.3, RF-7.6 y ADR 11 (adenda de pagos): M7 registra la tarifa final y, si el
+       * pagador tiene método predeterminado, autoriza y captura. Es best-effort a
+       * propósito: el viaje ya quedó finalizado y una caída de M7 o de la pasarela no puede
+       * revertirlo. La conciliación es volver a llamar a `registrarTarifaFinal` (idempotente
+       * por viaje/pagador) o pagar la orden pendiente con `pagarOrden`.
+       */
+      if (typeof servicioTarifas?.registrarTarifaFinal === 'function') {
+        try {
+          const acompanantes = await repositorio.listarPasajeros({ viajeId: finalizado.id });
+          const pagadores = [...new Set([
+            finalizado.clienteUsuarioId,
+            ...acompanantes.map((pasajero) => pasajero.clienteUsuarioId),
+          ])];
+          await servicioTarifas.registrarTarifaFinal({
+            viaje: finalizado,
+            pasajeros: pagadores,
+          });
+        } catch (error) {
+          logger?.warn?.('no se pudo registrar la tarifa final del viaje', {
+            viajeId: finalizado.id,
+            error: error.message,
+          });
+        }
+      }
 
       return { viaje: finalizado.aPublico() };
     },

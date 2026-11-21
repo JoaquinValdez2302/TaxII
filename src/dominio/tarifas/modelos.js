@@ -14,6 +14,62 @@ export const ESTADOS_METODO_PAGO = Object.freeze([
 ]);
 
 /**
+ * Órdenes de cobro (esquema `tarifas`, tabla `ordenes`). En este corte sólo se emiten para
+ * viajes; `reserva` queda preparado para M9. Una orden por pagador y viaje, garantizado por
+ * índice único parcial, y dinero siempre en centavos enteros (ADR 11, adenda de pagos).
+ */
+export const TIPO_ORDEN_VIAJE = 'viaje';
+export const TIPOS_ORDEN = Object.freeze([TIPO_ORDEN_VIAJE]);
+
+export const ESTADO_ORDEN_PENDIENTE = 'pendiente';
+export const ESTADO_ORDEN_AUTORIZADA = 'autorizada';
+export const ESTADO_ORDEN_CAPTURADA = 'capturada';
+export const ESTADO_ORDEN_REINTEGRADA_PARCIAL = 'reintegrada_parcial';
+export const ESTADO_ORDEN_REINTEGRADA_TOTAL = 'reintegrada_total';
+export const ESTADO_ORDEN_CANCELADA = 'cancelada';
+export const ESTADOS_ORDEN = Object.freeze([
+  ESTADO_ORDEN_PENDIENTE,
+  ESTADO_ORDEN_AUTORIZADA,
+  ESTADO_ORDEN_CAPTURADA,
+  ESTADO_ORDEN_REINTEGRADA_PARCIAL,
+  ESTADO_ORDEN_REINTEGRADA_TOTAL,
+  ESTADO_ORDEN_CANCELADA,
+]);
+/** Estados en los que todavía se puede intentar un cobro; el resto se lee sin reintentar. */
+export const ESTADOS_ORDEN_PAGABLES = Object.freeze([ESTADO_ORDEN_PENDIENTE]);
+
+/**
+ * Un rechazo NO es terminal: la orden sigue `pendiente` con `motivoEstado = PAGO_RECHAZADO`
+ * y puede reintentarse con otro método. Estos motivos explican el último intento fallido.
+ */
+export const MOTIVO_SIN_METODO_PAGO = 'SIN_METODO_PAGO';
+export const MOTIVO_PAGO_RECHAZADO = 'PAGO_RECHAZADO';
+export const MOTIVO_CAPTURA_NO_DISPONIBLE = 'CAPTURA_NO_DISPONIBLE';
+
+/** Operaciones del historial financiero (RF-7.7); son inmutables y se agregan una sola vez. */
+export const TIPO_OPERACION_AUTORIZACION = 'autorizacion';
+export const TIPO_OPERACION_CAPTURA = 'captura';
+export const TIPO_OPERACION_RECHAZO = 'rechazo';
+export const TIPO_OPERACION_REINTEGRO = 'reintegro';
+export const TIPOS_OPERACION = Object.freeze([
+  TIPO_OPERACION_AUTORIZACION,
+  TIPO_OPERACION_CAPTURA,
+  TIPO_OPERACION_RECHAZO,
+  TIPO_OPERACION_REINTEGRO,
+]);
+
+export const ESTADO_OPERACION_APROBADA = 'aprobada';
+export const ESTADO_OPERACION_RECHAZADA = 'rechazada';
+export const ESTADO_OPERACION_CAPTURADA = 'capturada';
+export const ESTADO_OPERACION_REINTEGRADA = 'reintegrada';
+export const ESTADOS_OPERACION = Object.freeze([
+  ESTADO_OPERACION_APROBADA,
+  ESTADO_OPERACION_RECHAZADA,
+  ESTADO_OPERACION_CAPTURADA,
+  ESTADO_OPERACION_REINTEGRADA,
+]);
+
+/**
  * Versión de parámetros tarifarios (esquema `tarifas`, tabla `parametros`). Los importes se
  * guardan en centavos enteros; `aPublico()` los expone con dos decimales, igual que la API de
  * M6, para no romper `cargoCancelacion` ni el `precio` del acompañante.
@@ -127,6 +183,83 @@ export class MetodoPago {
       estado,
       creadoEn,
       actualizadoEn,
+    };
+  }
+}
+
+/**
+ * Orden de cobro de un pagador (tabla `tarifas.ordenes`). Guarda el importe en centavos y
+ * expone `importe`, `comision`, `neto` y `reintegrado` con dos decimales.
+ *
+ * `detalle` es auditoría interna (versión de parámetros, desglose y regla de reparto) y no
+ * sale por `aPublico()`: la respuesta pública no repite precios internos ni datos de la
+ * pasarela. Tampoco expone tokens ni el dueño del método de pago.
+ */
+export class OrdenCobro {
+  constructor(datos) {
+    Object.assign(this, datos);
+  }
+
+  aPublico() {
+    const {
+      id, viajeId, reservaId, usuarioId, conductorUsuarioId, tipo, estado, importeCentavos,
+      moneda, comisionCentavos, netoCentavos, metodoPagoId, reglaReparto, motivoEstado,
+      capturadoEn, reintegradoCentavos, creadoEn, actualizadoEn,
+    } = this;
+
+    return {
+      id,
+      viajeId,
+      reservaId,
+      usuarioId,
+      conductorUsuarioId,
+      tipo,
+      estado,
+      importe: centavosADecimal(importeCentavos),
+      moneda,
+      comision:
+        comisionCentavos === null || comisionCentavos === undefined
+          ? null
+          : centavosADecimal(comisionCentavos),
+      neto:
+        netoCentavos === null || netoCentavos === undefined
+          ? null
+          : centavosADecimal(netoCentavos),
+      metodoPagoId,
+      reglaReparto,
+      motivoEstado,
+      capturadoEn,
+      reintegrado: centavosADecimal(reintegradoCentavos ?? 0),
+      creadoEn,
+      actualizadoEn,
+    };
+  }
+}
+
+/**
+ * Evento inmutable del historial financiero (tabla `tarifas.operaciones`). `datos` guarda
+ * metadatos internos (por ejemplo el motivo de un rechazo) y no se publica; `referencia` es
+ * el identificador idempotente que devuelve la pasarela, nunca un token ni un PAN.
+ */
+export class OperacionPago {
+  constructor(datos) {
+    Object.assign(this, datos);
+  }
+
+  aPublico() {
+    const {
+      id, ordenId, tipo, estado, importeCentavos, moneda, referencia, ocurridoEn,
+    } = this;
+
+    return {
+      id,
+      ordenId,
+      tipo,
+      estado,
+      importe: centavosADecimal(importeCentavos),
+      moneda,
+      referencia,
+      ocurridoEn,
     };
   }
 }

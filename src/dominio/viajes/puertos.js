@@ -53,6 +53,10 @@
  *   Asigna la secuencia monótona por viaje que alimenta `Last-Event-ID` del SSE.
  * @property {(datos: {viajeId: string, desdeSecuencia?: number}) => Promise<object[]>} listarTransiciones
  * @property {(viajeId: string) => Promise<object[]>} listarPasajerosActivos
+ * @property {(viajeId: string) => Promise<object[]>} listarPasajeros
+ *   Todos los acompañantes del viaje, en orden de incorporación. Al finalizar, M6 los usa para
+ *   armar la lista de pagadores de la tarifa final; incluye a los que acaban de quedar
+ *   `finalizado` por la transición, porque participaron del viaje.
  * @property {(datos: {viajeId: string, clienteUsuarioId: string}) => Promise<boolean>} esPasajeroActivo
  * @property {(datos: {viajeId: string, pasajero: object, capacidadMaxima: number}) => Promise<{pasajero: object|null, motivo: string|null}>} incorporarPasajero
  *   Verifica estado, capacidad y viaje activo del cliente dentro de una transacción con la
@@ -69,10 +73,15 @@
  * @property {(datos: {solicitudId: string, motivo: string}) => Promise<object|null>} reabrirSolicitud
  *
  * @typedef {Object} ServicioTarifas
- *   Contrato canónico en `src/dominio/tarifas/puertos.js`. M6 consume sólo estos dos métodos.
+ *   Contrato canónico en `src/dominio/tarifas/puertos.js`. M6 consume estos métodos.
  * @property {(datos: {viaje: object, motivo: string}) => Promise<{importe: number, moneda: string, origen: string, detalle: object}>} calcularCargoCancelacion
  *   M6 decide si corresponde cargo; M7 sólo pone el precio.
  * @property {(datos: {viaje: object, ruta: object, cantidadPasajeros: number}) => Promise<{importe: number, moneda: string, origen: string, reglaReparto: string, detalle: object}>} estimarViajeCompartido
+ * @property {(datos: {viaje: object, pasajeros: Array<string|object>}) => Promise<{ordenes: Array<object>, total: number, moneda: string, versionParametros: number}>} registrarTarifaFinal
+ *   RF-7.3/RF-7.6. Se llama al finalizar, después de completar la solicitud y liberar al
+ *   conductor. Crea una orden por pagador de forma idempotente y, si hay método
+ *   predeterminado, autoriza y captura en la pasarela simulada. Puede lanzar: M6 absorbe el
+ *   error en la frontera para que el viaje permanezca finalizado y la orden se reintente.
  *
  * @typedef {Object} BusEventos
  * @property {(viajeId: string, evento: object) => void} publicar
