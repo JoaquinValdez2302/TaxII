@@ -2,9 +2,10 @@ import { Router } from 'express';
 import { autorizar } from '../middlewares/autorizar.js';
 import { validar } from '../middlewares/validar.js';
 import {
-  esquemaCotizacionCrear, esquemaListarPagos, esquemaMetodoPagoActualizar,
-  esquemaMetodoPagoCrear, esquemaPagoOrden, parametroCotizacion, parametroMetodoPago,
-  parametroOrdenCobro, parametroViajeTarifas,
+  esquemaCotizacionCrear, esquemaListarLiquidacionesPropias, esquemaListarPagos,
+  esquemaMetodoPagoActualizar, esquemaMetodoPagoCrear, esquemaPagoOrden,
+  parametroCotizacion, parametroLiquidacion, parametroMetodoPago, parametroOrdenCobro,
+  parametroViajeTarifas,
 } from './esquemasTarifas.js';
 
 /**
@@ -20,7 +21,9 @@ import {
  *
  * Las órdenes de un viaje y el detalle de una orden también son lecturas: el pagador, el
  * conductor del viaje y el personal de operación pueden consultarlas, y el dominio decide el
- * `403`/`404` para el resto.
+ * `403`/`404` para el resto. El conductor consulta sus liquidaciones con
+ * `GET /tarifas/me/liquidaciones` y el detalle con `GET /tarifas/liquidaciones/{liquidacionId}`;
+ * el alta y el pago simulados son administrativos y viven en `/admin`.
  */
 export function crearRutasTarifas({ casos, autenticar, ejecutarIdempotente }) {
   const router = Router();
@@ -29,6 +32,8 @@ export function crearRutasTarifas({ casos, autenticar, ejecutarIdempotente }) {
     autenticar,
     autorizar('pasajero', 'chofer', 'operador', 'administrador'),
   ];
+  const chofer = [autenticar, autorizar('chofer')];
+  const choferYPersonal = [autenticar, autorizar('chofer', 'operador', 'administrador')];
 
   router.post(
     '/cotizaciones',
@@ -184,6 +189,42 @@ export function crearRutasTarifas({ casos, autenticar, ejecutarIdempotente }) {
           }),
         }),
       });
+    },
+  );
+
+  /**
+   * Liquidaciones propias (RF-7.8, corte 5b). Sólo rol `chofer`; el conductor se toma del
+   * actor, nunca de la query. Orden estable `desde DESC, creadoEn DESC, id DESC` con
+   * cursor-desplazamiento y `total` de todas sus liquidaciones. Es una lectura: no usa
+   * `Idempotency-Key`.
+   */
+  router.get(
+    '/me/liquidaciones',
+    ...chofer,
+    validar({ query: esquemaListarLiquidacionesPropias }),
+    async (req, res) => {
+      res.json(await casos.listarLiquidacionesDeConductor({
+        actor: req.usuario,
+        ...req.validado.query,
+      }));
+    },
+  );
+
+  /**
+   * Detalle de una liquidación con sus líneas públicas en `ordenes` (RF-7.8). El conductor
+   * dueño y el personal de operación pueden leerla; otro conductor recibe
+   * `403 LIQUIDACION_AJENA` y una liquidación inexistente `404 LIQUIDACION_NO_ENCONTRADA`.
+   * No publica `reintegradoCentavos`, tokens, PAN ni `detalle`. Lectura sin `Idempotency-Key`.
+   */
+  router.get(
+    '/liquidaciones/:liquidacionId',
+    ...choferYPersonal,
+    validar({ params: parametroLiquidacion }),
+    async (req, res) => {
+      res.json(await casos.obtenerLiquidacion({
+        actor: req.usuario,
+        liquidacionId: req.validado.params.liquidacionId,
+      }));
     },
   );
 

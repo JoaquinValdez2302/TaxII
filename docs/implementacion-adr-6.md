@@ -2,7 +2,7 @@
 
 > Corte: 16 de noviembre de 2026, rama `feature/observabilidad-otel-grafana`.
 > Base: [ADR 6 — Arquitectura distribuida, monolito modular y operación](<adr/ADR 6_ Arquitectura distribuida del sistema.md>).
-> Alcance implementado: M1 a M6 y variante C. M7 a M9 están pendientes según
+> Alcance implementado: M1 a M7 y variante C. M8 y M9 están pendientes según
 > [`docs/plan.md`](plan.md).
 >
 > Este documento releva dónde se aplica cada decisión del ADR 6 y qué parte sigue siendo
@@ -58,14 +58,14 @@ implementación o simplemente una fase que todavía no comenzó.
 | M4 Ubicación | Implementado | `src/dominio/ubicacion/`, `005_ubicacion.sql` |
 | M5 Despacho | Implementado y profundo | `src/dominio/despacho/`, `006_despacho.sql`, `008_despacho_reapertura.sql` |
 | M6 Viajes | Implementado y profundo | `src/dominio/viajes/`, `007_viajes.sql`, `010_pasajeros_finalizados.sql` |
-| M7 Tarifas | Implementado en su corte 1a: parámetros y cotizaciones | `src/dominio/tarifas/`, `src/infra/db/tarifas/`, `018_tarifas_parametros_cotizaciones.sql`; pagos y liquidaciones pendientes |
+| M7 Tarifas | Implementado por completo (cortes 1a–5b): parámetros, cotizaciones, medios de pago y cobros simulados, cargos, reintegros, historial administrativo y liquidaciones al conductor | `src/dominio/tarifas/`, `src/infra/db/tarifas/`, migraciones `018`–`022_tarifas_liquidaciones.sql`; contrato en `openapi.yaml` y `docs/api.md` |
 | M8 Notificaciones | Sólo notificador en memoria/log | `src/infra/memoria/notificadorMemoria.js`; no existe `src/dominio/notificaciones/` |
 | M9 Reservas | Sólo el gancho de activación en M5 | `POST /despacho/solicitudes/desde-reserva`; no existe `src/dominio/reservas/` |
 | VC Viajes compartidos | Implementado | `src/dominio/viajes/servicio.js`, `009_viajes_compartidos.sql`, `tests/integracion/viajes-compartidos.test.js` |
 
 La afirmación “nueve módulos” del ADR es arquitectónica. El corte actual tiene siete módulos
-con dominio propio (M7 en su corte de parámetros y cotizaciones), M8 como adaptador mínimo y M9
-como punto de integración futuro. El detalle de fases está en `docs/plan.md`.
+con dominio propio (M7 completo en sus cortes 1a–5b), M8 como adaptador mínimo y M9 como punto
+de integración futuro. El detalle de fases está en `docs/plan.md`.
 
 ### 3.2 Dirección de dependencias y composición
 
@@ -78,7 +78,7 @@ como punto de integración futuro. El detalle de fases está en `docs/plan.md`.
 - Los adaptadores en memoria existen para todos los módulos implementados, de modo que
   `npm ci && npm run dev:memoria` no necesita PostgreSQL.
 - Las migraciones crean un esquema por módulo: `identidad`, `clientes`, `conductores`,
-  `ubicacion`, `despacho` y `viajes`. M7 a M9 todavía no tienen esquema propio.
+  `ubicacion`, `despacho`, `viajes` y `tarifas`. M8 y M9 todavía no tienen esquema propio.
 
 La disciplina de fronteras es real en el código, pero no está automatizada. ESLint sólo aplica
 reglas generales; no hay una regla que prohíba importar `src/infra` desde `src/dominio` ni que
@@ -489,8 +489,8 @@ comenzado.
 | TP3 | E2E sobre contenedores | Pendiente. |
 | TP3 | Revisión del ADR con mediciones | Pendiente. |
 
-Además, M7 y M8 están planificados para TP2 y M9 para TP3 en `docs/plan.md`; el ADR 6 no los
-detalla, pero condicionan las integraciones y la mensajería.
+Además, M8 está planificado para TP2 y M9 para TP3 en `docs/plan.md`; el ADR 6 no los detalla,
+pero condicionan las integraciones y la mensajería. M7 ya está implementado por completo.
 
 ### 4.13 Consecuencias globales
 

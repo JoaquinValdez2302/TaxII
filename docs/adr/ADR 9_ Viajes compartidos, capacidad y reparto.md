@@ -152,8 +152,8 @@ cambia: sigue siendo **partes iguales** (`partes_iguales`), pero ahora la calcul
 parámetros versionados en `tarifas.parametros`.
 
 - La respuesta de `estimarViajeCompartido` declara `origen: "tarifas"` (ya no
-  `"tarifas-simulado"`). **Los pagos siguen pendientes** (RF-7.2, RF-7.3): `origen` identifica
-  el motor de cálculo, no una pasarela ni un cobro.
+  `"tarifas-simulado"`). Los pagos existen desde los cortes 2, 3a y 3b de M7, pero son
+  **simulados**: `origen` identifica el motor de cálculo, no una pasarela ni un cobro real.
 - El total se calcula en centavos con la fórmula de ADR 11. La cotización compartida muestra
   `round(total / pasajeros)` por pasajero; la tarifa final (`calcularTarifaFinal`) reparte
   `floor(total / n)` y asigna el residuo al último, de modo que la suma sea exactamente el

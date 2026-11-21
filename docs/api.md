@@ -1308,9 +1308,9 @@ son `VIAJES_COMPARTIDO_DESVIO_MAXIMO_M` (2000 m) y `VIAJES_COMPARTIDO_DEMORA_MAX
 El precio lo calcula M7 con la versión vigente de `tarifas.parametros`: base más costo por
 kilómetro y por minuto, dividido en partes iguales entre los pasajeros. La respuesta declara
 `origen: "tarifas"` y la `reglaReparto`. La cotización muestra un importe por pasajero
-redondeado al centavo; la tarifa final, que se calculará al cerrar el viaje, asigna el residuo
-al último pasajero para que la suma sea exactamente el total. **El cobro sigue pendiente**: no
-hay pasarela, orden ni captura en este corte.
+redondeado al centavo; la tarifa final, que se calcula al cerrar el viaje, asigna el residuo al
+último pasajero para que la suma sea exactamente el total. **El cobro es simulado y lo registra
+M7 al finalizar**: hay orden y captura, pero no pasarela real ni movimiento de dinero.
 
 Errores de la cotización y de la incorporación:
 
@@ -1480,17 +1480,20 @@ dice y explica qué correr.
 ## Módulo M7: Tarifas
 
 M7 es propietario del esquema `tarifas`: parámetros versionados, cotizaciones con vencimiento,
-medios de pago **simulados**, órdenes de cobro de los viajes y las cancelaciones, reintegros y
-su historial de operaciones. El pago y el reintegro son **simulados**: no hay pasarela real ni
-llamada de red, y ni una captura ni un reintegro mueven dinero de verdad. Las **liquidaciones
-al conductor (RF-7.8) siguen pendientes**.
+medios de pago **simulados**, órdenes de cobro de los viajes y las cancelaciones, reintegros,
+su historial de operaciones y las **liquidaciones al conductor** (RF-7.8). El pago, el reintegro
+y el pago de una liquidación son **simulados**: no hay pasarela real ni llamada de red, y
+ninguna operación mueve dinero de verdad.
 
 El importe de `cargoCancelacion` que ya devuelve M6 se calcula con estos mismos parámetros, y
 la tarifa final de cada viaje genera **una orden por pagador**. Una cancelación fuera de la
 ventana de gracia genera una orden `tipo: cancelacion`, sin conductor. El pago se puede
 reintentar desde `POST /tarifas/me/ordenes/{ordenId}/pago`; un rechazo no es terminal. Los
 reintegros se registran desde `POST /admin/tarifas/ordenes/{ordenId}/reintegros` y el personal
-puede consultar el historial completo con `GET /admin/tarifas/ordenes`.
+puede consultar el historial completo con `GET /admin/tarifas/ordenes`. Las liquidaciones al
+conductor se dan de alta y se pagan de forma simulada desde `/admin/tarifas/liquidaciones`; el
+conductor consulta las propias con `GET /tarifas/me/liquidaciones` y el detalle con
+`GET /tarifas/liquidaciones/{liquidacionId}`.
 
 Los medios de pago existen para RF-7.2: el pasajero registra un token opaco de una pasarela
 simulada, el sistema guarda sólo la marca y los últimos cuatro dígitos. **No hay llamada a una
@@ -1799,9 +1802,9 @@ Reglas:
 - `limite` va de **1 a 100** y por omisión es 20. `cursor` es el desplazamiento que devolvió
   `siguienteCursor` en la página anterior; `null` significa que no hay más páginas.
 - `total` cuenta todas las órdenes del pasajero, no sólo la página.
-- **RF-7.7 es parcial**: este historial lista órdenes y su estado (incluido `reintegrado`),
-  pero no repite las operaciones de reintegro ni incluye liquidaciones al conductor. Es una
-  lectura: no usa `Idempotency-Key`.
+- El historial lista órdenes y su estado (incluido `reintegrado`) y cubre el alcance enumerado
+  para RF-7.7. Las liquidaciones al conductor se consultan por sus propios endpoints
+  (`GET /tarifas/me/liquidaciones`). Es una lectura: no usa `Idempotency-Key`.
 
 | Código | Descripción |
 |---|---|
@@ -2055,8 +2058,9 @@ Reglas:
 - Orden `creadoEn DESC, id DESC`; `total` cuenta todas las coincidencias, no sólo la página.
 - Una orden `cancelacion` no tiene conductor (`conductorUsuarioId: null`) y no genera
   liquidación. `reintegrado` es el acumulado devuelto.
-- No se publican `detalle`, tokens, PAN, CVV ni `actorUsuarioId`. **RF-7.7 sigue parcial**: no
-  incluye liquidaciones al conductor (RF-7.8).
+- No se publican `detalle`, tokens, PAN, CVV ni `actorUsuarioId`. Las liquidaciones al conductor
+  (RF-7.8) no forman parte de este historial de órdenes: se consultan en
+  `/admin/tarifas/liquidaciones`.
 
 | Código | Descripción |
 |---|---|
@@ -2139,6 +2143,301 @@ Respuesta `201`:
 | `404` | `ORDEN_NO_ENCONTRADA` |
 | `409` | `ORDEN_NO_REINTEGRABLE`, `REINTEGRO_INVALIDO`, `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
 
+### `GET /tarifas/me/liquidaciones?limite=20&cursor=...`
+
+Sólo rol `chofer`, y siempre las liquidaciones **propias**: el conductor se toma del token,
+nunca de la query. Devuelve el historial en orden `desde DESC, creadoEn DESC, id DESC` con
+paginación por cursor-desplazamiento.
+
+```json
+{
+  "liquidaciones": [
+    {
+      "id": "uuid-de-la-liquidacion",
+      "conductorUsuarioId": "uuid-del-chofer",
+      "desde": "2026-11-21",
+      "hasta": "2026-11-21",
+      "estado": "pendiente",
+      "moneda": "ARS",
+      "totalBruto": 2035,
+      "comision": 407,
+      "totalNeto": 1628,
+      "cantidadOrdenes": 1,
+      "referencia": null,
+      "creadoPor": "uuid-del-operador",
+      "creadoEn": "2026-11-21T12:20:00.000Z",
+      "actualizadoEn": "2026-11-21T12:20:00.000Z",
+      "liquidadaEn": null,
+      "liquidadaPor": null
+    }
+  ],
+  "siguienteCursor": null,
+  "total": 1
+}
+```
+
+Reglas:
+
+- `limite` va de **1 a 100** y por omisión es 20. `cursor` es el desplazamiento devuelto como
+  `siguienteCursor`; `null` significa que no hay más páginas. `total` cuenta todas las
+  liquidaciones del conductor, no sólo la página.
+- `totalBruto = comision + totalNeto`. Un `estado: "liquidada"` tiene `referencia`,
+  `liquidadaEn` y `liquidadaPor`; una `pendiente` los deja en `null`.
+- No se publican `detalle`, el acumulado interno de reintegros, tokens, PAN ni datos bancarios.
+  Es una lectura: no usa `Idempotency-Key`.
+
+| Código | Descripción |
+|---|---|
+| `200` | Página de liquidaciones propias |
+| `400` | `LIMITE_INVALIDO`, `CURSOR_INVALIDO` o `DATOS_INVALIDOS` (campos desconocidos) |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `chofer` |
+
+### `GET /tarifas/liquidaciones/:liquidacionId`
+
+Roles `chofer`, `operador` y `administrador`. La puede leer el conductor dueño y el personal de
+operación; otro conductor recibe `403 LIQUIDACION_AJENA` y una liquidación inexistente,
+`404 LIQUIDACION_NO_ENCONTRADA`. El pasajero no accede a la ruta
+(`403 ROL_INSUFICIENTE`). Las líneas salen en `ordenes`.
+
+```json
+{
+  "liquidacion": {
+    "id": "uuid-de-la-liquidacion",
+    "conductorUsuarioId": "uuid-del-chofer",
+    "desde": "2026-11-21",
+    "hasta": "2026-11-21",
+    "estado": "pendiente",
+    "moneda": "ARS",
+    "totalBruto": 2035,
+    "comision": 407,
+    "totalNeto": 1628,
+    "cantidadOrdenes": 1,
+    "referencia": null,
+    "creadoPor": "uuid-del-operador",
+    "creadoEn": "2026-11-21T12:20:00.000Z",
+    "actualizadoEn": "2026-11-21T12:20:00.000Z",
+    "liquidadaEn": null,
+    "liquidadaPor": null
+  },
+  "ordenes": [
+    {
+      "id": "uuid-de-la-linea",
+      "liquidacionId": "uuid-de-la-liquidacion",
+      "ordenId": "uuid-de-la-orden",
+      "viajeId": "uuid-del-viaje",
+      "importe": 2035,
+      "moneda": "ARS",
+      "comision": 407,
+      "neto": 1628,
+      "capturadoEn": "2026-11-21T12:10:00.000Z"
+    }
+  ]
+}
+```
+
+Reglas:
+
+- `importe` es el bruto liquidado de la orden (`importe - reintegrado`) y
+  `comision + neto = importe` en cada línea. Las líneas suman exactamente los totales de la
+  liquidación.
+- No se publica el acumulado interno de reintegros, el `detalle` de las órdenes, tokens, PAN ni
+  CVV. Es una lectura: no usa `Idempotency-Key`.
+
+| Código | Descripción |
+|---|---|
+| `200` | Liquidación con sus líneas públicas |
+| `400` | `DATOS_INVALIDOS` si `liquidacionId` no es un UUID |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `LIQUIDACION_AJENA` si es de otro conductor; `ROL_INSUFICIENTE` para un pasajero |
+| `404` | `LIQUIDACION_NO_ENCONTRADA` |
+
+### `GET /admin/tarifas/liquidaciones`
+
+Roles `operador` y `administrador`. Devuelve **todas** las liquidaciones, con filtros
+opcionales. Es una lectura y no usa `Idempotency-Key`.
+
+| Parámetro | Regla |
+|---|---|
+| `conductorUsuarioId` | UUID del conductor liquidado |
+| `estado` | `pendiente` o `liquidada` |
+| `desde` / `hasta` | Días ISO `AAAA-MM-DD`; ventana inclusiva en UTC sobre `creadoEn` |
+| `limite` | Entero de 1 a 100; por omisión 20 |
+| `cursor` | Desplazamiento devuelto como `siguienteCursor` |
+
+```json
+{
+  "liquidaciones": [
+    {
+      "id": "uuid-de-la-liquidacion",
+      "conductorUsuarioId": "uuid-del-chofer",
+      "desde": "2026-11-21",
+      "hasta": "2026-11-21",
+      "estado": "liquidada",
+      "moneda": "ARS",
+      "totalBruto": 2035,
+      "comision": 407,
+      "totalNeto": 1628,
+      "cantidadOrdenes": 1,
+      "referencia": "sim-liq-uuid-de-la-liquidacion",
+      "creadoPor": "uuid-del-operador",
+      "creadoEn": "2026-11-21T12:20:00.000Z",
+      "actualizadoEn": "2026-11-21T12:25:00.000Z",
+      "liquidadaEn": "2026-11-21T12:25:00.000Z",
+      "liquidadaPor": "uuid-del-operador"
+    }
+  ],
+  "siguienteCursor": null,
+  "total": 1
+}
+```
+
+Reglas:
+
+- Orden `desde DESC, creadoEn DESC, id DESC`; `total` cuenta todas las coincidencias, no sólo
+  la página.
+- Las liquidaciones **no** forman parte de `GET /admin/tarifas/ordenes`: tienen su propio
+  historial y sus propios filtros.
+- No se publican `detalle`, tokens, PAN, CVV ni `actorUsuarioId`.
+
+| Código | Descripción |
+|---|---|
+| `200` | Página del historial administrativo de liquidaciones |
+| `400` | `DATOS_INVALIDOS`, `LIMITE_INVALIDO`, `CURSOR_INVALIDO` o filtros mal formados |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `operador` ni `administrador` |
+
+### `POST /admin/tarifas/liquidaciones`
+
+Roles `operador` y `administrador`. Crea la liquidación de un conductor para un período
+**inclusivo** en UTC. Acepta `Idempotency-Key` con alcance
+`tarifas.liquidacion:{actorId}`.
+
+```json
+{
+  "conductorUsuarioId": "uuid-del-chofer",
+  "desde": "2026-11-21",
+  "hasta": "2026-11-21"
+}
+```
+
+- Se liquidan sólo órdenes `tipo: "viaje"` del conductor, en estado `capturada` o
+  `reintegrada_parcial`, con `capturadoEn` dentro del período y que no pertenezcan a otra
+  liquidación. Las órdenes `cancelacion` no tienen conductor y nunca se liquidan.
+- Por línea: `bruto = importe - reintegrado`; el neto se reduce en la parte proporcional del
+  reintegro y la comisión es la diferencia exacta. Se omiten las líneas con bruto cero.
+- **`201` cuando la liquidación se crea (`creada: true`) y `200` cuando la clave de negocio
+  `(conductor, desde, hasta)` ya existía (`creada: false`)**. Un período ya liquidado no se
+  recalcula: las órdenes capturadas después no se incorporan.
+- Un período que se solape con otro del mismo conductor responde `409 PERIODO_SOLAPADO`. Sin
+  órdenes liquidables, `409 SIN_ORDENES_LIQUIDABLES`; monedas distintas,
+  `409 MONEDA_INCONSISTENTE`; y si una orden cambió entre el cálculo y la escritura,
+  `409 LIQUIDACION_DESACTUALIZADA` (reintentar).
+- `desde` y `hasta` son días reales `AAAA-MM-DD`, `hasta >= desde` y el período no supera los
+  366 días; en otro caso responde `400 PERIODO_INVALIDO`. No se aceptan `creadoPor`, estado,
+  importes ni `liquidacionId` en el cuerpo: cualquier campo desconocido responde
+  `400 DATOS_INVALIDOS`.
+- Con la misma `Idempotency-Key` y el mismo cuerpo se devuelve la respuesta guardada con
+  `idempotent-replayed: true` y no se crea otra liquidación. Un cuerpo distinto con la misma
+  clave responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`; un error libera la clave.
+
+Respuesta `201` (o `200` si la clave de negocio existía):
+
+```json
+{
+  "liquidacion": {
+    "id": "uuid-de-la-liquidacion",
+    "conductorUsuarioId": "uuid-del-chofer",
+    "desde": "2026-11-21",
+    "hasta": "2026-11-21",
+    "estado": "pendiente",
+    "moneda": "ARS",
+    "totalBruto": 2035,
+    "comision": 407,
+    "totalNeto": 1628,
+    "cantidadOrdenes": 1,
+    "referencia": null,
+    "creadoPor": "uuid-del-operador",
+    "creadoEn": "2026-11-21T12:20:00.000Z",
+    "actualizadoEn": "2026-11-21T12:20:00.000Z",
+    "liquidadaEn": null,
+    "liquidadaPor": null
+  },
+  "ordenes": [
+    {
+      "id": "uuid-de-la-linea",
+      "liquidacionId": "uuid-de-la-liquidacion",
+      "ordenId": "uuid-de-la-orden",
+      "viajeId": "uuid-del-viaje",
+      "importe": 2035,
+      "moneda": "ARS",
+      "comision": 407,
+      "neto": 1628,
+      "capturadoEn": "2026-11-21T12:10:00.000Z"
+    }
+  ],
+  "creada": true
+}
+```
+
+| Código | Descripción |
+|---|---|
+| `201` | Liquidación creada con sus líneas |
+| `200` | La clave de negocio ya existía; se devuelve la liquidación sin recalcular |
+| `400` | `DATOS_INVALIDOS`, `PERIODO_INVALIDO`, `CLAVE_IDEMPOTENCIA_INVALIDA` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `operador` ni `administrador` |
+| `409` | `PERIODO_SOLAPADO`, `SIN_ORDENES_LIQUIDABLES`, `MONEDA_INCONSISTENTE`, `LIQUIDACION_DESACTUALIZADA`, `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
+| `503` | `TARIFA_NO_DISPONIBLE` |
+
+### `POST /admin/tarifas/liquidaciones/:liquidacionId/pago`
+
+Roles `operador` y `administrador`. Paga de forma **simulada** una liquidación pendiente:
+escribe `referencia: "sim-liq-<liquidacionId>"`, `liquidadaEn` y `liquidadaPor`, y pasa el estado
+a `liquidada`. **No hay transferencia, cuenta bancaria ni pasarela real.** Acepta
+`Idempotency-Key` con alcance
+`tarifas.liquidacion-pago:{actorId}:{liquidacionId}`.
+
+Respuesta `200`:
+
+```json
+{
+  "liquidacion": {
+    "id": "uuid-de-la-liquidacion",
+    "conductorUsuarioId": "uuid-del-chofer",
+    "desde": "2026-11-21",
+    "hasta": "2026-11-21",
+    "estado": "liquidada",
+    "moneda": "ARS",
+    "totalBruto": 2035,
+    "comision": 407,
+    "totalNeto": 1628,
+    "cantidadOrdenes": 1,
+    "referencia": "sim-liq-uuid-de-la-liquidacion",
+    "creadoPor": "uuid-del-operador",
+    "creadoEn": "2026-11-21T12:20:00.000Z",
+    "actualizadoEn": "2026-11-21T12:25:00.000Z",
+    "liquidadaEn": "2026-11-21T12:25:00.000Z",
+    "liquidadaPor": "uuid-del-operador"
+  }
+}
+```
+
+- Es idempotente por el estado del recurso: pagar una liquidación ya `liquidada` devuelve la
+  misma fila, sin reescribir la referencia ni la fecha originales.
+- Con la misma `Idempotency-Key` se devuelve la respuesta guardada con
+  `idempotent-replayed: true`. No se acepta ningún dato en el cuerpo: la liquidación sale de la
+  URL y el actor del token.
+
+| Código | Descripción |
+|---|---|
+| `200` | Liquidación liquidada, o ya liquidada si el pago se repitió |
+| `400` | `DATOS_INVALIDOS` si `liquidacionId` no es un UUID; `CLAVE_IDEMPOTENCIA_INVALIDA` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `operador` ni `administrador` |
+| `404` | `LIQUIDACION_NO_ENCONTRADA` |
+| `409` | `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
+
 ### Roles y permisos de M7
 
 | Operación | Pasajero | Chofer | Operador | Administrador |
@@ -2155,14 +2454,21 @@ Respuesta `201`:
 | `POST /tarifas/me/ordenes/{ordenId}/pago` | ✅ (pagador) | ❌ | ❌ | ❌ |
 | `GET /admin/tarifas/ordenes` | ❌ | ❌ | ✅ | ✅ |
 | `POST /admin/tarifas/ordenes/{ordenId}/reintegros` | ❌ | ❌ | ✅ | ✅ |
+| `GET /tarifas/me/liquidaciones` | ❌ | ✅ (propias) | ❌ | ❌ |
+| `GET /tarifas/liquidaciones/{liquidacionId}` | ❌ | ✅ (propia) | ✅ (personal) | ✅ (personal) |
+| `GET /admin/tarifas/liquidaciones` | ❌ | ❌ | ✅ | ✅ |
+| `POST /admin/tarifas/liquidaciones` | ❌ | ❌ | ✅ | ✅ |
+| `POST /admin/tarifas/liquidaciones/{liquidacionId}/pago` | ❌ | ❌ | ✅ | ✅ |
 | `GET /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
 | `PUT /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
 
 El rol no alcanza por sí solo: la cotización, el método de pago y la orden se buscan por su
 identificador y se compara el dueño (o la participación en el viaje) contra el actor
-autenticado. Ningún endpoint acepta un `usuarioId` del cliente. Los cobros y los reintegros son
-simulados: no hay pasarela real ni red. **RF-7.7 sigue parcial**: el historial administrativo no
-incluye liquidaciones al conductor (RF-7.8).
+autenticado. Ningún endpoint acepta un `usuarioId` del cliente. Los cobros, los reintegros y
+los pagos de liquidaciones son simulados: no hay pasarela real, red ni transferencia bancaria.
+RF-7.7 queda implementado en su alcance enumerado (órdenes, autorizaciones, capturas, rechazos,
+cargos y reintegros); las liquidaciones de RF-7.8 se consultan por sus propios endpoints, no
+dentro de `tarifas.operaciones`.
 
 ## Variables relevantes
 

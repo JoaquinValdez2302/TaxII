@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { TIPOS_VEHICULO } from '../../../dominio/conductores/modelos.js';
-import { ESTADOS_ORDEN, TIPOS_ORDEN } from '../../../dominio/tarifas/modelos.js';
+import {
+  ESTADOS_LIQUIDACION, ESTADOS_ORDEN, TIPOS_ORDEN,
+} from '../../../dominio/tarifas/modelos.js';
 
 /**
  * M7 — Tarifas. Estos esquemas replican en el borde HTTP las reglas que el dominio vuelve a
@@ -147,4 +149,40 @@ export const esquemaParametrosTarifarios = z.strictObject({
     maximo: importePositivo,
   }),
   comisionPct: z.number().min(0).max(100).optional(),
+});
+
+/**
+ * Liquidaciones al conductor (corte 5b, RF-7.8). El período de alta es un rango de días
+ * `AAAA-MM-DD` inclusivo en UTC; el rango invertido, la fecha inexistente y el tope de 366
+ * días se validan otra vez en el dominio (`PERIODO_INVALIDO`, 400). El conductor y el actor
+ * salen del cuerpo y del token: nunca se acepta un `creadoPor` ni un estado inicial.
+ */
+export const parametroLiquidacion = z.strictObject({
+  liquidacionId: z.uuid('Identificador de liquidación inválido'),
+});
+
+export const esquemaCrearLiquidacion = z.strictObject({
+  conductorUsuarioId: z.uuid('Identificador de conductor inválido'),
+  desde: z.iso.date(),
+  hasta: z.iso.date(),
+});
+
+/**
+ * Historial administrativo de liquidaciones: mismos filtros y convenciones que el de órdenes.
+ * `desde`/`hasta` filtran `creadoEn` como días ISO inclusivos en UTC y el rango del límite y
+ * el cursor se resuelven en el dominio, igual que en los demás listados.
+ */
+export const esquemaListarLiquidacionesAdministracion = z.strictObject({
+  conductorUsuarioId: z.uuid('Identificador de conductor inválido').optional(),
+  estado: z.enum(ESTADOS_LIQUIDACION, 'Estado de liquidación inválido').optional(),
+  desde: z.iso.date().optional(),
+  hasta: z.iso.date().optional(),
+  limite: z.coerce.number().int().optional(),
+  cursor: z.string().optional(),
+});
+
+/** Liquidaciones propias del conductor autenticado; sólo paginación, sin filtros de dueño. */
+export const esquemaListarLiquidacionesPropias = z.strictObject({
+  limite: z.coerce.number().int().optional(),
+  cursor: z.string().optional(),
 });

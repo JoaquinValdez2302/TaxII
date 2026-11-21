@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { autorizar } from '../middlewares/autorizar.js';
 import { validar } from '../middlewares/validar.js';
 import {
+  esquemaCrearLiquidacion, esquemaListarLiquidacionesAdministracion,
   esquemaListarOrdenesAdministracion, esquemaParametrosTarifarios, esquemaReintegroOrden,
-  parametroOrdenCobro,
+  parametroLiquidacion, parametroOrdenCobro,
 } from './esquemasTarifas.js';
 
 /**
@@ -86,6 +87,85 @@ export function crearRutasAdministracionTarifas({
             ordenId: req.validado.params.ordenId,
             importe: req.validado.body.importe,
             motivo: req.validado.body.motivo,
+          }),
+        }),
+      });
+    },
+  );
+
+  /**
+   * Historial administrativo de liquidaciones (RF-7.8, corte 5b). Operadores y administradores
+   * listan todas las liquidaciones con filtros por conductor, estado y días de alta
+   * inclusivos en UTC. Lectura sin `Idempotency-Key`; publica sólo la vista pública, sin
+   * `detalle`, tokens ni datos bancarios.
+   */
+  router.get(
+    '/tarifas/liquidaciones',
+    ...personal,
+    validar({ query: esquemaListarLiquidacionesAdministracion }),
+    async (req, res) => {
+      res.json(await casos.listarLiquidacionesAdministracion({
+        actor: req.usuario,
+        ...req.validado.query,
+      }));
+    },
+  );
+
+  /**
+   * Alta de una liquidación al conductor (RF-7.8). El conductor, el período y el actor salen
+   * del cuerpo y del token; no se aceptan `creadoPor`, estado ni importes. Responde `201`
+   * cuando la liquidación se crea y `200` cuando la clave de negocio
+   * `(conductor, desde, hasta)` ya existía (`creada: false`, sin recálculo). El alcance de
+   * idempotencia es por actor: repetir la misma clave y el mismo cuerpo devuelve la respuesta
+   * guardada con `idempotent-replayed: true` y no crea otra liquidación.
+   */
+  router.post(
+    '/tarifas/liquidaciones',
+    ...personal,
+    validar({ body: esquemaCrearLiquidacion }),
+    async (req, res) => {
+      await ejecutarIdempotente(req, res, {
+        alcance: `tarifas.liquidacion:${req.usuario.id}`,
+        operacion: async () => {
+          const resultado = await casos.crearLiquidacion({
+            actor: req.usuario,
+            conductorUsuarioId: req.validado.body.conductorUsuarioId,
+            desde: req.validado.body.desde,
+            hasta: req.validado.body.hasta,
+          });
+          return {
+            estadoHttp: resultado.creada ? 201 : 200,
+            cuerpo: {
+              liquidacion: resultado.liquidacion,
+              ordenes: resultado.lineas,
+              creada: resultado.creada,
+            },
+          };
+        },
+      });
+    },
+  );
+
+  /**
+   * Pago **simulado** de una liquidación pendiente (RF-7.8). Escribe
+   * `referencia = sim-liq-<liquidacionId>` y pasa el estado a `liquidada`; no hay
+   * transferencia ni cuenta bancaria. Es idempotente por el estado del recurso y además por
+   * `Idempotency-Key`, con alcance por actor y liquidación. Pagar una ya liquidada devuelve la
+   * misma fila sin reescribir la referencia ni la fecha originales.
+   */
+  router.post(
+    '/tarifas/liquidaciones/:liquidacionId/pago',
+    ...personal,
+    validar({ params: parametroLiquidacion }),
+    async (req, res) => {
+      await ejecutarIdempotente(req, res, {
+        alcance:
+          `tarifas.liquidacion-pago:${req.usuario.id}:${req.validado.params.liquidacionId}`,
+        operacion: async () => ({
+          estadoHttp: 200,
+          cuerpo: await casos.liquidarLiquidacion({
+            actor: req.usuario,
+            liquidacionId: req.validado.params.liquidacionId,
           }),
         }),
       });

@@ -5,9 +5,10 @@
 - **Módulos afectados:** M7 (tarifas), M6 (viajes), M4 (ubicación/mapas), M9 (reservas).
 - **Requisitos:** RF-7.1 implementado en el corte 1a; RF-7.2 en el corte 2 (medios simulados);
   RF-7.3 y RF-7.6 en los cortes 3a (dominio y persistencia) y 3b (HTTP); RF-7.4 y RF-7.5
-  implementados en los cortes 4a (dominio y persistencia) y 4b (HTTP); RF-7.7 **parcial**
-  (historial de órdenes y operaciones, todavía sin liquidaciones por HTTP); RF-7.8 implementado
-  en dominio y persistencia en el corte 5a, con sus endpoints pendientes del corte 5b.
+  implementados en los cortes 4a (dominio y persistencia) y 4b (HTTP); RF-7.7 implementado
+  (órdenes, autorizaciones, capturas, rechazos, cargos y reintegros); RF-7.8 implementado en
+  dominio y persistencia en el corte 5a y expuesto por HTTP en el corte 5b. **M7 queda completo
+  con los cortes 1a–5b.**
 
 ## Contexto
 
@@ -266,8 +267,8 @@ de que el pagador tenga método: la orden queda pendiente con su motivo.
 
 Esta adenda documenta lo implementado en los cortes 4a y 4b. **RF-7.4 y RF-7.5 quedan
 implementados**: el cargo de cancelación se registra como una orden más y el reintegro total o
-parcial se ejecuta sin pasarela real. RF-7.7 sigue **parcial** (órdenes y operaciones; las
-liquidaciones de RF-7.8 existen desde el corte 5a pero todavía no se exponen por HTTP).
+parcial se ejecuta sin pasarela real. En estos cortes RF-7.7 cubre órdenes y operaciones
+(incluido `reintegro`); las liquidaciones de RF-7.8 llegan en los cortes 5a y 5b.
 
 ### Decisión 14: el cargo de cancelación es una orden `cancelacion`
 
@@ -352,9 +353,8 @@ la URL y el actor del token, nunca del cuerpo.
 ## Adenda (corte 5a): liquidaciones al conductor
 
 Esta adenda documenta el corte 5a. **RF-7.8 queda implementado a nivel de dominio y
-persistencia, con pago simulado**; los endpoints HTTP y la exposición de las liquidaciones en
-el historial de RF-7.7 son del corte 5b. No se toca `openapi.yaml`, `docs/api.md` ni el README
-en este corte.
+persistencia, con pago simulado**; sus endpoints HTTP son del corte 5b y se documentan en la
+adenda siguiente. No se toca `openapi.yaml`, `docs/api.md` ni el README en este corte.
 
 ### Decisión 18: qué se liquida y cómo se reparte un reintegro
 
@@ -426,13 +426,61 @@ conductor.
 
 ### Consecuencias de la adenda
 
-- RF-7.8 existe en dominio y persistencia; sus endpoints y la vista de liquidaciones en el
-  historial financiero llegan en el corte 5b.
+- RF-7.8 existe en dominio y persistencia; sus endpoints llegan en el corte 5b y se documentan
+  en la adenda siguiente.
 - El pago al conductor es **simulado**: no hay transferencia ni conciliación bancaria.
 - Se agregan dos tablas y una migración (`022_tarifas_liquidaciones.sql`), más el adaptador
   PostgreSQL, el adaptador en memoria y una prueba de integración real.
 - Las liquidaciones no reescriben órdenes: sólo leen su estado, su importe y el acumulado de
   reintegros bajo bloqueo.
+
+## Adenda (corte 5b): endpoints de liquidaciones y cierre de RF-7.7
+
+Esta adenda documenta el corte 5b. **RF-7.8 queda implementado por completo**: no agrega
+entidades, tablas ni migraciones, sólo el contrato HTTP sobre el dominio y la persistencia del
+corte 5a. Con eso **RF-7.7 también queda completo** en su alcance enumerado (órdenes,
+autorizaciones, capturas, rechazos, cargos y reintegros); las liquidaciones no se mezclan con
+`tarifas.operaciones` y se consultan en su propio historial.
+
+### Decisión 21: contrato HTTP de las liquidaciones
+
+| Operación | Ruta y roles | Regla |
+|---|---|---|
+| `listarLiquidacionesConductor` | `GET /tarifas/me/liquidaciones` — sólo `chofer` | Propias, orden `desde DESC, creadoEn DESC, id DESC`, cursor-desplazamiento y `total`. Lectura sin `Idempotency-Key`. |
+| `obtenerLiquidacionConductor` | `GET /tarifas/liquidaciones/{liquidacionId}` — `chofer`, `operador`, `administrador` | Conductor dueño o personal; otro conductor `403 LIQUIDACION_AJENA`. Publica `{ liquidacion, ordenes }` con las líneas en `ordenes`. |
+| `listarLiquidacionesAdministracionTarifas` | `GET /admin/tarifas/liquidaciones` — `operador`, `administrador` | Filtros `conductorUsuarioId`, `estado` (`pendiente`/`liquidada`), días `desde`/`hasta` inclusivos en UTC sobre `creadoEn`, `limite` y `cursor`. |
+| `crearLiquidacionConductor` | `POST /admin/tarifas/liquidaciones` — `operador`, `administrador` | Cuerpo estricto `{ conductorUsuarioId, desde, hasta }`. `201` si `creada: true`; `200` si la clave de negocio ya existía (`creada: false`, sin recálculo). |
+| `pagarLiquidacionConductor` | `POST /admin/tarifas/liquidaciones/{liquidacionId}/pago` — `operador`, `administrador` | Pago **simulado**: `sim-liq-<id>`, `liquidadaEn` y `liquidadaPor`. Pagar una ya liquidada devuelve la misma fila. |
+
+Los dos `POST` usan `Idempotency-Key`:
+
+- alta: alcance `tarifas.liquidacion:{actorId}`, para que dos operadores no colisionen;
+- pago: alcance `tarifas.liquidacion-pago:{actorId}:{liquidacionId}`, porque el mismo actor puede
+  pagar liquidaciones distintas.
+
+Una clave repetida con el mismo cuerpo devuelve la respuesta guardada con
+`idempotent-replayed: true`; un cuerpo distinto responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA` y
+un error libera la clave para permitir el reintento. El alta es idempotente además por la clave
+de negocio `(conductor, desde, hasta)`, que ya garantiza el adaptador del corte 5a.
+
+Los errores se mapean desde el dominio sin cambios: `400 DATOS_INVALIDOS` / `PERIODO_INVALIDO`,
+`403 ROL_INSUFICIENTE` / `LIQUIDACION_AJENA`, `404 LIQUIDACION_NO_ENCONTRADA`,
+`409 PERIODO_SOLAPADO` / `SIN_ORDENES_LIQUIDABLES` / `MONEDA_INCONSISTENTE` /
+`LIQUIDACION_DESACTUALIZADA` / `CLAVE_IDEMPOTENCIA_REUTILIZADA` / `OPERACION_EN_PROCESO` y
+`503 TARIFA_NO_DISPONIBLE`. Ninguna respuesta publica tokens, PAN, CVV, `detalle`,
+`reintegradoCentavos` ni `actorUsuarioId`; el pago no guarda cuenta bancaria ni datos de
+transferencia.
+
+### Consecuencias de la adenda
+
+- **RF-7.8 queda implementado por completo** y RF-7.7 cierra su alcance enumerado; M7 no tiene
+  requisitos pendientes.
+- El pago al conductor sigue siendo **simulado**: no hay transferencia, conciliación bancaria ni
+  pasarela; sólo un estado, una referencia y la auditoría del actor.
+- No hay migraciones nuevas: el corte 5b es sólo HTTP, Zod, contrato y pruebas. `openapi.yaml`
+  pasa a la versión 0.15.0.
+- El conductor consulta sus liquidaciones sin poder enumerar las de otros: el dueño se toma del
+  token y el detalle responde `403 LIQUIDACION_AJENA` para un conductor ajeno.
 
 ## Alternativas consideradas
 
@@ -460,6 +508,9 @@ conductor.
 - El reparto compartido suma exactamente el total.
 - Memoria y PostgreSQL comparten la misma semántica y la misma versión inicial.
 - No se introduce una dependencia nueva entre módulos: M7 usa el puerto de mapas.
+- M7 queda completo con los cortes 1a–5b: precios, medios simulados, cobros, cargos,
+  reintegros, historial administrativo y liquidaciones con pago simulado, todo expuesto por
+  HTTP.
 
 ### Negativas
 
@@ -504,20 +555,26 @@ conductor.
   `tests/dominio/tarifas/reintegros.test.js`, `tests/integracion/tarifas-reintegros.test.js`,
   `tests/seguridad/tarifas-reintegros.test.js` y
   `tests/integracion/tarifas-reintegros-pg.test.js`.
-- **RF-7.7 (parcial):** historial de órdenes y operaciones para pasajero y personal; incluye
-  `GET /admin/tarifas/ordenes` y las operaciones `reintegro`. Las liquidaciones existen en
-  dominio y persistencia, pero este historial todavía no las expone; sus endpoints son del
-  corte 5b.
+- **RF-7.7:** historial de órdenes y operaciones para pasajero y personal; incluye
+  `GET /admin/tarifas/ordenes` y las operaciones `autorizacion`, `captura`, `rechazo` y
+  `reintegro`, que cubren el alcance enumerado del requisito. Las liquidaciones al conductor
+  (RF-7.8) se consultan por sus propios endpoints y no se mezclan con `tarifas.operaciones`.
 - **VC-4 / ADR 9:** estimación por pasajero y reparto exacto en la tarifa final.
 - **RNF-08:** una sola versión activa protegida por índice único; reparto sin pérdida de
   centavos.
-- **RF-7.8 (corte 5a):** liquidación al conductor con bruto, comisión y neto por orden,
-  período inclusivo en UTC, clave `(conductor, desde, hasta)`, solapamiento rechazado,
-  advisory lock por conductor y `SELECT ... FOR UPDATE` de órdenes en orden de `id`, pago
-  simulado e idempotente y guarda `ORDEN_EN_LIQUIDACION` en el reintegro. `crearLiquidacion`,
-  `obtenerLiquidacion`, `listarLiquidacionesDeConductor`,
-  `listarLiquidacionesAdministracion`, `liquidarLiquidacion` y
-  `tests/integracion/tarifas-liquidaciones-pg.test.js`; endpoints en el corte 5b.
+- **RF-7.8:** liquidación al conductor con bruto, comisión y neto por orden, período inclusivo
+  en UTC, clave `(conductor, desde, hasta)`, solapamiento rechazado, advisory lock por conductor
+  y `SELECT ... FOR UPDATE` de órdenes en orden de `id`, pago simulado e idempotente y guarda
+  `ORDEN_EN_LIQUIDACION` en el reintegro. `crearLiquidacion`, `obtenerLiquidacion`,
+  `listarLiquidacionesDeConductor`, `listarLiquidacionesAdministracion` y
+  `liquidarLiquidacion`; las rutas `listarLiquidacionesConductor`,
+  `obtenerLiquidacionConductor`, `listarLiquidacionesAdministracionTarifas`,
+  `crearLiquidacionConductor` (`201`/`200` según `creada`) y `pagarLiquidacionConductor`, con
+  `Idempotency-Key` por actor y por actor+liquidación. Pruebas:
+  `tests/integracion/tarifas-liquidaciones-pg.test.js`,
+  `tests/integracion/tarifas-liquidaciones.test.js`,
+  `tests/seguridad/tarifas-liquidaciones.test.js` y
+  `tests/integracion/tarifas-liquidaciones-http-pg.test.js`.
 
 ## Referencias
 
@@ -533,5 +590,8 @@ conductor.
   `tests/dominio/tarifas/`, `tests/integracion/tarifas-pg.test.js`,
   `tests/integracion/tarifas-reintegros.test.js`,
   `tests/integracion/tarifas-liquidaciones-pg.test.js`,
-  `tests/integracion/tarifas-admin-ordenes.test.js` y
-  `tests/integracion/m6-tarifas.test.js`.
+  `tests/integracion/tarifas-liquidaciones.test.js`,
+  `tests/seguridad/tarifas-liquidaciones.test.js`,
+  `tests/integracion/tarifas-liquidaciones-http-pg.test.js`,
+  `tests/integracion/tarifas-admin-ordenes.test.js`,
+  `tests/integracion/m6-tarifas.test.js`, `openapi.yaml` y `docs/api.md`.

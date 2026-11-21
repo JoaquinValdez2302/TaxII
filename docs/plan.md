@@ -1,11 +1,13 @@
 # Plan del proyecto TaxII
 
 > Estado: borrador de planificación.
-> Última actualización: 8 de noviembre de 2026.
-> Avance: M1, M2, M3, M4, M5 y M6 implementados, con SSE, recuperación por `Last-Event-ID` y
-> variante C de viajes compartidos. ADR 4 (carrera de asignación), ADR 5 (búsqueda geográfica y
-> tarea pesada), ADR 8 (ciclo de vida del viaje) y ADR 9 (viajes compartidos) aceptados. Carreras
-> Q-1, Q-2, Q-3, Q-4, Q-5 y Q-6 demostradas en memoria y contra PostgreSQL. M7–M9 pendientes.
+> Última actualización: 21 de noviembre de 2026.
+> Avance: M1–M7 implementados, con SSE, recuperación por `Last-Event-ID`, variante C de viajes
+> compartidos, tarifas, medios de pago simulados, órdenes de pago, cargos por cancelación,
+> reintegros, historial administrativo y liquidaciones de conductores. ADR 4 (carrera de
+> asignación), ADR 5 (búsqueda geográfica y tarea pesada), ADR 8 (ciclo de vida del viaje), ADR 9
+> (viajes compartidos) y ADR 11 (tarifas, cobros y liquidaciones) aceptados. Carreras Q-1, Q-2,
+> Q-3, Q-4, Q-5 y Q-6 demostradas en memoria y contra PostgreSQL. M8–M9 pendientes.
 > Responsables: Joaquín Rubén Valdez, Ian Gabriel Hakanson, Lucas Rabinovich.
 
 Este documento reconcilia los dos enunciados presentes en el repositorio y define el alcance, la

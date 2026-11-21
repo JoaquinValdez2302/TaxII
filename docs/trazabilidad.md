@@ -96,7 +96,7 @@ Prueba: `tests/integracion/viajes.test.js`, caso «M6 desbloquea M2 y M3».
 | Referencia diferida para romper el ciclo M3 → M6 → M3 | `composicion.js` | ADR 8, decisión 6 |
 | El viaje lo arrastra M6, no lo empuja M5 | `POST /viajes` | ADR 8, decisión 7 |
 
-## M7 — Tarifas (cortes 1a, 1b, 2, 3a, 3b, 4a, 4b y 5a)
+## M7 — Tarifas (cortes 1a, 1b, 2, 3a, 3b, 4a, 4b, 5a y 5b)
 
 | Requisito | Operación | Regla / caso de uso | Pruebas |
 |---|---|---|---|
@@ -106,20 +106,22 @@ Prueba: `tests/integracion/viajes.test.js`, caso «M6 desbloquea M2 y M3».
 | RF-7.4 | `registrarCargoCancelacion` (puerto interno de M6), `calcularCargoCancelacion` y la orden `tipo = cancelacion` | M6 decide si corresponde cargo (ADR 8); M7 aplica base, costo por kilómetro estimado y tope de la versión vigente y registra **una sola orden** por `(viajeId, clienteUsuarioId, 'cancelacion')`, sin conductor. Si el pagador tiene método predeterminado se autoriza y captura; si no, queda `pendiente` con `SIN_METODO_PAGO`. Repetir la llamada devuelve la orden existente y no vuelve a cobrar. La migración 021 amplía el `CHECK` de `tipo` y conserva la unicidad por viaje y tipo | `tests/dominio/tarifas/ordenes.test.js`; `tests/integracion/m6-tarifas.test.js`; `tests/integracion/tarifas-reintegros-pg.test.js` |
 | RF-7.5 | `reintegrarOrden` y `POST /admin/tarifas/ordenes/{ordenId}/reintegros` (`reintegrarOrdenCobro`) | Reintegro total o parcial de una orden `capturada` o `reintegrada_parcial`, sólo `operador`/`administrador`. Valida importe positivo y saldo `importeCentavos - reintegradoCentavos`; un exceso responde `409 REINTEGRO_INVALIDO` y un estado no reintegrable `409 ORDEN_NO_REINTEGRABLE`. El adaptador PostgreSQL bloquea la fila con `SELECT ... FOR UPDATE` y revalida estado y saldo; el acumulado pasa a `reintegrada_parcial` o `reintegrada_total`. La operación `reintegro` guarda `referencia = sim-ref-<uuid>` y `datos = { motivo }`; no hay pasarela real. El alta HTTP usa `Idempotency-Key` con alcance `tarifas.reintegro:{actorId}:{ordenId}` y responde `201` | `tests/dominio/tarifas/reintegros.test.js`; `tests/integracion/tarifas-reintegros.test.js`; `tests/seguridad/tarifas-reintegros.test.js`; `tests/integracion/tarifas-reintegros-pg.test.js` |
 | RF-7.6 (parcial) | `registrarTarifaFinal`, `pagarOrden`, `pagarOrdenCobro` y sus claves de negocio | Idempotencia de pago: índice único parcial `(viaje_id, usuario_id, tipo)` para no duplicar órdenes, condición `estado = 'pendiente'` para capturar una sola vez y clave `(orden_id, tipo, referencia)` en `tarifas.operaciones` para no duplicar autorizaciones, capturas ni rechazos. La pasarela simulada devuelve referencias deterministas por orden. En HTTP, la `Idempotency-Key` del pago usa el alcance `tarifas.pago:{pasajeroId}:{ordenId}`: un reintento idéntico devuelve `idempotent-replayed: true` sin una segunda captura, un cuerpo distinto responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA` y un error libera la clave para permitir el reintento | `tests/dominio/tarifas/ordenes.test.js`; `tests/integracion/tarifas-ordenes.test.js`; `tests/integracion/tarifas-ordenes-http-pg.test.js`; `tests/integracion/tarifas-ordenes-pg.test.js` |
-| RF-7.7 (parcial) | `listarPagosDeUsuario`, `obtenerOrden`, `listarOrdenesAdministracion` y sus rutas `GET /tarifas/me/pagos` (`listarPagosPasajero`), `GET /tarifas/ordenes/{ordenId}` (`obtenerOrdenCobro`), `GET /tarifas/viajes/{viajeId}` (`obtenerTarifaDeViaje`) y `GET /admin/tarifas/ordenes` (`listarOrdenesAdministracion`) | Historial financiero **parcial**: órdenes por pagador, su estado y las operaciones inmutables de `tarifas.operaciones` (`autorizacion`, `captura`, `rechazo`, `reintegro`). El pasajero lista sólo sus órdenes con cursor-desplazamiento y `total`; el detalle devuelve `{ orden, operaciones }` sin `datos` ni `actorUsuarioId`; el personal lista todas las órdenes con filtros por estado, tipo, pagador, viaje y días `desde`/`hasta` inclusivos en UTC. Las liquidaciones ya existen en dominio y persistencia (corte 5a), pero **este historial todavía no las expone**: los endpoints de liquidaciones llegan en el corte 5b | `tests/dominio/tarifas/ordenes.test.js`; `tests/dominio/tarifas/administracion.test.js`; `tests/integracion/tarifas-ordenes.test.js`; `tests/seguridad/tarifas-ordenes.test.js`; `tests/integracion/tarifas-admin-ordenes.test.js`; `tests/integracion/tarifas-admin-ordenes-pg.test.js`; `tests/integracion/tarifas-ordenes-http-pg.test.js` |
-| RF-7.8 | `crearLiquidacion`, `obtenerLiquidacion`, `listarLiquidacionesDeConductor`, `listarLiquidacionesAdministracion` y `liquidarLiquidacion` (dominio y persistencia; endpoints pendientes del corte 5b) | Liquidación **simulada** al conductor en `tarifas.liquidaciones` y `tarifas.liquidacion_ordenes`, cubriendo un período inclusivo en UTC de `capturado_en`. Sólo órdenes `tipo = 'viaje'`, `capturada`/`reintegrada_parcial`, del conductor y sin liquidación previa. Por línea: `bruto = importe - reintegrado`, `neto = netoOriginal - round(reintegrado * netoOriginal / importe)` acotado y `comisión = bruto - neto`; los totales suman exactamente el bruto. Clave idempotente `(conductor, desde, hasta)` con `creada: false` sin recálculo, solapamiento `409 PERIODO_SOLAPADO`, sin candidatas `409 SIN_ORDENES_LIQUIDABLES`, monedas mixtas `409 MONEDA_INCONSISTENTE` y revalidación bajo bloqueo `409 LIQUIDACION_DESACTUALIZADA`. Advisory lock por conductor, `SELECT ... FOR UPDATE` de las órdenes en orden de `id` y `UNIQUE (orden_id)`; pago `pendiente` → `liquidada` con `referencia = sim-liq-<id>`, idempotente. Una orden liquidada responde `409 ORDEN_EN_LIQUIDACION` al reintegrarse, tanto en el dominio como dentro de la transacción del adaptador | `tests/dominio/tarifas/liquidaciones.test.js`; `tests/integracion/tarifas-liquidaciones-pg.test.js` |
+| RF-7.7 | `listarPagosDeUsuario`, `obtenerOrden`, `listarOrdenesAdministracion` y sus rutas `GET /tarifas/me/pagos` (`listarPagosPasajero`), `GET /tarifas/ordenes/{ordenId}` (`obtenerOrdenCobro`), `GET /tarifas/viajes/{viajeId}` (`obtenerTarifaDeViaje`) y `GET /admin/tarifas/ordenes` (`listarOrdenesAdministracionTarifas`) | Historial financiero: órdenes por pagador, su estado y las operaciones inmutables de `tarifas.operaciones` (`autorizacion`, `captura`, `rechazo`, `reintegro`), que cubren el alcance enumerado del requisito. El pasajero lista sólo sus órdenes con cursor-desplazamiento y `total`; el detalle devuelve `{ orden, operaciones }` sin `datos` ni `actorUsuarioId`; el personal lista todas las órdenes con filtros por estado, tipo, pagador, viaje y días `desde`/`hasta` inclusivos en UTC. Las liquidaciones al conductor (RF-7.8) se consultan por sus propios endpoints (`GET /tarifas/me/liquidaciones`, `GET /tarifas/liquidaciones/{liquidacionId}` y `GET /admin/tarifas/liquidaciones`) y no se mezclan con `tarifas.operaciones` | `tests/dominio/tarifas/ordenes.test.js`; `tests/dominio/tarifas/administracion.test.js`; `tests/integracion/tarifas-ordenes.test.js`; `tests/seguridad/tarifas-ordenes.test.js`; `tests/integracion/tarifas-admin-ordenes.test.js`; `tests/integracion/tarifas-admin-ordenes-pg.test.js`; `tests/integracion/tarifas-ordenes-http-pg.test.js` |
+| RF-7.8 | `crearLiquidacion`, `obtenerLiquidacion`, `listarLiquidacionesDeConductor`, `listarLiquidacionesAdministracion` y `liquidarLiquidacion`; rutas `POST /admin/tarifas/liquidaciones` (`crearLiquidacionConductor`), `GET /tarifas/me/liquidaciones` (`listarLiquidacionesConductor`), `GET /tarifas/liquidaciones/{liquidacionId}` (`obtenerLiquidacionConductor`), `GET /admin/tarifas/liquidaciones` (`listarLiquidacionesAdministracionTarifas`) y `POST /admin/tarifas/liquidaciones/{liquidacionId}/pago` (`pagarLiquidacionConductor`) | Liquidación **simulada** al conductor en `tarifas.liquidaciones` y `tarifas.liquidacion_ordenes`, cubriendo un período inclusivo en UTC de `capturado_en`. Sólo órdenes `tipo = 'viaje'`, `capturada`/`reintegrada_parcial`, del conductor y sin liquidación previa. Por línea: `bruto = importe - reintegrado`, `neto = netoOriginal - round(reintegrado * netoOriginal / importe)` acotado y `comisión = bruto - neto`; los totales suman exactamente el bruto. Clave idempotente `(conductor, desde, hasta)` con `creada: false` sin recálculo, solapamiento `409 PERIODO_SOLAPADO`, sin candidatas `409 SIN_ORDENES_LIQUIDABLES`, monedas mixtas `409 MONEDA_INCONSISTENTE` y revalidación bajo bloqueo `409 LIQUIDACION_DESACTUALIZADA`. Advisory lock por conductor, `SELECT ... FOR UPDATE` de las órdenes en orden de `id` y `UNIQUE (orden_id)`; pago `pendiente` → `liquidada` con `referencia = sim-liq-<id>`, idempotente por estado y por `Idempotency-Key`. Una orden liquidada responde `409 ORDEN_EN_LIQUIDACION` al reintegrarse, tanto en el dominio como dentro de la transacción del adaptador. HTTP: roles `chofer` (propias), `operador` y `administrador` (alta, historial y pago); el alta responde `201` con `creada: true` y `200` con `creada: false` si la clave de negocio ya existía; alcances `tarifas.liquidacion:{actorId}` y `tarifas.liquidacion-pago:{actorId}:{liquidacionId}`; el pago es simulado, sin transferencia ni datos bancarios | `tests/dominio/tarifas/liquidaciones.test.js`; `tests/integracion/tarifas-liquidaciones.test.js`; `tests/seguridad/tarifas-liquidaciones.test.js`; `tests/integracion/tarifas-liquidaciones-pg.test.js`; `tests/integracion/tarifas-liquidaciones-http-pg.test.js` |
 
-**Cobertura parcial deliberada.** Los cortes 1a/1b/2 implementan RF-7.1 (estimación y parámetros),
-el cálculo del importe de RF-7.4, que M6 ya registraba, y RF-7.2 **sólo al nivel de medios de pago
-simulados**. El corte 3a agrega RF-7.3 (autorización y captura **simuladas**) y RF-7.6
-(idempotencia de negocio) en el dominio y en la persistencia; el corte 3b expone por HTTP las
-órdenes, el pago, el detalle con operaciones y el historial del pasajero. El corte 4a agrega el
-cargo de cancelación como orden y los reintegros; el corte 4b expone el alta del reintegro y el
-historial administrativo de órdenes, con lo que **RF-7.4 y RF-7.5 quedan implementados**. El
-corte 5a implementa **RF-7.8 (liquidaciones al conductor) en dominio y persistencia**, con
-pruebas de la carrera contra PostgreSQL; sus endpoints HTTP y la exposición de las liquidaciones
-en el historial de RF-7.7 quedan para el corte 5b. RF-7.7 sigue **parcial**: cubre órdenes y
-operaciones (incluido `reintegro`) pero todavía no liquida ni lista liquidaciones por HTTP.
+**Cobertura completa de M7.** Los cortes 1a/1b/2 implementan RF-7.1 (estimación y parámetros),
+el cálculo del importe de RF-7.4, que M6 ya registraba, y RF-7.2 al nivel de medios de pago
+simulados. El corte 3a agrega RF-7.3 (autorización y captura simuladas) y RF-7.6 (idempotencia
+de negocio) en el dominio y en la persistencia; el corte 3b expone por HTTP las órdenes, el pago,
+el detalle con operaciones y el historial del pasajero. El corte 4a agrega el cargo de
+cancelación como orden y los reintegros; el corte 4b expone el alta del reintegro y el historial
+administrativo de órdenes, con lo que RF-7.4 y RF-7.5 quedan implementados. El corte 5a
+implementa RF-7.8 (liquidaciones al conductor) en dominio y persistencia, con pruebas de la
+carrera contra PostgreSQL, y el corte 5b lo completa por HTTP: alta con `201`/`200` según
+`creada`, detalle, historial administrativo y pago simulado, con `Idempotency-Key` por actor y
+por actor+liquidación. RF-7.7 cubre su alcance enumerado (órdenes, autorizaciones, capturas,
+rechazos, cargos y reintegros); las liquidaciones se consultan en sus propios endpoints y no
+dentro de `tarifas.operaciones`.
 
 | Decisión | Dónde | Por qué |
 |---|---|---|
@@ -147,6 +149,8 @@ operaciones (incluido `reintegro`) pero todavía no liquida ni lista liquidacion
 | Advisory lock por conductor + `FOR UPDATE` de órdenes en orden de id | `RepositorioLiquidaciones.crearSiFalta` | Evita altas y solapamientos concurrentes; si una orden cambió desde el cálculo responde `LIQUIDACION_DESACTUALIZADA` en vez de liquidar un importe viejo |
 | Una orden liquidada no se reintegra | `reintegrarOrden` + `RepositorioOrdenes.reintegrar` | `ORDEN_EN_LIQUIDACION` en el dominio y otra vez después del `FOR UPDATE`, para no dejar asientos cruzados |
 | Pago de liquidación simulado e idempotente | `marcarLiquidada` | `UPDATE ... WHERE estado = 'pendiente'` con `referencia = sim-liq-<id>`; no hay transferencia real |
+| Alta de liquidación con `201`/`200` según la clave de negocio | `POST /admin/tarifas/liquidaciones` | RF-7.8: `creada: true` responde `201`; una clave `(conductor, desde, hasta)` existente responde `200` con `creada: false` y no recalcula |
+| Idempotencia de liquidaciones por actor y por actor+liquidación | `rutas/adminTarifas.js` | `tarifas.liquidacion:{actorId}` y `tarifas.liquidacion-pago:{actorId}:{liquidacionId}` evitan colisiones entre operadores |
 
 ## Límite de evidencia
 
@@ -180,10 +184,14 @@ operaciones (incluido `reintegro`) pero todavía no liquida ni lista liquidacion
   `POST /admin/tarifas/ordenes/{ordenId}/reintegros` y el historial administrativo
   `GET /admin/tarifas/ordenes`. El corte 5a agrega las **liquidaciones al conductor** en
   `tarifas.liquidaciones` y `tarifas.liquidacion_ordenes`, con el pago simulado y la guarda de
-  `ORDEN_EN_LIQUIDACION`. **RF-7.5 y RF-7.8 quedan implementados en dominio y persistencia**;
-  sus endpoints de liquidación y la exposición de las liquidaciones en el historial de RF-7.7
-  llegan en el corte 5b. RF-7.7 sigue **parcial**: cubre órdenes y operaciones (incluido
-  `reintegro`) pero todavía no liquida ni lista liquidaciones por HTTP.
+  `ORDEN_EN_LIQUIDACION`. El corte 5b las expone por HTTP
+  (`GET /tarifas/me/liquidaciones`, `GET /tarifas/liquidaciones/{liquidacionId}`,
+  `GET`/`POST /admin/tarifas/liquidaciones` y
+  `POST /admin/tarifas/liquidaciones/{liquidacionId}/pago`), con `201`/`200` según `creada` y
+  alcances de idempotencia por actor y por actor+liquidación. **RF-7.1 a RF-7.8 quedan
+  implementados**; RF-7.7 cubre órdenes y operaciones (incluido `reintegro`), y las
+  liquidaciones de RF-7.8 se consultan en sus propios endpoints, no dentro de
+  `tarifas.operaciones`.
 - El **bus de eventos del SSE es en proceso**: con varias instancias, un suscriptor sólo
   recibe en vivo lo originado en la suya. La recuperación por `Last-Event-ID` lee el
   historial desde la base y lo compensa.

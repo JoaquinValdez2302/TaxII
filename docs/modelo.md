@@ -6,9 +6,9 @@ vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho**, **M6 — V
 vida**, incluida la **variante C de viajes compartidos** (ADR 9), y **M7 — Tarifas**, en sus
 cortes de parámetros, cotizaciones, medios de pago simulados, órdenes con
 autorización/captura simuladas, cargos de cancelación, reintegros y liquidaciones al conductor
-(ADR 11). El historial financiero administrativo y el alta de reintegros ya se consultan por
-HTTP (corte 4b); las liquidaciones existen en dominio y persistencia (corte 5a), pero sus
-endpoints llegan en el corte 5b.
+(ADR 11). El historial financiero administrativo y el alta de reintegros se consultan por HTTP
+(corte 4b), y las liquidaciones al conductor se crean, listan, detallan y pagan de forma
+simulada (corte 5b).
 
 ## Principios
 
@@ -432,14 +432,13 @@ principal y a los acompañantes, y el estado por omisión agrupa los tres estado
 
 ## Tarifas (M7)
 
-Esquema `tarifas`. Los cortes 1a, 1b, 2, 3a, 3b, 4a, 4b y 5a implementan **parámetros
+Esquema `tarifas`. Los cortes 1a, 1b, 2, 3a, 3b, 4a, 4b, 5a y 5b implementan **parámetros
 versionados, cotizaciones, medios de pago simulados, órdenes de cobro con autorización/captura
 simuladas, el cargo de cancelación como orden, los reintegros totales o parciales, el historial
-financiero administrativo y las liquidaciones al conductor** (RF-7.1 a RF-7.8, con RF-7.7
-todavía parcial y los endpoints de liquidaciones en el corte 5b). No hay pasarela real ni
-llamada de red; el pago de una liquidación también es simulado.
+financiero administrativo y las liquidaciones al conductor** (RF-7.1 a RF-7.8). No hay
+pasarela real ni llamada de red; el pago de una liquidación también es simulado.
 
-Expuestos por HTTP (cortes 1b, 2, 3b y 4b): `POST /tarifas/cotizaciones` (sólo `pasajero`,
+Expuestos por HTTP (cortes 1b, 2, 3b, 4b y 5b): `POST /tarifas/cotizaciones` (sólo `pasajero`,
 acepta `Idempotency-Key` con alcance por dueño) y `GET /tarifas/cotizaciones/{cotizacionId}`
 (sólo el dueño, agrega `expirada`); `GET`/`POST /tarifas/me/metodos-pago` y
 `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}` (sólo `pasajero` y sólo el dueño; el
@@ -454,6 +453,14 @@ viaje y días, con cursor-desplazamiento) y
 `POST /admin/tarifas/ordenes/{ordenId}/reintegros` (operadores y administradores, acepta
 `Idempotency-Key` con alcance por actor y orden). El corte 3b no agrega entidades ni tablas:
 expone por HTTP las órdenes y operaciones ya persistidas en el 3a.
+
+El **corte 5b** expone las liquidaciones al conductor: `GET /tarifas/me/liquidaciones` (sólo
+rol `chofer`, siempre las propias), `GET /tarifas/liquidaciones/{liquidacionId}` (conductor
+dueño y personal de operación), `GET`/`POST /admin/tarifas/liquidaciones` (operadores y
+administradores; el alta responde `201` si crea y `200` si la clave de negocio ya existía y
+acepta `Idempotency-Key` por actor) y
+`POST /admin/tarifas/liquidaciones/{liquidacionId}/pago` (pago simulado e idempotente por
+estado y por `Idempotency-Key`). No agrega entidades, tablas ni migraciones: sólo HTTP.
 
 El **corte 4a** agrega el registro del cargo de cancelación como orden `cancelacion` y el
 reintegro total o parcial en dominio y persistencia. El **corte 4b** expone el alta del
@@ -635,12 +642,13 @@ Invariantes:
   `reintegro` con `datos = { motivo }`. No hay llamada de red ni reintegro real en una pasarela;
   la operación es un evento contable. La unicidad `(orden_id, tipo, referencia)` evita
   duplicarla.
-- **Historial administrativo (RF-7.7 parcial):** `GET /admin/tarifas/ordenes` lista todas las
-  órdenes para operadores y administradores, con filtros opcionales por `estado`, `tipo`,
-  `usuarioId`, `viajeId` y días `desde`/`hasta` inclusivos en UTC (`creado_en >= $desde::date`
-  y `creado_en < ($hasta::date + interval '1 day')`). Orden `creadoEn DESC, id DESC` y `total`
-  de todas las coincidencias. Las liquidaciones ya existen (corte 5a), pero este historial
-  todavía no las expone: los endpoints de liquidaciones llegan en el corte 5b.
+- **Historial administrativo (RF-7.7):** `GET /admin/tarifas/ordenes` lista todas las órdenes
+  para operadores y administradores, con filtros opcionales por `estado`, `tipo`, `usuarioId`,
+  `viajeId` y días `desde`/`hasta` inclusivos en UTC (`creado_en >= $desde::date` y
+  `creado_en < ($hasta::date + interval '1 day')`). Orden `creadoEn DESC, id DESC` y `total` de
+  todas las coincidencias. RF-7.7 cubre el alcance enumerado (órdenes y operaciones); las
+  liquidaciones al conductor tienen su propio historial `GET /admin/tarifas/liquidaciones` y no
+  se mezclan con las órdenes.
 
 ### Operaciones e historial financiero
 
@@ -673,11 +681,12 @@ Invariantes:
 
 ### Liquidaciones al conductor
 
-Tablas `tarifas.liquidaciones` y `tarifas.liquidacion_ordenes` (corte 5a, RF-7.8). Una
+Tablas `tarifas.liquidaciones` y `tarifas.liquidacion_ordenes` (cortes 5a y 5b, RF-7.8). Una
 liquidación agrupa las órdenes de viaje de **un conductor** en un período inclusivo
 `desde`..`hasta` en UTC, medido sobre `ordenes.capturado_en`, y calcula el bruto, la comisión y
-el neto que le corresponden. Los endpoints HTTP llegan en el corte 5b; en este corte existen
-sólo el dominio, los adaptadores y las pruebas.
+el neto que le corresponden. El alta, el historial administrativo, el detalle y el pago
+simulado se exponen por HTTP desde el corte 5b; el conductor consulta sus propias liquidaciones
+y el detalle.
 
 | Campo (`liquidaciones`) | Tipo | Regla |
 |---|---|---|
@@ -881,11 +890,10 @@ cancelar. La cancelación del conductor antes del inicio devuelve la solicitud a
 ## Próximos módulos
 
 M8 (notificaciones) y M9 (reservas) se agregarán a este documento en sus respectivas fases,
-junto con sus invariantes y diagramas. M7 está implementado hasta el corte 5a: parámetros,
-cotizaciones, medios de pago simulados, órdenes con autorización/captura simuladas, cargos de
-cancelación, reintegros, su historial administrativo y las **liquidaciones al conductor**
-(RF-7.8) en dominio y persistencia (ADR 11). Los endpoints HTTP de las liquidaciones, con el
-historial administrativo completo de RF-7.7, llegan en el corte 5b. La variante C ya está
+junto con sus invariantes y diagramas. M7 está implementado por completo (cortes 1a–5b):
+parámetros, cotizaciones, medios de pago simulados, órdenes con autorización/captura simuladas,
+cargos de cancelación, reintegros, su historial administrativo y las **liquidaciones al
+conductor** (RF-7.8), incluidos sus endpoints HTTP y el pago simulado (ADR 11). La variante C ya está
 implementada en M6: capacidad congelada, acompañantes, compatibilidad de ruta, precio calculado
 por M7 a través de `ServicioTarifas` y participantes compartidos en el historial y las
 calificaciones.

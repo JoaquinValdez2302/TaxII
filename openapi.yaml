@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores, viajes y tarifas
-  version: 0.14.0
+  version: 0.15.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -28,7 +28,13 @@ info:
     cancelación (`tipo: cancelacion`), reintegros totales o parciales y el historial
     administrativo de órdenes: `GET /admin/tarifas/ordenes` (operadores y administradores) y
     `POST /admin/tarifas/ordenes/{ordenId}/reintegros` (operadores y administradores, con
-    `Idempotency-Key`). **Las liquidaciones al conductor siguen pendientes.**
+    `Idempotency-Key`). El corte 5b completa M7 con las **liquidaciones al conductor**
+    (RF-7.8): `GET /tarifas/me/liquidaciones`, `GET /tarifas/liquidaciones/{liquidacionId}`,
+    `GET`/`POST /admin/tarifas/liquidaciones` y
+    `POST /admin/tarifas/liquidaciones/{liquidacionId}/pago` (operadores y administradores,
+    con `Idempotency-Key`). El alta responde `201` al crear y `200` al repetir la clave de
+    negocio; el pago es **simulado** (`sim-liq-<id>`), sin transferencia ni datos bancarios.
+    Ningún endpoint publica tokens, PAN, CVV, `detalle` ni `actorUsuarioId`.
   license:
     name: Uso académico
     url: https://example.org/licencia-academica
@@ -58,8 +64,8 @@ tags:
     description: Panel de operación de viajes (M6) y de solicitudes (M5) para operadores y administradores.
   - name: Tarifas
     description: >-
-      Cotizaciones, parámetros tarifarios versionados y medios de pago simulados (M7). No
-      captura pagos ni llama a una pasarela real.
+      Cotizaciones, parámetros versionados, medios de pago y cobros simulados, reintegros y
+      liquidaciones al conductor (M7). No captura pagos ni llama a una pasarela real.
 components:
   securitySchemes:
     bearerAuth:
@@ -125,6 +131,14 @@ components:
       in: path
       required: true
       description: Orden de cobro de un pagador.
+      schema:
+        type: string
+        format: uuid
+    LiquidacionId:
+      name: liquidacionId
+      in: path
+      required: true
+      description: Liquidación al conductor de un período y un conductor.
       schema:
         type: string
         format: uuid
@@ -2060,6 +2074,124 @@ components:
           items: {$ref: '#/components/schemas/OrdenCobro'}
         siguienteCursor: {type: [string, 'null'], example: '20'}
         total: {type: integer, minimum: 0, example: 2}
+    Liquidacion:
+      type: object
+      description: >-
+        Liquidación al conductor (RF-7.8). Agrupa las órdenes de viaje de un conductor en un
+        período inclusivo `desde`..`hasta` en UTC, medido sobre `capturadoEn`. Los importes se
+        publican con dos decimales y `totalBruto = comision + totalNeto`. El pago es
+        **simulado**: `referencia` es `sim-liq-<id>` y no existe transferencia, cuenta bancaria
+        ni pasarela real.
+      required:
+        [id, conductorUsuarioId, desde, hasta, estado, moneda, totalBruto, comision,
+         totalNeto, cantidadOrdenes, referencia, creadoPor, creadoEn, actualizadoEn,
+         liquidadaEn, liquidadaPor]
+      properties:
+        id: {type: string, format: uuid}
+        conductorUsuarioId: {type: string, format: uuid}
+        desde:
+          type: string
+          format: date
+          example: '2026-11-21'
+          description: Día inicial inclusivo del período, en UTC.
+        hasta:
+          type: string
+          format: date
+          example: '2026-11-21'
+          description: Día final inclusivo del período, en UTC.
+        estado: {type: string, enum: [pendiente, liquidada]}
+        moneda: {type: string, pattern: '^[A-Z]{3}$', example: 'ARS'}
+        totalBruto:
+          type: number
+          minimum: 0
+          example: 2035
+          description: Suma de los brutos de las líneas (`importe - reintegrado`).
+        comision: {type: number, minimum: 0, example: 407}
+        totalNeto: {type: number, minimum: 0, example: 1628}
+        cantidadOrdenes: {type: integer, minimum: 0, example: 1}
+        referencia:
+          type: [string, 'null']
+          example: sim-liq-2d0e9a7a-8a4a-4c9e-9d6a-3f2b1c0d9e8f
+          description: >-
+            `sim-liq-<liquidacionId>` al pagar; `null` mientras está pendiente. No implica una
+            transferencia real.
+        creadoPor: {type: [string, 'null'], format: uuid}
+        creadoEn: {type: string, format: date-time}
+        actualizadoEn: {type: string, format: date-time}
+        liquidadaEn: {type: [string, 'null'], format: date-time}
+        liquidadaPor: {type: [string, 'null'], format: uuid}
+    LineaLiquidacion:
+      type: object
+      description: >-
+        Aporte de una orden de cobro a la liquidación. `importe` es el bruto liquidado
+        (`importeCentavos - reintegradoCentavos`) y `comision + neto = importe`. No publica el
+        acumulado interno de reintegros ni `detalle`.
+      required:
+        [id, liquidacionId, ordenId, viajeId, importe, moneda, comision, neto, capturadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        liquidacionId: {type: string, format: uuid}
+        ordenId: {type: string, format: uuid}
+        viajeId: {type: [string, 'null'], format: uuid}
+        importe: {type: number, minimum: 0, example: 2035}
+        moneda: {type: string, pattern: '^[A-Z]{3}$', example: 'ARS'}
+        comision: {type: number, minimum: 0, example: 407}
+        neto: {type: number, minimum: 0, example: 1628}
+        capturadoEn: {type: [string, 'null'], format: date-time}
+    LiquidacionEntrada:
+      type: object
+      additionalProperties: false
+      description: >-
+        Alta de una liquidación (RF-7.8). El período es inclusivo en UTC y no puede superar los
+        366 días; un rango invertido responde `400 PERIODO_INVALIDO`. El actor sale del token:
+        no se aceptan `creadoPor`, estado, importes ni `liquidacionId`.
+      required: [conductorUsuarioId, desde, hasta]
+      properties:
+        conductorUsuarioId:
+          type: string
+          format: uuid
+          description: Conductor que se liquida.
+        desde: {type: string, format: date, example: '2026-11-01'}
+        hasta: {type: string, format: date, example: '2026-11-21'}
+    RespuestaLiquidaciones:
+      type: object
+      description: >-
+        Página de liquidaciones en orden `desde DESC, creadoEn DESC, id DESC`. `total` cuenta
+        todas las coincidencias del filtro, no sólo la página.
+      required: [liquidaciones, siguienteCursor, total]
+      properties:
+        liquidaciones:
+          type: array
+          items: {$ref: '#/components/schemas/Liquidacion'}
+        siguienteCursor: {type: [string, 'null'], example: '20'}
+        total: {type: integer, minimum: 0, example: 2}
+    RespuestaLiquidacionDetalle:
+      type: object
+      required: [liquidacion, ordenes]
+      properties:
+        liquidacion: {$ref: '#/components/schemas/Liquidacion'}
+        ordenes:
+          type: array
+          items: {$ref: '#/components/schemas/LineaLiquidacion'}
+          description: Líneas públicas de la liquidación, orden `capturadoEn ASC, id ASC`.
+    RespuestaCrearLiquidacion:
+      type: object
+      description: >-
+        Resultado del alta. `creada` es `true` cuando la liquidación se insertó en esta petición
+        y `false` cuando la clave de negocio `(conductor, desde, hasta)` ya existía; en ese caso
+        no se recalcula ni se incorporan órdenes nuevas al período.
+      required: [liquidacion, ordenes, creada]
+      properties:
+        liquidacion: {$ref: '#/components/schemas/Liquidacion'}
+        ordenes:
+          type: array
+          items: {$ref: '#/components/schemas/LineaLiquidacion'}
+        creada: {type: boolean, example: true}
+    RespuestaPagoLiquidacion:
+      type: object
+      required: [liquidacion]
+      properties:
+        liquidacion: {$ref: '#/components/schemas/Liquidacion'}
   responses:
     Conductor200:
       description: Perfil e identidad del conductor
@@ -2280,6 +2412,29 @@ components:
     Reintegro201:
       description: Reintegro registrado y orden actualizada
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaReintegro'}}}
+    Liquidaciones200:
+      description: Página de liquidaciones del conductor o del historial administrativo
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaLiquidaciones'}}}
+    LiquidacionDetalle200:
+      description: Liquidación con sus líneas públicas
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RespuestaLiquidacionDetalle'}
+    CrearLiquidacion201:
+      description: Liquidación creada con sus líneas
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RespuestaCrearLiquidacion'}
+    CrearLiquidacion200:
+      description: La clave de negocio ya existía; se devuelve la liquidación sin recalcular
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RespuestaCrearLiquidacion'}
+    PagoLiquidacion200:
+      description: Liquidación liquidada, o ya liquidada si el pago se repitió
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RespuestaPagoLiquidacion'}
 paths:
   /health:
     get:
@@ -4303,6 +4458,57 @@ paths:
         '400': {$ref: '#/components/responses/Error400'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
+  /tarifas/me/liquidaciones:
+    get:
+      operationId: listarLiquidacionesConductor
+      tags: [Tarifas]
+      summary: Consultar las liquidaciones propias del conductor
+      description: |
+        RF-7.8. Sólo rol `chofer`, y siempre las liquidaciones propias: el conductor se toma
+        del token, nunca de la query. Orden `desde DESC, creadoEn DESC, id DESC` con paginación
+        por cursor-desplazamiento: `limite` va de 1 a 100 (20 por omisión) y `cursor` es el
+        desplazamiento devuelto como `siguienteCursor`. `total` cuenta todas las liquidaciones
+        del conductor, no sólo la página.
+
+        No publica `detalle`, el acumulado interno de reintegros, tokens, PAN ni datos
+        bancarios. Es una lectura y no usa `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limite
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - name: cursor
+          in: query
+          required: false
+          schema: {type: string, pattern: '^[0-9]+$'}
+      responses:
+        '200': {$ref: '#/components/responses/Liquidaciones200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /tarifas/liquidaciones/{liquidacionId}:
+    get:
+      operationId: obtenerLiquidacionTarifas
+      tags: [Tarifas]
+      summary: Consultar una liquidación y sus líneas
+      description: |
+        RF-7.8. Roles `chofer`, `operador` y `administrador`. El conductor dueño y el personal
+        de operación pueden leerla; otro conductor recibe `403 LIQUIDACION_AJENA` y una
+        liquidación inexistente `404 LIQUIDACION_NO_ENCONTRADA`. El pasajero no accede a la
+        ruta (`403 ROL_INSUFICIENTE`).
+
+        Las líneas se publican en `ordenes`; no exponen el acumulado interno de reintegros,
+        `detalle`, tokens, PAN, CVV ni datos bancarios. Es una lectura y no usa
+        `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/LiquidacionId'}]
+      responses:
+        '200': {$ref: '#/components/responses/LiquidacionDetalle200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
   /tarifas/ordenes/{ordenId}:
     get:
       operationId: obtenerOrdenCobro
@@ -4428,7 +4634,8 @@ paths:
         `desde` y `hasta` son días ISO (`AAAA-MM-DD`) y la ventana es inclusiva en UTC:
         `desde` compara contra el inicio del día y `hasta` contra el inicio del día siguiente.
         Es una lectura y no usa `Idempotency-Key`. No publica `detalle`, tokens, PAN, CVV ni
-        `actorUsuarioId`. **No incluye liquidaciones al conductor**: RF-7.8 sigue pendiente.
+        `actorUsuarioId`. Las liquidaciones al conductor (RF-7.8) no forman parte de este
+        historial de órdenes: se consultan en `/admin/tarifas/liquidaciones`.
       security: [{bearerAuth: []}]
       parameters:
         - name: estado
@@ -4522,3 +4729,126 @@ paths:
         '403': {$ref: '#/components/responses/Error403'}
         '404': {$ref: '#/components/responses/Error404'}
         '409': {$ref: '#/components/responses/Error409'}
+  /admin/tarifas/liquidaciones:
+    get:
+      operationId: listarLiquidacionesAdministracionTarifas
+      tags: [Tarifas]
+      summary: Consultar el historial administrativo de liquidaciones
+      description: |
+        RF-7.8. Roles `operador` y `administrador`. Lista **todas** las liquidaciones al
+        conductor, con filtros opcionales por conductor, estado y días de alta inclusivos en
+        UTC (`desde` compara contra el inicio del día y `hasta` contra el inicio del día
+        siguiente). Orden `desde DESC, creadoEn DESC, id DESC` con paginación por
+        cursor-desplazamiento y `total` de todas las coincidencias, no sólo la página.
+
+        Las liquidaciones no forman parte de `GET /admin/tarifas/ordenes`: tienen su propio
+        historial. Es una lectura y no usa `Idempotency-Key`. No publica `detalle`,
+        `reintegradoCentavos`, tokens, PAN, CVV ni `actorUsuarioId`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: conductorUsuarioId
+          in: query
+          required: false
+          description: Filtra por el conductor liquidado.
+          schema: {type: string, format: uuid}
+        - name: estado
+          in: query
+          required: false
+          description: Filtra por estado de la liquidación.
+          schema: {type: string, enum: [pendiente, liquidada]}
+        - name: desde
+          in: query
+          required: false
+          description: Día inicial inclusivo en UTC (`AAAA-MM-DD`) sobre `creadoEn`.
+          schema: {type: string, format: date}
+        - name: hasta
+          in: query
+          required: false
+          description: Día final inclusivo en UTC (`AAAA-MM-DD`) sobre `creadoEn`.
+          schema: {type: string, format: date}
+        - name: limite
+          in: query
+          required: false
+          description: >-
+            Cantidad de liquidaciones por página. Fuera del rango 1..100 responde
+            `LIMITE_INVALIDO`.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            Desplazamiento en texto devuelto como `siguienteCursor`. Si no es un entero no
+            negativo responde `CURSOR_INVALIDO`.
+          schema: {type: string, pattern: '^[0-9]+$'}
+      responses:
+        '200': {$ref: '#/components/responses/Liquidaciones200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+    post:
+      operationId: crearLiquidacionTarifas
+      tags: [Tarifas]
+      summary: Crear la liquidación de un conductor para un período
+      description: |
+        RF-7.8. Roles `operador` y `administrador`. Liquida las órdenes `tipo: viaje` del
+        conductor en estado `capturada` o `reintegrada_parcial`, con `capturadoEn` dentro del
+        período inclusivo en UTC, que todavía no pertenecen a otra liquidación. Por línea:
+        `bruto = importe - reintegrado`, el neto se reduce en la parte proporcional del
+        reintegro y la comisión es la diferencia exacta; se omiten las líneas con bruto cero.
+
+        Responde `201` cuando la liquidación se crea (`creada: true`) y `200` cuando la clave
+        de negocio `(conductor, desde, hasta)` ya existía (`creada: false`). Un período
+        existente **no se recalcula**: las órdenes capturadas después no se incorporan. Otro
+        período que se solape con uno del mismo conductor responde `409 PERIODO_SOLAPADO`;
+        sin órdenes liquidables, `409 SIN_ORDENES_LIQUIDABLES`; monedas distintas,
+        `409 MONEDA_INCONSISTENTE`; y si una orden cambió entre el cálculo y la escritura,
+        `409 LIQUIDACION_DESACTUALIZADA`.
+
+        Acepta `Idempotency-Key` con alcance `tarifas.liquidacion:{actorId}`: un reintento
+        idéntico devuelve la respuesta guardada con `idempotent-replayed: true` y no crea otra
+        liquidación; un cuerpo distinto con la misma clave responde
+        `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`. No se aceptan `creadoPor`, estado, importes ni
+        `liquidacionId` en el cuerpo: el actor sale del token.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LiquidacionEntrada'}
+      responses:
+        '201': {$ref: '#/components/responses/CrearLiquidacion201'}
+        '200': {$ref: '#/components/responses/CrearLiquidacion200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '409': {$ref: '#/components/responses/Error409'}
+        '503': {$ref: '#/components/responses/Error503'}
+  /admin/tarifas/liquidaciones/{liquidacionId}/pago:
+    post:
+      operationId: pagarLiquidacionTarifas
+      tags: [Tarifas]
+      summary: Pagar una liquidación pendiente de forma simulada
+      description: |
+        RF-7.8. Roles `operador` y `administrador`. Pasa la liquidación de `pendiente` a
+        `liquidada` y escribe `referencia = sim-liq-<liquidacionId>`, `liquidadaEn` y
+        `liquidadaPor`. **El pago es simulado**: no hay transferencia, cuenta bancaria ni
+        pasarela real.
+
+        Es idempotente por el estado del recurso: pagar una liquidación ya `liquidada`
+        devuelve la misma fila, sin reescribir la referencia ni la fecha originales. Una
+        liquidación inexistente responde `404 LIQUIDACION_NO_ENCONTRADA`. Acepta
+        `Idempotency-Key` con alcance
+        `tarifas.liquidacion-pago:{actorId}:{liquidacionId}`: un reintento idéntico devuelve la
+        respuesta guardada con `idempotent-replayed: true`. El cuerpo no lleva datos: la
+        liquidación sale de la URL y el actor del token.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/LiquidacionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': {$ref: '#/components/responses/PagoLiquidacion200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
