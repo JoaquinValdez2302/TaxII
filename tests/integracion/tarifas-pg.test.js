@@ -162,10 +162,24 @@ test('reemplazar parámetros cierra la versión anterior y crea la siguiente', a
   const vigente = await repositorio.obtenerVigentes();
   assert.equal(vigente.version, 1);
 
+  /*
+   * El inicio de la versión 2 se deriva de la versión activa, no se escribe a mano.
+   *
+   * La migración 018 siembra la versión 1 con `NOW()`, así que su `vigente_desde` es el
+   * instante en que se preparó esta base. `crearParametros` cierra la activa poniéndole como
+   * fin el inicio de la nueva, y la tabla exige `vigente_hasta >= vigente_desde`. Con una
+   * fecha fija acá, cualquier base creada después de ese instante viola el CHECK
+   * `parametros_check`, y el test queda roto para siempre, no de forma intermitente.
+   *
+   * Anclarlo a la versión activa expresa además la relación que esta prueba verifica: la
+   * versión nueva empieza exactamente donde termina la anterior.
+   */
+  const inicioV2 = new Date(new Date(vigente.vigenteDesde).getTime() + 1000);
+
   const siguiente = new ParametrosTarifa({
     id: ID_PARAMETROS_V2,
     version: 2,
-    vigenteDesde: new Date('2026-11-21T15:00:00.000Z'),
+    vigenteDesde: inicioV2,
     vigenteHasta: null,
     moneda: 'USD',
     cargoCancelacionBaseCentavos: 10_000,
@@ -175,7 +189,7 @@ test('reemplazar parámetros cierra la versión anterior y crea la siguiente', a
     viajePorKmCentavos: 2_000,
     viajePorMinutoCentavos: 100,
     comisionPct: 15,
-    creadoEn: new Date('2026-11-21T15:00:00.000Z'),
+    creadoEn: inicioV2,
     creadoPor: null,
   });
 
