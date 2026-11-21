@@ -1,0 +1,55 @@
+import { z } from 'zod';
+import { TIPOS_VEHICULO } from '../../../dominio/conductores/modelos.js';
+
+/**
+ * M7 — Tarifas. Estos esquemas replican en el borde HTTP las reglas que el dominio vuelve a
+ * validar (`DATO_TARIFA_INVALIDO`): así un cuerpo mal formado responde `400 DATOS_INVALIDOS`
+ * sin estimar una ruta ni escribir en `tarifas.cotizaciones`. Las reglas que dependen de más
+ * de un campo, como la cantidad de plazas de una moto, quedan en `valores.js`.
+ *
+ * `strictObject` rechaza campos desconocidos, incluidas claves de contaminación de prototipo
+ * que no son propiedades propias del esquema.
+ */
+const puntoTarifa = z.strictObject({
+  latitud: z.number().min(-90).max(90),
+  longitud: z.number().min(-180).max(180),
+  direccion: z.string().trim().max(200).nullable().optional(),
+});
+
+export const esquemaCotizacionCrear = z.strictObject({
+  origen: puntoTarifa,
+  destino: puntoTarifa,
+  tipoVehiculo: z.enum(TIPOS_VEHICULO, 'Tipo de vehículo inválido').nullable().optional(),
+  plazas: z.number().int().min(1).max(6).optional(),
+  accesible: z.boolean().optional(),
+});
+
+export const parametroCotizacion = z.strictObject({
+  cotizacionId: z.uuid('Identificador de cotización inválido'),
+});
+
+const importeNoNegativo = z.number().nonnegative();
+const importePositivo = z.number().positive();
+
+/**
+ * Reemplazo administrativo de parámetros. Los importes llegan en unidades monetarias con
+ * decimales, igual que en la respuesta pública; `parametrosDesdeDatos` los convierte a
+ * centavos enteros. `cargoCancelacion.maximo` debe ser mayor que cero porque es un tope.
+ */
+export const esquemaParametrosTarifarios = z.strictObject({
+  moneda: z
+    .string()
+    .trim()
+    .regex(/^[A-Z]{3}$/, 'Debe ser un código ISO de tres letras mayúsculas.'),
+  viaje: z.strictObject({
+    base: importeNoNegativo,
+    porKm: importeNoNegativo,
+    porMinuto: importeNoNegativo,
+  }),
+  cargoCancelacion: z.strictObject({
+    base: importeNoNegativo,
+    porKm: importeNoNegativo,
+    maximo: importePositivo,
+  }),
+  comisionPct: z.number().min(0).max(100).optional(),
+});

@@ -3,9 +3,9 @@
 Este documento describe las entidades e invariantes implementadas. Se amplía en cada incremento.
 Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes**, **M3 — Conductores y
 vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho**, **M6 — Viajes y ciclo de
-vida**, incluida la **variante C de viajes compartidos** (ADR 9), y **M7 — Tarifas**, en su
-corte de parámetros y cotizaciones (ADR 11). Los medios de pago, las órdenes, los reintegros y
-las liquidaciones de M7 todavía no están implementados.
+vida**, incluida la **variante C de viajes compartidos** (ADR 9), y **M7 — Tarifas**, en sus
+cortes de parámetros, cotizaciones y sus endpoints HTTP (ADR 11). Los medios de pago, las
+órdenes, los reintegros y las liquidaciones de M7 todavía no están implementados.
 
 ## Principios
 
@@ -429,9 +429,15 @@ principal y a los acompañantes, y el estado por omisión agrupa los tres estado
 
 ## Tarifas (M7)
 
-Esquema `tarifas`. Este corte implementa **parámetros versionados y cotizaciones**. Los medios
-de pago, las órdenes, las autorizaciones/capturas, los reintegros y las liquidaciones son
-cortes posteriores: no existen tablas ni puertos para ellos todavía.
+Esquema `tarifas`. Estos cortes implementan **parámetros versionados y cotizaciones**. Los
+medios de pago, las órdenes, las autorizaciones/capturas, los reintegros y las liquidaciones
+son cortes posteriores: no existen tablas ni puertos para ellos todavía.
+
+Expuestos por HTTP: `POST /tarifas/cotizaciones` (sólo `pasajero`, acepta `Idempotency-Key`
+con alcance por dueño) y `GET /tarifas/cotizaciones/{cotizacionId}` (sólo el dueño, agrega
+`expirada`); `GET /admin/tarifas/parametros` y `PUT /admin/tarifas/parametros` (sólo
+`administrador`, el `PUT` acepta `Idempotency-Key` con alcance por administrador). Ningún
+endpoint captura un pago ni agrega entidades financieras.
 
 ### Parámetros tarifarios
 
@@ -483,7 +489,7 @@ un cobro.
 | `distanciaMetros` / `duracionSegundos` | número | Resultado de `ServicioMapas.estimarRuta` |
 | `totalCentavos` | centavos | Total calculado con la versión vigente |
 | `moneda` | char(3) | Moneda de la versión |
-| `desglose` | jsonb | Base, distancia, tiempo, subtotal, mínimo y total, en centavos |
+| `desglose` | jsonb | Base, tarifas unitarias, distancia, tiempo, subtotal, mínimo y total, en centavos |
 | `reglaReparto` | texto | Hoy sólo `partes_iguales` |
 | `parametrosId` / `versionParametros` | UUID / entero | Versión que produjo el precio |
 | `expiraEn` | timestamptz | `creadoEn + TARIFAS_COTIZACION_TTL_MS` (600 000 ms por omisión) |

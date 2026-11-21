@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: TaxII API — Identidad, clientes, conductores y ubicación
-  version: 0.10.0
+  title: TaxII API — Identidad, clientes, conductores, viajes y tarifas
+  version: 0.11.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -16,6 +16,10 @@ info:
     esquema `viajes` de M6 y no consulta `despacho` ni ningún otro esquema.
     `GET /operador/solicitudes` es un modelo de lectura de M5 que pagina, ordena y cuenta
     dentro de `despacho`, con los conteos de ofertas resueltos en el mismo esquema.
+    M7 (tarifas) expone la cotización de viajes y los parámetros versionados:
+    `POST /tarifas/cotizaciones`, `GET /tarifas/cotizaciones/{cotizacionId}` y
+    `GET`/`PUT /admin/tarifas/parametros`. Ninguna operación captura pagos: no existen
+    órdenes de pago, reintegros ni liquidaciones en este contrato.
   license:
     name: Uso académico
     url: https://example.org/licencia-academica
@@ -43,6 +47,8 @@ tags:
     description: Ciclo de vida del viaje, verificación de inicio, cancelaciones e historial (M6).
   - name: Operación
     description: Panel de operación de viajes (M6) y de solicitudes (M5) para operadores y administradores.
+  - name: Tarifas
+    description: Cotizaciones y parámetros tarifarios versionados (M7). No captura pagos.
 components:
   securitySchemes:
     bearerAuth:
@@ -76,6 +82,13 @@ components:
         format: uuid
     DireccionId:
       name: direccionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CotizacionId:
+      name: cotizacionId
       in: path
       required: true
       schema:
@@ -1569,6 +1582,190 @@ components:
         transiciones:
           type: array
           items: {$ref: '#/components/schemas/TransicionViaje'}
+    PuntoTarifa:
+      type: object
+      description: >-
+        Punto de origen o destino de una cotización. `direccion` es opcional y se devuelve
+        normalizada; no se comparte con terceros.
+      additionalProperties: false
+      required: [latitud, longitud]
+      properties:
+        latitud: {type: number, minimum: -90, maximum: 90, example: -34.6037}
+        longitud: {type: number, minimum: -180, maximum: 180, example: -58.3816}
+        direccion:
+          type: [string, 'null']
+          maxLength: 200
+          example: 'Av. de Mayo 1370'
+    CotizacionTarifaEntrada:
+      type: object
+      additionalProperties: false
+      required: [origen, destino]
+      properties:
+        origen: {$ref: '#/components/schemas/PuntoTarifa'}
+        destino: {$ref: '#/components/schemas/PuntoTarifa'}
+        tipoVehiculo:
+          oneOf:
+            - {type: string, enum: [auto, moto]}
+            - {type: 'null'}
+          description: Si se omite, la cotización se guarda sin tipo declarado.
+        plazas:
+          type: integer
+          minimum: 1
+          maximum: 6
+          default: 1
+          description: Una moto admite una sola plaza.
+        accesible:
+          type: boolean
+          default: false
+    DesgloseCotizacion:
+      type: object
+      description: >-
+        Cálculo en unidades monetarias con dos decimales. Internamente M7 opera en centavos
+        enteros; el mínimo es igual a `base` (ADR 11, decisión 2).
+      required:
+        [base, porKm, porMinuto, porDistancia, porTiempo, subtotal, minimo, total,
+         kilometros, minutos, versionParametros]
+      properties:
+        base: {type: number, minimum: 0, example: 800}
+        porKm:
+          type: number
+          minimum: 0
+          description: Tarifa unitaria por kilómetro de la versión aplicada.
+          example: 300
+        porMinuto:
+          type: number
+          minimum: 0
+          description: Tarifa unitaria por minuto de la versión aplicada.
+          example: 50
+        porDistancia: {type: number, minimum: 0, example: 450}
+        porTiempo: {type: number, minimum: 0, example: 250}
+        subtotal: {type: number, minimum: 0, example: 1500}
+        minimo: {type: number, minimum: 0, example: 800}
+        total: {type: number, minimum: 0, example: 1500}
+        kilometros: {type: number, minimum: 0, example: 1.5}
+        minutos: {type: number, minimum: 0, example: 5}
+        versionParametros: {type: integer, minimum: 1, example: 1}
+    CotizacionTarifa:
+      type: object
+      description: >-
+        Estimación persistida en `tarifas.cotizaciones` con vencimiento. No es una reserva,
+        no mueve dinero y no crea una orden de pago. `expiraEn` se calcula con
+        `TARIFAS_COTIZACION_TTL_MS` (600 000 ms por omisión).
+      required:
+        [id, origen, destino, tipoVehiculo, plazas, accesible, distanciaMetros,
+         duracionSegundos, importe, moneda, desglose, reglaReparto, versionParametros,
+         expiraEn, creadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        origen: {$ref: '#/components/schemas/PuntoTarifa'}
+        destino: {$ref: '#/components/schemas/PuntoTarifa'}
+        tipoVehiculo:
+          oneOf:
+            - {type: string, enum: [auto, moto]}
+            - {type: 'null'}
+        plazas: {type: integer, minimum: 1, maximum: 6}
+        accesible: {type: boolean}
+        distanciaMetros: {type: number, minimum: 0, example: 1500}
+        duracionSegundos: {type: number, minimum: 0, example: 300}
+        importe: {type: number, minimum: 0, example: 1500}
+        moneda: {type: string, pattern: '^[A-Z]{3}$', example: 'ARS'}
+        desglose: {$ref: '#/components/schemas/DesgloseCotizacion'}
+        reglaReparto: {type: string, enum: [partes_iguales]}
+        versionParametros: {type: integer, minimum: 1}
+        expiraEn: {type: string, format: date-time}
+        creadoEn: {type: string, format: date-time}
+    CotizacionTarifaDetalle:
+      allOf:
+        - $ref: '#/components/schemas/CotizacionTarifa'
+        - type: object
+          description: Vista de lectura que agrega la marca de vencimiento con el reloj del servidor.
+          required: [expirada]
+          properties:
+            expirada: {type: boolean}
+    RespuestaCotizacionTarifa:
+      type: object
+      required: [cotizacion]
+      properties:
+        cotizacion: {$ref: '#/components/schemas/CotizacionTarifa'}
+    RespuestaCotizacionTarifaDetalle:
+      type: object
+      required: [cotizacion]
+      properties:
+        cotizacion: {$ref: '#/components/schemas/CotizacionTarifaDetalle'}
+    ImportesViajeTarifa:
+      type: object
+      required: [base, minimo, porKm, porMinuto]
+      properties:
+        base: {type: number, minimum: 0, example: 800}
+        minimo:
+          type: number
+          minimum: 0
+          description: En este corte es igual a `base`; un recorrido nunca cuesta menos.
+          example: 800
+        porKm: {type: number, minimum: 0, example: 300}
+        porMinuto: {type: number, minimum: 0, example: 50}
+    ImportesCancelacionTarifa:
+      type: object
+      required: [base, porKm, maximo]
+      properties:
+        base: {type: number, minimum: 0, example: 500}
+        porKm: {type: number, minimum: 0, example: 50}
+        maximo: {type: number, minimum: 0, example: 3000}
+    ParametrosTarifarios:
+      type: object
+      description: >-
+        Versión vigente de `tarifas.parametros`. Es inmutable: un reemplazo cierra esta fila
+        con `vigenteHasta` y crea la siguiente con `version + 1`. Los importes se publican con
+        dos decimales aunque la persistencia sea en centavos enteros.
+      required:
+        [id, version, vigenteDesde, vigenteHasta, moneda, comisionPct, cargoCancelacion,
+         viaje, creadoEn, creadoPor]
+      properties:
+        id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1, example: 1}
+        vigenteDesde: {type: string, format: date-time}
+        vigenteHasta: {type: [string, 'null'], format: date-time}
+        moneda: {type: string, pattern: '^[A-Z]{3}$', example: 'ARS'}
+        comisionPct: {type: number, minimum: 0, maximum: 100, example: 20}
+        cargoCancelacion: {$ref: '#/components/schemas/ImportesCancelacionTarifa'}
+        viaje: {$ref: '#/components/schemas/ImportesViajeTarifa'}
+        creadoEn: {type: string, format: date-time}
+        creadoPor: {type: [string, 'null'], format: uuid}
+    ParametrosTarifariosEntrada:
+      type: object
+      additionalProperties: false
+      required: [moneda, viaje, cargoCancelacion]
+      properties:
+        moneda:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: Código ISO de tres letras mayúsculas; `usd` en minúsculas se rechaza.
+        viaje:
+          type: object
+          additionalProperties: false
+          required: [base, porKm, porMinuto]
+          properties:
+            base: {type: number, minimum: 0, example: 800}
+            porKm: {type: number, minimum: 0, example: 300}
+            porMinuto: {type: number, minimum: 0, example: 50}
+        cargoCancelacion:
+          type: object
+          additionalProperties: false
+          required: [base, porKm, maximo]
+          properties:
+            base: {type: number, minimum: 0, example: 500}
+            porKm: {type: number, minimum: 0, example: 50}
+            maximo: {type: number, exclusiveMinimum: 0, example: 3000}
+        comisionPct:
+          type: number
+          minimum: 0
+          maximum: 100
+          default: 20
+    RespuestaParametrosTarifarios:
+      type: object
+      required: [parametros]
+      properties:
+        parametros: {$ref: '#/components/schemas/ParametrosTarifarios'}
   responses:
     Conductor200:
       description: Perfil e identidad del conductor
@@ -1753,6 +1950,15 @@ components:
             id: 2
             event: conductor_arribo
             data: {"viajeId":"7b...","secuencia":2,"estadoAnterior":"asignado","estadoNuevo":"arribado"}
+    CotizacionTarifa201:
+      description: Cotización calculada y persistida con vencimiento
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCotizacionTarifa'}}}
+    CotizacionTarifa200:
+      description: Cotización del pasajero autenticado, con marca de vencimiento
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCotizacionTarifaDetalle'}}}
+    ParametrosTarifarios200:
+      description: Versión vigente de los parámetros tarifarios
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaParametrosTarifarios'}}}
 paths:
   /health:
     get:
@@ -3589,3 +3795,94 @@ paths:
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
         '404': {$ref: '#/components/responses/Error404'}
+  /tarifas/cotizaciones:
+    post:
+      operationId: cotizarViaje
+      tags: [Tarifas]
+      summary: Cotizar un viaje y persistir la estimación
+      description: |
+        RF-7.1. Sólo rol `pasajero`. Estima distancia y duración con `ServicioMapas` y aplica
+        la versión vigente de `tarifas.parametros`:
+        `total = max(base, base + round(porKm * km) + round(porMinuto * min))`.
+        El dueño de la cotización se toma del actor autenticado, nunca de un identificador del
+        cuerpo. Acepta `Idempotency-Key` con alcance por pasajero: reintentar con la misma
+        clave y el mismo cuerpo devuelve la cotización original con
+        `idempotent-replayed: true` y no crea otra. Una clave reutilizada con otro cuerpo
+        responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`.
+
+        **No captura ningún pago**: no hay orden, autorización, captura, reintegro ni
+        liquidación asociada. La cotización es una estimación persistida con vencimiento.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CotizacionTarifaEntrada'}}}
+      responses:
+        '201': {$ref: '#/components/responses/CotizacionTarifa201'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '409': {$ref: '#/components/responses/Error409'}
+        '503': {$ref: '#/components/responses/Error503'}
+  /tarifas/cotizaciones/{cotizacionId}:
+    get:
+      operationId: obtenerCotizacionTarifa
+      tags: [Tarifas]
+      summary: Consultar una cotización propia
+      description: |
+        Sólo rol `pasajero` y sólo el dueño de la cotización. Una cotización de otro usuario
+        responde `403 COTIZACION_AJENA`; una inexistente, `404 COTIZACION_NO_ENCONTRADA`.
+        `expirada` se calcula con el reloj del servidor; una cotización vencida se sigue
+        devolviendo, no se borra. La respuesta no incluye `usuarioId` ni identificadores
+        internos de los parámetros. Es una lectura y no usa `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/CotizacionId'}]
+      responses:
+        '200': {$ref: '#/components/responses/CotizacionTarifa200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+  /admin/tarifas/parametros:
+    get:
+      operationId: obtenerParametrosTarifarios
+      tags: [Tarifas]
+      summary: Consultar la versión vigente de los parámetros tarifarios
+      description: |
+        Sólo rol `administrador`. Devuelve la versión activa (`vigenteHasta: null`). Si no hay
+        ninguna versión vigente, responde `503 TARIFA_NO_DISPONIBLE`. Es una lectura y no usa
+        `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/ParametrosTarifarios200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '503': {$ref: '#/components/responses/Error503'}
+    put:
+      operationId: reemplazarParametrosTarifarios
+      tags: [Tarifas]
+      summary: Reemplazar los parámetros tarifarios
+      description: |
+        Sólo rol `administrador`. En una única transacción cierra la versión vigente y
+        inserta la siguiente con `version + 1`; el índice único parcial impide que existan
+        dos versiones activas. Los importes de entrada están en unidades monetarias con dos
+        decimales y se persisten en centavos enteros.
+
+        Acepta `Idempotency-Key` con alcance por administrador: un reintento idéntico
+        devuelve la respuesta guardada con `idempotent-replayed: true` y no crea una segunda
+        versión.
+
+        **No captura ningún pago.**
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ParametrosTarifariosEntrada'}
+      responses:
+        '200': {$ref: '#/components/responses/ParametrosTarifarios200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '409': {$ref: '#/components/responses/Error409'}

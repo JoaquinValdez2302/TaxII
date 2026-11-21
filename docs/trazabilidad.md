@@ -96,14 +96,15 @@ Prueba: `tests/integracion/viajes.test.js`, caso «M6 desbloquea M2 y M3».
 | Referencia diferida para romper el ciclo M3 → M6 → M3 | `composicion.js` | ADR 8, decisión 6 |
 | El viaje lo arrastra M6, no lo empuja M5 | `POST /viajes` | ADR 8, decisión 7 |
 
-## M7 — Tarifas (corte 1a)
+## M7 — Tarifas (cortes 1a y 1b)
 
 | Requisito | Operación | Regla / caso de uso | Pruebas |
 |---|---|---|---|
-| RF-7.1 | Sin ruta HTTP en este corte; puerto `ServicioTarifas` y casos de uso de M7 | `crearServicioTarifas`: parámetros versionados en `tarifas.parametros`, cotización en `tarifas.cotizaciones` con `ServicioMapas.estimarRuta`, fórmula base + km + minuto, mínimo igual a la base, TTL `TARIFAS_COTIZACION_TTL_MS`, reemplazo sólo de administrador y reparto exacto en centavos | `tests/dominio/tarifas/cotizaciones.test.js`; `tests/integracion/tarifas-pg.test.js`; `tests/integracion/m6-tarifas.test.js` |
+| RF-7.1 | `cotizarViaje`, `obtenerCotizacionTarifa`, `obtenerParametrosTarifarios`, `reemplazarParametrosTarifarios` (`POST /tarifas/cotizaciones`, `GET /tarifas/cotizaciones/{cotizacionId}`, `GET` y `PUT /admin/tarifas/parametros`) | `crearServicioTarifas`: parámetros versionados en `tarifas.parametros`, cotización en `tarifas.cotizaciones` con `ServicioMapas.estimarRuta`, fórmula base + km + minuto, mínimo igual a la base, TTL `TARIFAS_COTIZACION_TTL_MS`, reemplazo sólo de administrador, `Idempotency-Key` por dueño/administrador y reparto exacto en centavos | `tests/dominio/tarifas/cotizaciones.test.js`; `tests/integracion/tarifas.test.js`; `tests/seguridad/tarifas.test.js`; `tests/integracion/tarifas-pg.test.js`; `tests/integracion/tarifas-http-pg.test.js`; `tests/integracion/m6-tarifas.test.js` |
 
-**Cobertura parcial deliberada.** Este corte implementa sólo RF-7.1 (estimación) y el cálculo
-del importe de RF-7.4, que M6 ya registraba. **RF-7.2 a RF-7.8 no están implementados**: no hay
+**Cobertura parcial deliberada.** Estos cortes implementan RF-7.1 (estimación y parámetros) y el
+cálculo del importe de RF-7.4, que M6 ya registraba; las cotizaciones y los parámetros están
+expuestos por HTTP desde el corte 1b. **RF-7.2 a RF-7.8 no están implementados**: no hay
 medios de pago, autorización/captura, reintegros, historial financiero ni liquidación al
 conductor. Cuando existan, se agregarán a esta matriz con sus propias pruebas e idempotencia.
 
@@ -116,6 +117,7 @@ conductor. Cuando existan, se agregarán a esta matriz con sus propias pruebas e
 | M6 decide el cargo; M7 sólo lo cotiza | `evaluarCargoCancelacion` + `ServicioTarifas` | ADR 8, adenda M7 |
 | M7 usa `ServicioMapas` directo, sin M4 | `composicion.js` | ADR 11, decisión 6 |
 | Reparto exacto: residuo al último pasajero | `repartirEnCentavos` | ADR 9, adenda M7 |
+| Idempotencia con alcance por usuario, no global | `rutas/tarifas.js` y `rutas/adminTarifas.js` | `tarifas.cotizacion:{usuarioId}` y `tarifas.parametros:{administradorId}` evitan colisiones entre usuarios |
 
 ## Límite de evidencia
 

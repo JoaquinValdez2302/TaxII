@@ -1477,6 +1477,186 @@ npm run demo -- --url http://127.0.0.1:3000
 Necesita los usuarios de la semilla (`npm run seed`); si falta el administrador, el script lo
 dice y explica qué correr.
 
+## Módulo M7: Tarifas
+
+M7 es propietario del esquema `tarifas`: parámetros versionados y cotizaciones con vencimiento.
+Estos endpoints **sólo cotizan**; **no capturan pagos**. No existen todavía medios de pago,
+órdenes, autorizaciones/capturas, reintegros, historial financiero ni liquidaciones al conductor.
+El importe de `cargoCancelacion` que ya devuelve M6 se calcula con estos mismos parámetros, pero
+tampoco se cobra.
+
+Las decisiones de diseño están en el
+[ADR 11](<adr/ADR 11_ Tarifas, cobros y liquidaciones.md>).
+
+### `POST /tarifas/cotizaciones`
+
+Sólo rol `pasajero`. Estima distancia y duración con `ServicioMapas` y aplica la versión vigente
+de `tarifas.parametros`. Acepta `Idempotency-Key` con alcance por pasajero.
+
+```json
+{
+  "origen": { "latitud": -34.6037, "longitud": -58.3816, "direccion": "Av. de Mayo 1370" },
+  "destino": { "latitud": -34.5889, "longitud": -58.3930, "direccion": "Av. Córdoba 1200" },
+  "tipoVehiculo": "auto",
+  "plazas": 1,
+  "accesible": false
+}
+```
+
+`direccion`, `tipoVehiculo`, `plazas` y `accesible` son opcionales. `plazas` va de 1 a 6 y una
+moto admite una sola. `origen` y `destino` deben ser distintos. El dueño de la cotización se toma
+del token, nunca de un identificador del cuerpo.
+
+Respuesta `201`:
+
+```json
+{
+  "cotizacion": {
+    "id": "uuid",
+    "origen": { "latitud": -34.6037, "longitud": -58.3816, "direccion": "Av. de Mayo 1370" },
+    "destino": { "latitud": -34.5889, "longitud": -58.393, "direccion": "Av. Córdoba 1200" },
+    "tipoVehiculo": "auto",
+    "plazas": 1,
+    "accesible": false,
+    "distanciaMetros": 1500,
+    "duracionSegundos": 300,
+    "importe": 1500,
+    "moneda": "ARS",
+    "desglose": {
+      "base": 800,
+      "porKm": 300,
+      "porMinuto": 50,
+      "porDistancia": 450,
+      "porTiempo": 250,
+      "subtotal": 1500,
+      "minimo": 800,
+      "total": 1500,
+      "kilometros": 1.5,
+      "minutos": 5,
+      "versionParametros": 1
+    },
+    "reglaReparto": "partes_iguales",
+    "versionParametros": 1,
+    "expiraEn": "2026-11-21T12:10:00.000Z",
+    "creadoEn": "2026-11-21T12:00:00.000Z"
+  }
+}
+```
+
+Reglas:
+
+- Fórmula: `total = max(base, base + round(porKm * km) + round(porMinuto * min))`. La base es
+  además el mínimo, y cada término se redondea una sola vez al centavo. Internamente los importes
+  viven en centavos enteros; la API los publica con dos decimales.
+- `versionParametros` identifica la versión que produjo el precio y `desglose.versionParametros`
+  la repite. `expiraEn` es `creadoEn + TARIFAS_COTIZACION_TTL_MS` (600 000 ms por omisión).
+- La cotización es una **estimación persistida**, no una reserva ni un cobro: no bloquea un
+  conductor y no genera una orden de pago.
+- Con la misma `Idempotency-Key` y el mismo cuerpo se devuelve la cotización original con
+  `idempotent-replayed: true` y no se crea otra. Otro cuerpo con la misma clave responde
+  `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`.
+- `503 TARIFA_NO_DISPONIBLE` si no hay parámetros vigentes o `ServicioMapas` no devuelve una ruta
+  válida.
+- `400 DATOS_INVALIDOS` para cuerpos mal formados (incluidos campos desconocidos y claves de
+  contaminación de prototipo) y `400 DATO_TARIFA_INVALIDO` cuando la regla de negocio falla, por
+  ejemplo origen igual a destino o una moto con dos plazas.
+
+| Código | Descripción |
+|---|---|
+| `201` | Cotización calculada y persistida |
+| `400` | `DATOS_INVALIDOS`, `DATO_TARIFA_INVALIDO`, `CLAVE_IDEMPOTENCIA_INVALIDA` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `pasajero` |
+| `409` | `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
+| `503` | `TARIFA_NO_DISPONIBLE` |
+
+### `GET /tarifas/cotizaciones/:cotizacionId`
+
+Sólo rol `pasajero` y sólo el dueño. Agrega `expirada`, calculado con el reloj del servidor: una
+cotización vencida se sigue devolviendo, no se borra. La respuesta no incluye `usuarioId` ni
+identificadores internos de los parámetros.
+
+| Código | Descripción |
+|---|---|
+| `200` | `{ "cotizacion": { ..., "expirada": false } }` |
+| `400` | `DATOS_INVALIDOS` si `cotizacionId` no es un UUID |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `COTIZACION_AJENA` si pertenece a otro usuario; `ROL_INSUFICIENTE` para otros roles |
+| `404` | `COTIZACION_NO_ENCONTRADA` |
+
+Es una lectura: no usa `Idempotency-Key`.
+
+### `GET /admin/tarifas/parametros`
+
+Sólo rol `administrador`. Devuelve la versión vigente (`vigenteHasta: null`), con los importes en
+unidades monetarias y `version`. Si no hay ninguna versión activa responde
+`503 TARIFA_NO_DISPONIBLE`.
+
+```json
+{
+  "parametros": {
+    "id": "uuid",
+    "version": 1,
+    "vigenteDesde": "2026-11-21T12:00:00.000Z",
+    "vigenteHasta": null,
+    "moneda": "ARS",
+    "comisionPct": 20,
+    "cargoCancelacion": { "base": 500, "porKm": 50, "maximo": 3000 },
+    "viaje": { "base": 800, "minimo": 800, "porKm": 300, "porMinuto": 50 },
+    "creadoEn": "2026-11-21T12:00:00.000Z",
+    "creadoPor": null
+  }
+}
+```
+
+Es una lectura: no usa `Idempotency-Key`.
+
+### `PUT /admin/tarifas/parametros`
+
+Sólo rol `administrador`. Acepta `Idempotency-Key` con alcance por administrador.
+
+```json
+{
+  "moneda": "ARS",
+  "viaje": { "base": 800, "porKm": 300, "porMinuto": 50 },
+  "cargoCancelacion": { "base": 500, "porKm": 50, "maximo": 3000 },
+  "comisionPct": 20
+}
+```
+
+- `moneda` debe ser un código ISO de tres letras **mayúsculas** (`^[A-Z]{3}$`); `usd` se rechaza.
+- `viaje.base`, `viaje.porKm`, `viaje.porMinuto`, `cargoCancelacion.base` y
+  `cargoCancelacion.porKm` son no negativos. `cargoCancelacion.maximo` debe ser mayor que cero
+  porque es un tope.
+- `comisionPct` es opcional, entre 0 y 100; por omisión 20.
+- Los importes se envían con decimales y se persisten en centavos enteros.
+
+Responde `200 { "parametros" }` con la **versión nueva**. La versión anterior se cierra
+(`vigenteHasta`) y se inserta la siguiente con `version + 1` en la misma transacción; el índice
+único parcial impide que existan dos versiones activas. Un reintento con la misma clave y el
+mismo cuerpo devuelve la respuesta guardada (`idempotent-replayed: true`) y no crea una segunda
+versión. Las cotizaciones posteriores usan la versión nueva; las ya creadas conservan la suya.
+
+| Código | Descripción |
+|---|---|
+| `200` | Versión nueva de los parámetros |
+| `400` | `DATOS_INVALIDOS`, `CLAVE_IDEMPOTENCIA_INVALIDA` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `administrador` |
+| `409` | `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO`, `PARAMETROS_TARIFA_EN_CONFLICTO` |
+
+### Roles y permisos de M7
+
+| Operación | Pasajero | Chofer | Operador | Administrador |
+|---|---:|---:|---:|---:|
+| `POST /tarifas/cotizaciones` | ✅ | ❌ | ❌ | ❌ |
+| `GET /tarifas/cotizaciones/{id}` | ✅ (propia) | ❌ | ❌ | ❌ |
+| `GET /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
+| `PUT /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
+
+El rol no alcanza por sí solo: la cotización se busca por su identificador y se compara el dueño
+contra el actor autenticado. Ningún endpoint acepta un `usuarioId` del cliente.
+
 ## Variables relevantes
 
 | Variable | Uso |

@@ -7,10 +7,12 @@ import { requestId } from './middlewares/requestId.js';
 import { crearRutasClientes } from './rutas/clientes.js';
 import { crearRutasConductores } from './rutas/conductores.js';
 import { crearRutasAdministracion } from './rutas/admin.js';
+import { crearRutasAdministracionTarifas } from './rutas/adminTarifas.js';
 import { crearRutasDespacho } from './rutas/despacho.js';
 import { crearRutasIdentidad } from './rutas/identidad.js';
 import { crearRutasOperador } from './rutas/operador.js';
 import { crearRutasSalud } from './rutas/salud.js';
+import { crearRutasTarifas } from './rutas/tarifas.js';
 import { crearRutasUbicacion } from './rutas/ubicacion.js';
 import { crearRutasViajes } from './rutas/viajes.js';
 
@@ -22,6 +24,7 @@ export function crearApp({
   casosUbicacion,
   casosDespacho,
   casosViajes,
+  casosTarifas,
   autenticar,
   limitadorLogin,
   ejecutarIdempotente,
@@ -113,6 +116,15 @@ export function crearApp({
   );
 
   app.use(
+    '/admin',
+    crearRutasAdministracionTarifas({
+      casos: casosTarifas,
+      autenticar,
+      ejecutarIdempotente,
+    }),
+  );
+
+  app.use(
     '/operador',
     crearRutasOperador({
       casosViajes,
@@ -142,6 +154,15 @@ export function crearApp({
     '/viajes',
     crearRutasViajes({
       casos: casosViajes,
+      autenticar,
+      ejecutarIdempotente,
+    }),
+  );
+
+  app.use(
+    '/tarifas',
+    crearRutasTarifas({
+      casos: casosTarifas,
       autenticar,
       ejecutarIdempotente,
     }),

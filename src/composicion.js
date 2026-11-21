@@ -454,6 +454,7 @@ export async function crearAplicacion({
     casosUbicacion,
     casosDespacho,
     casosViajes,
+    casosTarifas,
     autenticar,
     limitadorLogin,
     ejecutarIdempotente,

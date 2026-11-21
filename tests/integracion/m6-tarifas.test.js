@@ -93,7 +93,7 @@ test('M6: la cotización e incorporación compartidas usan el reparto de M7', as
   assert.equal(app.casosTarifas.registrarPago, undefined);
 });
 
-test('M7: la cotización pública existe en el dominio pero no tiene ruta HTTP en este corte',
+test('M7: la cotización pública existe en el dominio y la ruta exige sesión',
   async (t) => {
     const app = await crearAppDePrueba({ MAPAS_ADAPTADOR: 'falso' });
     t.after(() => app.cerrar());
@@ -109,5 +109,6 @@ test('M7: la cotización pública existe en el dominio pero no tiene ruta HTTP e
       method: 'POST',
       body: { origen: ORIGEN, destino: DESTINO },
     });
-    assert.equal(ruta.estado, 404, JSON.stringify(ruta.cuerpo));
+    assert.equal(ruta.estado, 401, JSON.stringify(ruta.cuerpo));
+    assert.equal(ruta.cuerpo.error.codigo, 'TOKEN_REQUERIDO');
   });
