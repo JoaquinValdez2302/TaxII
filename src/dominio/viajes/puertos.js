@@ -11,7 +11,8 @@
  *   para congelar la capacidad al abrirlo (ADR 9, decisión 2).
  * - M4 (`ServicioMapas`): `estimarRuta` para evaluar el desvío y la demora de un acompañante.
  * - M7 (`ServicioTarifas`): importe del cargo de cancelación y estimación de la tarifa
- *   compartida. Hasta que M7 exista, el adaptador es local y determinista (ADR 8 y ADR 9).
+ *   compartida. El contrato canónico vive en `src/dominio/tarifas/puertos.js`; M6 sólo
+ *   declara acá la forma que consume, y el adaptador real es M7 (`origen: 'tarifas'`).
  *
  * M6 es además el proveedor del puerto `ServicioViajes` que M2 y M3 consumen. Ese contrato
  * está declarado en `src/dominio/clientes/puertos.js` y lo implementa
@@ -68,7 +69,9 @@
  * @property {(datos: {solicitudId: string, motivo: string}) => Promise<object|null>} reabrirSolicitud
  *
  * @typedef {Object} ServicioTarifas
- * @property {(datos: {viaje: object, motivo: string}) => Promise<{importe: number, moneda: string, origen: string}>} calcularCargoCancelacion
+ *   Contrato canónico en `src/dominio/tarifas/puertos.js`. M6 consume sólo estos dos métodos.
+ * @property {(datos: {viaje: object, motivo: string}) => Promise<{importe: number, moneda: string, origen: string, detalle: object}>} calcularCargoCancelacion
+ *   M6 decide si corresponde cargo; M7 sólo pone el precio.
  * @property {(datos: {viaje: object, ruta: object, cantidadPasajeros: number}) => Promise<{importe: number, moneda: string, origen: string, reglaReparto: string, detalle: object}>} estimarViajeCompartido
  *
  * @typedef {Object} BusEventos

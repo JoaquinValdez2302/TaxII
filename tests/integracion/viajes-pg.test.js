@@ -485,7 +485,7 @@ test('Q-5 PostgreSQL: no se incorpora un acompañante con el viaje ya iniciado',
   assert.equal(rows[0].total, 0);
 });
 
-test('VC PostgreSQL: la incorporación persiste capacidad, precio y cobro simulado', async (t) => {
+test('VC PostgreSQL: la incorporación persiste capacidad, precio y tarifa de M7', async (t) => {
   if (!disponible) return t.skip('DATABASE_URL no disponible');
 
   const admin = await crearUsuario('administrador', 'admin9');
@@ -497,7 +497,7 @@ test('VC PostgreSQL: la incorporación persiste capacidad, precio y cobro simula
     body: { origen: ORIGEN, destino: DESTINO },
   });
   assert.equal(incorporacion.estado, 201, JSON.stringify(incorporacion.cuerpo));
-  assert.equal(incorporacion.cuerpo.pasajero.precio.origen, 'tarifas-simulado');
+  assert.equal(incorporacion.cuerpo.pasajero.precio.origen, 'tarifas');
   assert.equal(incorporacion.cuerpo.pasajero.precio.reglaReparto, 'partes_iguales');
 
   const { rows: viajeFila } = await pool.query(
@@ -512,7 +512,7 @@ test('VC PostgreSQL: la incorporación persiste capacidad, precio y cobro simula
   assert.equal(rows.length, 1);
   assert.equal(rows[0].cliente_usuario_id, acompanante.usuarioId);
   assert.equal(rows[0].estado, 'activo');
-  assert.equal(rows[0].precio_origen, 'tarifas-simulado');
+  assert.equal(rows[0].precio_origen, 'tarifas');
   assert.equal(rows[0].regla_reparto, 'partes_iguales');
   assert.ok(Number(rows[0].precio_importe) > 0);
 

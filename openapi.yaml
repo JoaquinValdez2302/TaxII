@@ -1282,16 +1282,16 @@ components:
     CargoCancelacion:
       type: object
       description: >-
-        Decisión de M6 sobre el cargo (RF-6.6) e importe pedido al puerto de tarifas. Hasta
-        que exista M7, `origen` vale `tarifas-simulado`: el importe no proviene de una
-        pasarela real.
+        Decisión de M6 sobre el cargo (RF-6.6) e importe calculado por M7 con la versión
+        vigente de los parámetros. `origen` vale `tarifas`; el cobro real (pasarela,
+        autorización, captura) todavía no está implementado.
       required: [aplica, motivo, importe]
       properties:
         aplica: {type: boolean}
         motivo: {type: string, example: 'El conductor ya había arribado al punto de retiro.'}
         importe: {type: number, example: 605}
         moneda: {type: [string, 'null'], example: 'ARS'}
-        origen: {type: [string, 'null'], example: 'tarifas-simulado'}
+        origen: {type: [string, 'null'], example: 'tarifas'}
     Viaje:
       type: object
       description: >-
@@ -1395,13 +1395,13 @@ components:
     PrecioPasajero:
       type: object
       description: >-
-        Precio efectivo registrado para el acompañante. Mientras `origen` sea
-        `tarifas-simulado`, el importe no proviene de una pasarela real (ADR 9, decisión 4).
+        Precio efectivo registrado para el acompañante, calculado por M7 (ADR 9, adenda M7 y
+        ADR 11). `origen` vale `tarifas`; el cobro real todavía no está implementado.
       required: [importe, moneda, origen, reglaReparto]
       properties:
         importe: {type: number, example: 920.5}
         moneda: {type: string, example: 'ARS'}
-        origen: {type: string, example: 'tarifas-simulado'}
+        origen: {type: string, example: 'tarifas'}
         reglaReparto: {type: string, enum: [partes_iguales]}
         detalle: {type: object, additionalProperties: true}
     PasajeroViaje:
@@ -1437,7 +1437,7 @@ components:
       properties:
         importe: {type: number, example: 920.5}
         moneda: {type: string, example: 'ARS'}
-        origen: {type: string, example: 'tarifas-simulado'}
+        origen: {type: string, example: 'tarifas'}
         reglaReparto: {type: string, enum: [partes_iguales]}
         detalle: {type: object, additionalProperties: true}
         desvioMetros: {type: number, minimum: 0}

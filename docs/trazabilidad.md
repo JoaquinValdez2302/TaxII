@@ -1,4 +1,4 @@
-# Matriz de trazabilidad — Incrementos M3, M4, M5 y M6
+# Matriz de trazabilidad — Incrementos M3, M4, M5, M6 y M7
 
 M1/M2 ya contaban con casos de uso y pruebas. La matriz se extiende en cada incremento;
 los demás módulos se incorporarán durante las siguientes fases.
@@ -59,12 +59,12 @@ los demás módulos se incorporarán durante las siguientes fases.
 | RF-6.3 | `POST /viajes/{viajeId}/arribo` | `declararArribo`: sólo el conductor asignado, sólo desde `asignado`, `UPDATE` condicional | `tests/dominio/viajes/servicio.test.js`; `tests/integracion/viajes-pg.test.js` (20 arribos simultáneos) |
 | RF-6.4 | `POST /viajes/{viajeId}/codigo-verificacion`, `POST /viajes/{viajeId}/inicio` | `emitirCodigoVerificacion` (sólo el cliente) e `iniciarViaje`: hash SHA-256, un solo uso, límite de intentos | `tests/dominio/viajes/servicio.test.js` (emisión, invalidación, bloqueo); `tests/integracion/viajes-pg.test.js` (hash en base) |
 | RF-6.5 | `POST /viajes/{viajeId}/finalizacion` | `finalizarViaje`: validación de recorrido, duración derivada, liberación del conductor | `tests/dominio/viajes/servicio.test.js`; `tests/integracion/viajes.test.js` |
-| RF-6.6 | `POST /viajes/{viajeId}/cancelacion-cliente`, `.../cancelacion-operador` | `evaluarCargoCancelacion` + puerto `ServicioTarifas`; sólo el operador cancela en curso | `tests/dominio/viajes/servicio.test.js` (con y sin cargo); `tests/integracion/viajes.test.js` |
+| RF-6.6 | `POST /viajes/{viajeId}/cancelacion-cliente`, `.../cancelacion-operador` | `evaluarCargoCancelacion` + puerto `ServicioTarifas` (M7); sólo el operador cancela en curso | `tests/dominio/viajes/servicio.test.js` (con y sin cargo); `tests/integracion/viajes.test.js`; `tests/integracion/m6-tarifas.test.js` |
 | RF-6.7 | `POST /viajes/{viajeId}/cancelacion-conductor` | `cancelarPorConductor` + `reabrirSolicitud` de M5; evento `solicitud_reabierta` | `tests/dominio/viajes/servicio.test.js`; `tests/integracion/viajes.test.js`; `tests/integracion/viajes-pg.test.js` |
 | RF-6.8 | `GET /viajes/{viajeId}/transiciones` | `registrarTransicion`: tabla de sólo inserción, secuencia monótona por viaje | `tests/dominio/viajes/servicio.test.js` (secuencia e intentos fallidos); `tests/integracion/viajes-pg.test.js` |
 | VC-1 y VC-2 | `POST /viajes/{id}/pasajeros/cotizacion` | `calcularCompatibilidad` con `ServicioMapas`: desvío y demora con límites configurables | `tests/integracion/viajes-compartidos.test.js` (ruta incompatible) |
 | VC-3 | `POST /viajes/{id}/pasajeros` | Capacidad congelada al abrir el viaje y conteo bajo `SELECT ... FOR UPDATE` | `tests/integracion/viajes-compartidos.test.js`; `tests/integracion/viajes-pg.test.js` (Q-4) |
-| VC-4 | Cotización e incorporación | `ServicioTarifas.estimarViajeCompartido`: base + km + minuto, reparto en partes iguales | `tests/integracion/viajes-compartidos.test.js`; `tests/integracion/viajes-pg.test.js` |
+| VC-4 | Cotización e incorporación | `ServicioTarifas.estimarViajeCompartido` (M7): base + km + minuto, reparto en partes iguales y `origen: 'tarifas'` | `tests/integracion/viajes-compartidos.test.js`; `tests/integracion/viajes-pg.test.js`; `tests/integracion/m6-tarifas.test.js`; `tests/dominio/tarifas/cotizaciones.test.js` |
 | VC-5 | `POST /viajes/{id}/pasajeros` | Sólo `asignado` o `arribado`; `en_curso` responde `INCORPORACION_NO_PERMITIDA` | `tests/integracion/viajes-compartidos.test.js`; `tests/integracion/viajes-pg.test.js` (Q-5) |
 | VC-6 | `POST /viajes/{id}/pasajeros` | `Idempotency-Key` con alcance por viaje | `tests/integracion/viajes-compartidos.test.js` (reintento no duplica) |
 | VC-7 | `GET /viajes/{id}/pasajeros`, historial y calificaciones | Principal más acompañantes; participantes y viaje activo incluyen al acompañante | `tests/integracion/viajes-compartidos.test.js` |
@@ -90,11 +90,32 @@ Prueba: `tests/integracion/viajes.test.js`, caso «M6 desbloquea M2 y M3».
 |---|---|---|
 | Máquina de estados como dato, no como condicionales | `src/dominio/viajes/modelos.js` | ADR 8, decisión 1 |
 | Código de inicio emitido por el cliente y guardado hasheado | `src/dominio/viajes/valores.js` | ADR 8, decisión 2 |
-| M6 decide el cargo, M7 calculará el importe | `evaluarCargoCancelacion` + `ServicioTarifas` | ADR 8, decisión 3 |
+| M6 decide el cargo, M7 calcula el importe | `evaluarCargoCancelacion` + `ServicioTarifas` | ADR 8, decisión 3 y adenda M7 |
 | Reapertura de la solicitud en M5 | `reabrirSolicitud` | ADR 8, decisión 4 |
 | SSE con recuperación desde el historial | `GET /viajes/{id}/eventos` | ADR 8, decisión 5 |
 | Referencia diferida para romper el ciclo M3 → M6 → M3 | `composicion.js` | ADR 8, decisión 6 |
 | El viaje lo arrastra M6, no lo empuja M5 | `POST /viajes` | ADR 8, decisión 7 |
+
+## M7 — Tarifas (corte 1a)
+
+| Requisito | Operación | Regla / caso de uso | Pruebas |
+|---|---|---|---|
+| RF-7.1 | Sin ruta HTTP en este corte; puerto `ServicioTarifas` y casos de uso de M7 | `crearServicioTarifas`: parámetros versionados en `tarifas.parametros`, cotización en `tarifas.cotizaciones` con `ServicioMapas.estimarRuta`, fórmula base + km + minuto, mínimo igual a la base, TTL `TARIFAS_COTIZACION_TTL_MS`, reemplazo sólo de administrador y reparto exacto en centavos | `tests/dominio/tarifas/cotizaciones.test.js`; `tests/integracion/tarifas-pg.test.js`; `tests/integracion/m6-tarifas.test.js` |
+
+**Cobertura parcial deliberada.** Este corte implementa sólo RF-7.1 (estimación) y el cálculo
+del importe de RF-7.4, que M6 ya registraba. **RF-7.2 a RF-7.8 no están implementados**: no hay
+medios de pago, autorización/captura, reintegros, historial financiero ni liquidación al
+conductor. Cuando existan, se agregarán a esta matriz con sus propias pruebas e idempotencia.
+
+| Decisión | Dónde | Por qué |
+|---|---|---|
+| Dinero en centavos enteros y vista pública decimal | `src/dominio/tarifas/valores.js` | ADR 11, decisión 1 |
+| `viaje.base` es el mínimo de la tarifa | `desgloseCalculado` | ADR 11, decisión 2 |
+| Una sola versión activa por índice único parcial | `018_tarifas_parametros_cotizaciones.sql` | ADR 11, decisión 3 |
+| Cotización con vencimiento y tarifa final con recorrido real | `crearServicioTarifas` | ADR 11, decisión 4 |
+| M6 decide el cargo; M7 sólo lo cotiza | `evaluarCargoCancelacion` + `ServicioTarifas` | ADR 8, adenda M7 |
+| M7 usa `ServicioMapas` directo, sin M4 | `composicion.js` | ADR 11, decisión 6 |
+| Reparto exacto: residuo al último pasajero | `repartirEnCentavos` | ADR 9, adenda M7 |
 
 ## Límite de evidencia
 
@@ -118,8 +139,10 @@ Prueba: `tests/integracion/viajes.test.js`, caso «M6 desbloquea M2 y M3».
   cotización aunque cambie el conteo final. Además, los índices únicos de viaje activo no cruzan
   `viajes.viajes` y `viajes.pasajeros`; el detalle y las opciones de cierre están en el ADR 9,
   decisión 7.
-- El importe del **cargo de cancelación es simulado** hasta que exista M7. El campo
-  `cargoCancelacion.origen` vale `tarifas-simulado` y lo declara en cada respuesta.
+- El importe del **cargo de cancelación lo calcula M7** (`origen: 'tarifas'`) con la versión
+  vigente de `tarifas.parametros` y el tope configurado. Sigue **sin haber cobro real**: RF-7.2
+  a RF-7.8 (medios de pago, autorización/captura, reintegros, historial financiero y
+  liquidación) están pendientes y no se deben presentar como implementados.
 - El **bus de eventos del SSE es en proceso**: con varias instancias, un suscriptor sólo
   recibe en vivo lo originado en la suya. La recuperación por `Last-Event-ID` lee el
   historial desde la base y lo compensa.

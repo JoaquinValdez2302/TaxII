@@ -253,3 +253,25 @@ conductor en la aplicación.
 - `src/dominio/viajes/modelos.js`, constante `TRANSICIONES`.
 - `src/dominio/viajes/servicio.js`, casos de uso de M6.
 - `tests/dominio/viajes/servicio.test.js` y `tests/integracion/viajes.test.js`.
+
+## Adenda M7 (21 de noviembre de 2026)
+
+El corte 1a de M7 mantiene la decisión 3 en lo esencial: **M6 sigue decidiendo si corresponde
+cargo** según el estado del viaje y `VIAJES_GRACIA_CANCELACION_MS`, y **M7 sólo pone el
+precio**. La política no se muda a M7 porque depende del ciclo de vida, que es dominio de M6.
+
+Cambios concretos:
+
+- El adaptador local `crearServicioTarifasSimulado` se retiró. El puerto `ServicioTarifas` lo
+  implementa ahora `crearServicioTarifas` (ver ADR 11).
+- `calcularCargoCancelacion({ viaje, motivo })` conserva exactamente la forma
+  `{ importe, moneda, origen, detalle }`; `origen` pasa de `tarifas-simulado` a `tarifas`.
+- El importe se calcula con la versión vigente de `tarifas.parametros` y
+  `viaje.estimacion.distanciaMetros`, con el tope configurado. `detalle.versionParametros`
+  permite auditar qué versión lo produjo.
+- El importe ya no es un número inventado por el adaptador, pero **el cobro real sigue
+  pendiente** (RF-7.2, RF-7.3): `origen: "tarifas"` identifica el cálculo, no un pago.
+
+La condición de revisión 2 sigue abierta: si en el futuro el cargo depende de la tarifa del
+viaje y no sólo del estado, la política se revisa en M6 y M7.
+

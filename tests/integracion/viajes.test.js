@@ -168,7 +168,7 @@ test('RF-6.7: la cancelación del conductor devuelve la solicitud al despacho', 
   assert.ok(eventos.cuerpo.eventos.some((evento) => evento.tipo === 'solicitud_reabierta'));
 });
 
-test('RF-6.6: la cancelación del cliente registra el cargo y su origen simulado', async (t) => {
+test('RF-6.6: la cancelación del cliente registra el cargo calculado por M7', async (t) => {
   const app = await crearAppDePrueba({ VIAJES_GRACIA_CANCELACION_MS: '0' });
   t.after(() => app.cerrar());
 
@@ -182,7 +182,7 @@ test('RF-6.6: la cancelación del cliente registra el cargo y su origen simulado
   assert.equal(cancelacion.cuerpo.viaje.estado, 'cancelado');
   assert.equal(cancelacion.cuerpo.viaje.cargoCancelacion.aplica, true);
   assert.ok(cancelacion.cuerpo.viaje.cargoCancelacion.importe > 0);
-  assert.equal(cancelacion.cuerpo.viaje.cargoCancelacion.origen, 'tarifas-simulado');
+  assert.equal(cancelacion.cuerpo.viaje.cargoCancelacion.origen, 'tarifas');
   assert.equal(cancelacion.cuerpo.solicitudReabierta, false);
 
   // El viaje cancelado por el cliente cierra la solicitud como cancelada, no la reabre.

@@ -144,3 +144,27 @@ por tipo de servicio.
 - **VC-6:** `Idempotency-Key` en la incorporación.
 - **VC-7:** tabla de pasajeros e historial conjunto.
 - **RNF-08:** Q-4 y Q-5 contra PostgreSQL y en memoria.
+
+## Adenda M7 (21 de noviembre de 2026)
+
+El corte 1a de M7 reemplaza el adaptador simulado de la decisión 4. La regla de reparto no
+cambia: sigue siendo **partes iguales** (`partes_iguales`), pero ahora la calcula M7 con
+parámetros versionados en `tarifas.parametros`.
+
+- La respuesta de `estimarViajeCompartido` declara `origen: "tarifas"` (ya no
+  `"tarifas-simulado"`). **Los pagos siguen pendientes** (RF-7.2, RF-7.3): `origen` identifica
+  el motor de cálculo, no una pasarela ni un cobro.
+- El total se calcula en centavos con la fórmula de ADR 11. La cotización compartida muestra
+  `round(total / pasajeros)` por pasajero; la tarifa final (`calcularTarifaFinal`) reparte
+  `floor(total / n)` y asigna el residuo al último, de modo que la suma sea exactamente el
+  total. La diferencia entre ambos es como máximo un centavo.
+- El `detalle` incluye `versionParametros` y `totalEstimado`, de modo que el precio registrado
+  se puede explicar con la versión que lo produjo.
+- El riesgo residual de la decisión 7 sigue vigente: el precio de la incorporación se calcula
+  antes del bloqueo que cuenta los acompañantes. M7 no lo cambia en este corte; resolverlo
+  exige recalcular bajo la sección crítica de M6.
+- M9 deberá volver a cotizar al activar una reserva compartida; una cotización vencida no es
+  una promesa de precio.
+
+La condición de revisión sobre un cambio de regla de reparto sigue abierta.
+

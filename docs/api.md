@@ -870,7 +870,8 @@ asignado mediante un puerto interno.
 Responde `200 { "origen", "destino", "distanciaMetros", "duracionSegundos" }`. La estimación se
 calcula con Haversine y la velocidad media `ETA_VELOCIDAD_PROMEDIO_KMH` detrás del puerto
 `ServicioMapas`; con distancia cero, `duracionSegundos` es 1. Disponible para cualquier usuario
-autenticado; la misma función servirá a M5 (despacho), M7 (tarifa) y M9 (reservas).
+autenticado; la misma función servirá a M5 (despacho), M7 (tarifa, por el puerto `ServicioMapas`)
+y M9 (reservas).
 
 ### Geocodificación
 
@@ -1126,7 +1127,7 @@ identificador del actor autenticado, nunca contra un dato del cuerpo o de la URL
 M6 es propietario de los viajes y de su historial de transiciones (esquema `viajes`). Consume
 a M5 por `obtenerAsignacion`, `completarSolicitud`, `cancelarSolicitudDesdeViaje` y
 `reabrirSolicitud`, a M3 por `liberar` y `obtenerCapacidadVehiculo`, y a M7 por el puerto
-`ServicioTarifas`, que hasta que exista M7 resuelve con un adaptador local y determinista.
+`ServicioTarifas`, implementado por `crearServicioTarifas` sobre `tarifas.parametros`.
 
 M6 es además quien implementa el puerto `ServicioViajes` que M2 y M3 ya consumían. Al entrar
 en funcionamiento, tres operaciones que respondían `503` pasan a funcionar sin que M2 ni M3
@@ -1248,11 +1249,13 @@ importe lo pide al puerto de tarifas y lo registra en `cargoCancelacion`:
   "motivo": "El conductor ya había arribado al punto de retiro.",
   "importe": 605,
   "moneda": "ARS",
-  "origen": "tarifas-simulado" }
+  "origen": "tarifas" }
 ```
 
-El campo `origen` dice qué adaptador produjo el importe. Mientras valga `tarifas-simulado`, el
-número **no proviene de una pasarela real**: M7 reemplaza el adaptador sin cambiar el contrato.
+El campo `origen` identifica el motor que calculó el importe: hoy siempre `tarifas`, porque lo
+calcula M7 con la versión vigente de los parámetros. **No proviene de una pasarela ni implica
+un cobro**: la autorización, la captura y el historial financiero (RF-7.2, RF-7.3, RF-7.7) son
+cortes posteriores. M6 sigue decidiendo si corresponde el cargo; M7 sólo pone el precio.
 
 **Devolución al despacho (RF-6.7).** Cuando el conductor cancela antes de que el viaje comience,
 M6 pide a M5 que reabra la solicitud: vuelve a `buscando`, se limpian el conductor y el
@@ -1302,10 +1305,12 @@ distancia contra la ruta actual y la demora es la diferencia de duración estima
 son `VIAJES_COMPARTIDO_DESVIO_MAXIMO_M` (2000 m) y `VIAJES_COMPARTIDO_DEMORA_MAXIMA_S`
 (600 s). Sólo se admite incorporar con el viaje en `asignado` o `arribado`.
 
-Mientras exista sólo el adaptador simulado de tarifas, el precio se calcula como base más costo
-por kilómetro y por minuto, dividido en partes iguales entre los pasajeros. La respuesta declara
-`origen: "tarifas-simulado"`: el importe **no proviene de una pasarela real** y M7 reemplazará
-el adaptador.
+El precio lo calcula M7 con la versión vigente de `tarifas.parametros`: base más costo por
+kilómetro y por minuto, dividido en partes iguales entre los pasajeros. La respuesta declara
+`origen: "tarifas"` y la `reglaReparto`. La cotización muestra un importe por pasajero
+redondeado al centavo; la tarifa final, que se calculará al cerrar el viaje, asigna el residuo
+al último pasajero para que la suma sea exactamente el total. **El cobro sigue pendiente**: no
+hay pasarela, orden ni captura en este corte.
 
 Errores de la cotización y de la incorporación:
 
@@ -1496,9 +1501,12 @@ dice y explica qué correr.
 | `DESPACHO_VENCIMIENTOS_INTERVALO_MS` | Frecuencia de la tarea de vencimientos (por defecto 5000) |
 | `VIAJES_GRACIA_CANCELACION_MS` | Ventana sin cargo desde la creación del viaje (por defecto 120000) |
 | `VIAJES_INTENTOS_CODIGO_MAXIMOS` | Intentos fallidos de código admitidos antes de bloquear el inicio (por defecto 5) |
-| `TARIFAS_ADAPTADOR` | Proveedor de tarifas; hoy sólo `simulado`, hasta que exista M7 |
-| `TARIFAS_CARGO_CANCELACION_BASE` | Importe base del cargo de cancelación simulado (por defecto 500) |
-| `TARIFAS_CARGO_CANCELACION_POR_KM` | Importe por kilómetro estimado (por defecto 50) |
-| `TARIFAS_CARGO_CANCELACION_MAXIMO` | Tope del cargo de cancelación (por defecto 3000) |
-| `TARIFAS_MONEDA` | Moneda de los importes simulados (por defecto `ARS`) |
+| `TARIFAS_CARGO_CANCELACION_BASE` | Base del cargo de cancelación en pesos; valor por omisión del adaptador en memoria (por defecto 500) |
+| `TARIFAS_CARGO_CANCELACION_POR_KM` | Cargo por kilómetro estimado en pesos; valor por omisión en memoria (por defecto 50) |
+| `TARIFAS_CARGO_CANCELACION_MAXIMO` | Tope del cargo de cancelación en pesos; valor por omisión en memoria (por defecto 3000) |
+| `TARIFAS_VIAJE_BASE` | Base del viaje y mínimo en pesos; valor por omisión en memoria (por defecto 800) |
+| `TARIFAS_VIAJE_POR_KM` | Costo por kilómetro en pesos; valor por omisión en memoria (por defecto 300) |
+| `TARIFAS_VIAJE_POR_MINUTO` | Costo por minuto en pesos; valor por omisión en memoria (por defecto 50) |
+| `TARIFAS_MONEDA` | Moneda de los importes (por defecto `ARS`) |
+| `TARIFAS_COTIZACION_TTL_MS` | Vigencia de una cotización de M7 en milisegundos (por defecto 600000) |
 | `SEMILLA_AL_ARRANCAR` | Siembra los usuarios de prueba al iniciar, por el puerto de repositorio; imprescindible con `PERSISTENCIA=memoria` y prohibida en producción (por defecto `false`) |

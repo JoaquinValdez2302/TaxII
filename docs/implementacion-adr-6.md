@@ -58,14 +58,14 @@ implementación o simplemente una fase que todavía no comenzó.
 | M4 Ubicación | Implementado | `src/dominio/ubicacion/`, `005_ubicacion.sql` |
 | M5 Despacho | Implementado y profundo | `src/dominio/despacho/`, `006_despacho.sql`, `008_despacho_reapertura.sql` |
 | M6 Viajes | Implementado y profundo | `src/dominio/viajes/`, `007_viajes.sql`, `010_pasajeros_finalizados.sql` |
-| M7 Tarifas | Sólo adaptador simulado | `src/infra/tarifas/servicioTarifasSimulado.js`; no existe `src/dominio/tarifas/` |
+| M7 Tarifas | Implementado en su corte 1a: parámetros y cotizaciones | `src/dominio/tarifas/`, `src/infra/db/tarifas/`, `018_tarifas_parametros_cotizaciones.sql`; pagos y liquidaciones pendientes |
 | M8 Notificaciones | Sólo notificador en memoria/log | `src/infra/memoria/notificadorMemoria.js`; no existe `src/dominio/notificaciones/` |
 | M9 Reservas | Sólo el gancho de activación en M5 | `POST /despacho/solicitudes/desde-reserva`; no existe `src/dominio/reservas/` |
 | VC Viajes compartidos | Implementado | `src/dominio/viajes/servicio.js`, `009_viajes_compartidos.sql`, `tests/integracion/viajes-compartidos.test.js` |
 
-La afirmación “nueve módulos” del ADR es arquitectónica. El corte actual tiene seis módulos
-completos, M7/M8 como adaptadores mínimos y M9 como punto de integración futuro. El detalle de
-fases está en `docs/plan.md`.
+La afirmación “nueve módulos” del ADR es arquitectónica. El corte actual tiene siete módulos
+con dominio propio (M7 en su corte de parámetros y cotizaciones), M8 como adaptador mínimo y M9
+como punto de integración futuro. El detalle de fases está en `docs/plan.md`.
 
 ### 3.2 Dirección de dependencias y composición
 
@@ -454,8 +454,8 @@ Evidencia:
 - No hay modelos separados de lectura/escritura ni proyecciones: los repositorios y casos de uso
   trabajan sobre el mismo modelo de dominio.
 - No hay proxy ni infraestructura de canary; sólo existe Compose de desarrollo.
-- No hay un sistema de feature flags. Las variables `MAPAS_ADAPTADOR` y `TARIFAS_ADAPTADOR`
-  seleccionan adaptadores por entorno, no habilitan ramas de funcionalidad en ejecución.
+- No hay un sistema de feature flags. La variable `MAPAS_ADAPTADOR` selecciona el adaptador de
+  mapas por entorno; no habilita ramas de funcionalidad en ejecución.
 
 Brechas y observaciones:
 

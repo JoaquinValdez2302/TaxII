@@ -2,8 +2,10 @@
 
 Este documento describe las entidades e invariantes implementadas. Se amplía en cada incremento.
 Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes**, **M3 — Conductores y
-vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho** y **M6 — Viajes y ciclo de
-vida**, incluida la **variante C de viajes compartidos** (ADR 9).
+vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho**, **M6 — Viajes y ciclo de
+vida**, incluida la **variante C de viajes compartidos** (ADR 9), y **M7 — Tarifas**, en su
+corte de parámetros y cotizaciones (ADR 11). Los medios de pago, las órdenes, los reintegros y
+las liquidaciones de M7 todavía no están implementados.
 
 ## Principios
 
@@ -425,6 +427,93 @@ con índices propios, y no consulta `despacho` ni ningún otro esquema. Ordena p
 `creadoEn DESC` con `id` como desempate estable; el filtro por cliente incluye al pasajero
 principal y a los acompañantes, y el estado por omisión agrupa los tres estados activos.
 
+## Tarifas (M7)
+
+Esquema `tarifas`. Este corte implementa **parámetros versionados y cotizaciones**. Los medios
+de pago, las órdenes, las autorizaciones/capturas, los reintegros y las liquidaciones son
+cortes posteriores: no existen tablas ni puertos para ellos todavía.
+
+### Parámetros tarifarios
+
+Tabla `tarifas.parametros`. Los importes viven en **centavos enteros**; la vista pública los
+convierte a números con dos decimales (ADR 11).
+
+| Campo | Tipo | Regla |
+|---|---|---|
+| `id` | UUID | Identidad de la versión |
+| `version` | entero | Único y creciente; la versión activa es la de mayor número |
+| `vigenteDesde` / `vigenteHasta` | timestamptz | `vigenteHasta` nulo sólo en la versión activa |
+| `moneda` | char(3) | Código ISO en mayúsculas, por omisión `ARS` |
+| `cargoCancelacion.base` | centavos | Base del cargo de cancelación |
+| `cargoCancelacion.porKm` | centavos | Costo por kilómetro estimado |
+| `cargoCancelacion.maximo` | centavos | Tope del cargo |
+| `viaje.base` | centavos | Base del viaje y, en este corte, **mínimo** |
+| `viaje.porKm` | centavos | Costo por kilómetro recorrido o estimado |
+| `viaje.porMinuto` | centavos | Costo por minuto |
+| `comisionPct` | numeric(5,2) | Comisión de la plataforma, entre 0 y 100; se usa al liquidar |
+| `creadoEn` / `creadoPor` | timestamptz / UUID | Auditoría de la versión |
+
+Invariantes:
+
+- Existe **como máximo una versión activa**, garantizado por un índice único parcial sobre
+  `vigente_hasta IS NULL`. Un índice común no alcanza porque PostgreSQL considera distintos los
+  `NULL`.
+- Una versión no se edita: reemplazarla cierra la vigente y crea la siguiente con
+  `version + 1`, en una transacción con `SELECT ... FOR UPDATE`.
+- Sólo un administrador puede reemplazar parámetros; la regla vive en el caso de uso y no sólo
+  en la futura ruta HTTP.
+- Los importes nunca son negativos y la comisión está entre 0 y 100, ambos declarados como
+  `CHECK`.
+- En PostgreSQL la base es la fuente de verdad. Las variables `TARIFAS_*` son el valor por
+  omisión del adaptador en memoria y de la documentación.
+
+### Cotización
+
+Tabla `tarifas.cotizaciones`. Es una estimación persistida con vencimiento, no una reserva ni
+un cobro.
+
+| Campo | Tipo | Regla |
+|---|---|---|
+| `id` | UUID | Identidad de la cotización |
+| `usuarioId` | UUID | Dueño; sólo él puede leerla |
+| `origen` / `destino` | coordenadas y dirección | Puntos validados; no se comparten con terceros |
+| `tipoVehiculo` | enum \| nulo | `auto` o `moto`; hoy no cambia la fórmula |
+| `plazas` | entero | 1 a 6; una moto admite una sola |
+| `accesible` | booleano | Preferencia declarada |
+| `distanciaMetros` / `duracionSegundos` | número | Resultado de `ServicioMapas.estimarRuta` |
+| `totalCentavos` | centavos | Total calculado con la versión vigente |
+| `moneda` | char(3) | Moneda de la versión |
+| `desglose` | jsonb | Base, distancia, tiempo, subtotal, mínimo y total, en centavos |
+| `reglaReparto` | texto | Hoy sólo `partes_iguales` |
+| `parametrosId` / `versionParametros` | UUID / entero | Versión que produjo el precio |
+| `expiraEn` | timestamptz | `creadoEn + TARIFAS_COTIZACION_TTL_MS` (600 000 ms por omisión) |
+| `creadoEn` | timestamptz | — |
+
+Fórmula y reparto:
+
+```text
+totalCentavos = max(viaje.base, viaje.base
+                    + round(viaje.porKm * km)
+                    + round(viaje.porMinuto * min))
+
+reparto(n): floor(total / n) para cada pasajero y el residuo al último
+```
+
+Invariantes:
+
+- La cotización exige parámetros vigentes y `ServicioMapas`; si falta cualquiera de los dos,
+  responde `503 TARIFA_NO_DISPONIBLE`.
+- Una cotización vencida no se borra: se marca `expirada` al leerla. No promete el precio de un
+  viaje futuro.
+- `calcularTarifaFinal` usa el recorrido real (`viaje.recorrido`), reparte en centavos y no
+  persiste un cobro. `estimarViajeCompartido` devuelve una estimación por pasajero redondeada al
+  centavo; la tarifa final es la que garantiza que la suma sea exactamente el total.
+- M6 decide si corresponde un cargo de cancelación (ADR 8) y M7 sólo calcula el importe con la
+  versión vigente y el tope. El campo `origen` vale `tarifas` en los importes de M7; no implica
+  que se haya cobrado.
+- M7 usa el puerto `ServicioMapas` directamente y no el servicio de ubicación de M4, para no
+  agregar el ciclo M3 → M6 → M7 → M4 → M3 (ADR 11, decisión 6).
+
 ## Estados
 
 ### Usuario
@@ -501,7 +590,7 @@ esquema `conductores` y M4 del esquema `ubicacion`. Ningún módulo debe consult
 otro directamente. Los módulos validan identidad y rol mediante el JWT y, cuando necesiten datos
 de perfil, deben solicitarlos por un puerto o API del módulo correspondiente.
 
-M5 es dueño del esquema `despacho` y M6 del esquema `viajes`.
+M5 es dueño del esquema `despacho`, M6 del esquema `viajes` y M7 del esquema `tarifas`.
 
 M2 compone el perfil de cliente con los datos de identidad mediante el puerto `ServicioIdentidad` y
 usa el puerto `ServicioViajes` para historial y calificaciones. M3 también consume
@@ -511,9 +600,11 @@ geocodificación. M5 reclama conductores a M3 (`reservar`, `ocupar`, `liberarRes
 candidatos a M4. M6 lee la asignación de M5 (`obtenerAsignacion`), le pide reabrir la solicitud
 (`reabrirSolicitud`), libera al conductor en M3, obtiene de M3 la capacidad del vehículo
 (`obtenerCapacidadVehiculo`), calcula compatibilidad con `ServicioMapas` y consulta el importe
-del cargo o de la tarifa compartida al puerto `ServicioTarifas`. No hay claves foráneas ni joins
-entre esquemas. La cola administrativa de conductores también compone M3 con M1 por el puerto
-`ServicioIdentidad` (`obtenerUsuarios` en lote) y nunca consulta el esquema `identidad`.
+del cargo o de la tarifa compartida al puerto `ServicioTarifas`, que implementa M7. M7 usa el
+puerto `ServicioMapas` directamente para no sumar la arista M7 → M4 al ciclo de composición.
+No hay claves foráneas ni joins entre esquemas. La cola administrativa de conductores también
+compone M3 con M1 por el puerto `ServicioIdentidad` (`obtenerUsuarios` en lote) y nunca consulta
+el esquema `identidad`.
 
 M6 es quien implementa `ServicioViajes`, de modo que M2 y M3 dependen de M6 y M6 depende de
 M3: es un ciclo real, que se rompe con una referencia diferida en el punto de composición y no
@@ -539,7 +630,9 @@ cancelar. La cancelación del conductor antes del inicio devuelve la solicitud a
 
 ## Próximos módulos
 
-M7 (tarifas), M8 (notificaciones) y M9 (reservas) se agregarán a este documento en sus
-respectivas fases, junto con sus invariantes y diagramas. La variante C ya está implementada en
-M6: capacidad congelada, acompañantes, compatibilidad de ruta, precio simulado por
-`ServicioTarifas` y participantes compartidos en el historial y las calificaciones.
+M8 (notificaciones) y M9 (reservas) se agregarán a este documento en sus respectivas fases,
+junto con sus invariantes y diagramas. M7 ya está implementado en su corte de parámetros y
+cotizaciones (ADR 11); los medios de pago, las órdenes, los reintegros y las liquidaciones se
+documentarán al implementarse. La variante C ya está implementada en M6: capacidad congelada,
+acompañantes, compatibilidad de ruta, precio calculado por M7 a través de `ServicioTarifas` y
+participantes compartidos en el historial y las calificaciones.

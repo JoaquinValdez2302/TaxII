@@ -44,7 +44,7 @@ const esquemaEntorno = z
     VIAJES_INTENTOS_CODIGO_MAXIMOS: z.coerce.number().int().min(1).max(20).default(5),
     VIAJES_COMPARTIDO_DESVIO_MAXIMO_M: z.coerce.number().positive().default(2_000),
     VIAJES_COMPARTIDO_DEMORA_MAXIMA_S: z.coerce.number().positive().default(600),
-    TARIFAS_ADAPTADOR: z.enum(['simulado']).default('simulado'),
+    TARIFAS_COTIZACION_TTL_MS: z.coerce.number().int().positive().default(600_000),
     TARIFAS_CARGO_CANCELACION_BASE: z.coerce.number().nonnegative().default(500),
     TARIFAS_CARGO_CANCELACION_POR_KM: z.coerce.number().nonnegative().default(50),
     TARIFAS_CARGO_CANCELACION_MAXIMO: z.coerce.number().positive().default(3_000),

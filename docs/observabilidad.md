@@ -188,8 +188,9 @@ OTEL_HABILITADO=true npm run dev:memoria
 - `taxii.jobs.runs`
 - `taxii.jobs.duration`
 
-Los cargos de cancelación se calculan con `TARIFAS_ADAPTADOR=simulado`; los paneles deben
-etiquetarlos como simulados y no como cobros reales.
+Los cargos de cancelación los calcula M7 con parámetros persistidos y `origen: 'tarifas'`. El
+cobro real sigue pendiente: los paneles no deben presentarlos como pagos ni como operaciones
+financieras confirmadas. La etiqueta `simulado` de las métricas de cancelación queda en `false`.
 
 No usar IDs, emails, coordenadas, direcciones ni claves de idempotencia como etiquetas de
 métricas.

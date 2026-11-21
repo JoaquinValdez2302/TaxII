@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { validarEntorno } from '../../src/config/entorno.js';
 import { crearAplicacion, crearRepositoriosMemoria } from '../../src/composicion.js';
+import { parametrosTarifaDesdeEntorno } from '../../src/infra/tarifas/parametrosDeEntorno.js';
 import { crearHasherBcrypt } from '../../src/infra/seguridad/hasherBcrypt.js';
 import { crearNotificadorMemoria } from '../../src/infra/memoria/notificadorMemoria.js';
 import { Usuario } from '../../src/dominio/identidad/Usuario.js';
@@ -31,7 +32,9 @@ export async function crearAppDePrueba(overrides = {}, dependenciasExtra = {}) {
     ...overrides,
   });
 
-  const repositorios = crearRepositoriosMemoria();
+  const repositorios = crearRepositoriosMemoria({
+    parametrosTarifa: parametrosTarifaDesdeEntorno(entorno),
+  });
   const hasher = crearHasherBcrypt(4);
   const notificador = crearNotificadorMemoria();
 

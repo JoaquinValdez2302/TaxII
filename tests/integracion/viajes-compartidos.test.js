@@ -35,7 +35,7 @@ test('VC: cotiza, incorpora y lista acompañantes; historial y viaje activo los 
     assert.equal(cotizacion.cuerpo.cotizacion.cantidadPasajeros, 2);
     assert.equal(cotizacion.cuerpo.cotizacion.lugaresDisponibles, 2);
     assert.equal(cotizacion.cuerpo.cotizacion.reglaReparto, 'partes_iguales');
-    assert.equal(cotizacion.cuerpo.cotizacion.origen, 'tarifas-simulado');
+    assert.equal(cotizacion.cuerpo.cotizacion.origen, 'tarifas');
     assert.ok(cotizacion.cuerpo.cotizacion.importe > 0);
 
     const clave = `vc-${randomUUID()}`;

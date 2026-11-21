@@ -77,7 +77,7 @@ async function incorporarAcompanante(repositorio, { viajeId, clienteUsuarioId, c
     precio: {
       importe: 100,
       moneda: 'ARS',
-      origen: 'tarifas-simulado',
+      origen: 'tarifas',
       reglaReparto: 'partes_iguales',
       detalle: {},
     },

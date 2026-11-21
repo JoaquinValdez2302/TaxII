@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { crearCasosViajes } from '../../../src/dominio/viajes/servicio.js';
 import { crearRepositorioViajesMemoria } from '../../../src/infra/memoria/viajes/repositorioViajesMemoria.js';
+import { crearRepositorioTarifasMemoria } from '../../../src/infra/memoria/tarifas/repositorioTarifasMemoria.js';
 import { crearBusEventosMemoria } from '../../../src/infra/viajes/busEventosMemoria.js';
-import { crearServicioTarifasSimulado } from '../../../src/infra/tarifas/servicioTarifasSimulado.js';
+import { crearServicioTarifas } from '../../../src/dominio/tarifas/servicio.js';
 import { TRANSICIONES } from '../../../src/dominio/viajes/modelos.js';
 
 const ORIGEN = { latitud: -34.6037, longitud: -58.3816, direccion: 'Origen' };
@@ -81,11 +82,19 @@ function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5, sinMa
     },
   };
 
+  // M7 real: M6 sólo usa los dos métodos del puerto. Para el cargo no hacen falta mapas.
+  const servicioTarifas = crearServicioTarifas({
+    repositorio: crearRepositorioTarifasMemoria(),
+    servicioMapas,
+    reloj,
+    cotizacionTtlMs: 600_000,
+  });
+
   const casos = crearCasosViajes({
     repositorio,
     servicioDespacho,
     servicioConductores,
-    servicioTarifas: crearServicioTarifasSimulado(),
+    servicioTarifas,
     servicioMapas,
     busEventos,
     reloj,
@@ -477,7 +486,7 @@ test('RF-6.6: fuera de la ventana de gracia se registra el cargo y su origen', a
   assert.equal(cancelado.cargoCancelacion.aplica, true);
   assert.ok(cancelado.cargoCancelacion.importe > 0);
   assert.equal(cancelado.cargoCancelacion.moneda, 'ARS');
-  assert.equal(cancelado.cargoCancelacion.origen, 'tarifas-simulado');
+  assert.equal(cancelado.cargoCancelacion.origen, 'tarifas');
 });
 
 test('RF-6.6: una gracia de cero significa sin gracia, no una ventana de un instante', async () => {
