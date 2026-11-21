@@ -509,6 +509,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/conductores/me/viajes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listar el historial de viajes del chofer autenticado
+         * @description El chofer sólo ve sus propios viajes (`conductorUsuarioId` = actor autenticado). El
+         *     orden es `creadoEn DESC` con `id DESC` como desempate estable; el cursor es un
+         *     desplazamiento en texto (`0`, `20`, `40`...). Cada ítem reutiliza la vista de viaje
+         *     compartida con `GET /clientes/me/viajes` y no incluye datos personales del pasajero,
+         *     hashes ni códigos de inicio. La respuesta no incluye `total` y, por ser una lectura
+         *     sin efectos externos, no exige `Idempotency-Key`.
+         */
+        get: operations["listarHistorialViajesConductor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/conductores/me/calificaciones": {
         parameters: {
             query?: never;
@@ -625,6 +650,179 @@ export interface paths {
         };
         /** Perfil del propio conductor o de operador autorizado */
         get: operations["obtenerPerfilConductor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/conductores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cola de habilitación de conductores
+         * @description Sólo rol `administrador`. Devuelve los perfiles de conductor ordenados por
+         *     `creadoEn ASC` (desempate por `id`) para atender primero a quienes esperan revisión.
+         *     `nombre`, `email` y `estadoUsuario` se piden a M1 por el puerto `ServicioIdentidad`;
+         *     no hay JOIN entre `identidad.usuarios` y `conductores.*`. `licenciaVigente` exige una
+         *     licencia del conductor con vencimiento mayor o igual a hoy (UTC). `vehiculos` y
+         *     `vehiculosPendientes` cuentan los vehículos del perfil. `total` cuenta todos los que
+         *     cumplen los filtros, no sólo la página. La paginación usa un cursor de texto que
+         *     representa un desplazamiento; un cursor mal formado responde `CURSOR_INVALIDO`.
+         *     Endpoint de sólo lectura: no crea recursos y no usa `Idempotency-Key`.
+         */
+        get: operations["listarConductoresAdministracion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/vehiculos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cola de habilitación de vehículos
+         * @description Sólo rol `administrador`. Devuelve los vehículos ordenados por `creadoEn ASC`
+         *     (desempate por `id`) para atender primero la revisión. `conductorNombre` se pide a
+         *     M1 por el puerto `ServicioIdentidad`; no hay JOIN entre `identidad.usuarios` y
+         *     `conductores.*`. `licenciaVigente`, `seguroVigente` y `cedulaVigente` se calculan
+         *     con los documentos de M3 y la regla de fecha `venceEn >= hoy` (UTC);
+         *     `documentacionCompleta` es la conjunción de las tres. `total` cuenta todos los
+         *     vehículos que cumplen los filtros, no sólo la página. La paginación usa un cursor
+         *     de texto que representa un desplazamiento; un cursor mal formado responde
+         *     `CURSOR_INVALIDO`. Endpoint de sólo lectura: no crea recursos y no usa
+         *     `Idempotency-Key`.
+         */
+        get: operations["listarVehiculosAdministracion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/usuarios": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listado administrativo de cuentas
+         * @description Sólo rol `administrador`. Devuelve las cuentas ordenadas por `creadoEn DESC` con
+         *     `id DESC` como desempate estable. Los filtros `rol`, `estado` y `buscar` son
+         *     opcionales; `buscar` compara email o nombre sin distinguir mayúsculas y trata
+         *     `%`, `_` y `\` como literales (SQL parametrizado con `ILIKE ... ESCAPE '\'`), por
+         *     lo que buscar `%` no devuelve todas las cuentas. Un `buscar` vacío o sólo con
+         *     espacios no filtra. `total` cuenta todas las cuentas que cumplen los filtros, no
+         *     sólo la página; un cursor más allá del final sigue informando el total real. La
+         *     paginación usa un cursor de texto que representa un desplazamiento; un cursor mal
+         *     formado responde `CURSOR_INVALIDO` y un límite fuera de 1..100, `LIMITE_INVALIDO`.
+         *     La respuesta no incluye `hashContrasena`, sesiones ni tokens. Endpoint de sólo
+         *     lectura: no crea recursos y no usa `Idempotency-Key`.
+         */
+        get: operations["listarUsuariosAdministracion"];
+        put?: never;
+        /**
+         * Alta administrativa de una cuenta
+         * @description Sólo rol `administrador`. Es la única vía por HTTP para crear cuentas con rol
+         *     `operador` o `administrador`: el registro público de `POST /auth/registro` admite
+         *     únicamente `pasajero` y `chofer`, porque dejarlo elegir el rol convertiría el alta en
+         *     una escalada de privilegios.
+         *
+         *     La cuenta nace en estado `activo` y con la contraseña hasheada; la respuesta usa la
+         *     vista pública del usuario y nunca incluye `hashContrasena`. El email se normaliza
+         *     igual que en el registro, así que un alta con el mismo email en otra combinación de
+         *     mayúsculas responde `EMAIL_YA_REGISTRADO`.
+         *
+         *     Crea un recurso, por lo que acepta `Idempotency-Key`: un reintento con la misma clave
+         *     y el mismo cuerpo devuelve la respuesta guardada en vez de crear una segunda cuenta.
+         *
+         *     El primer administrador de una base recién migrada no puede salir de acá, porque esta
+         *     operación exige un administrador autenticado. Para ese arranque en frío está el
+         *     comando `npm run crear-usuario`, que escribe por el mismo puerto sin exponer nada por
+         *     HTTP.
+         */
+        post: operations["altaDeUsuario"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operador/viajes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Panel de operación de viajes
+         * @description Sólo roles `operador` y `administrador`. Devuelve los viajes del esquema `viajes`
+         *     ordenados por `creadoEn DESC`, con `id DESC` como desempate estable. Por defecto
+         *     `estado=activo` (`asignado`, `arribado`, `en_curso`); `finalizado` y `cancelado`
+         *     filtran un único estado y `todos` no filtra por estado.
+         *
+         *     Cada ítem es la vista pública del viaje (`Viaje.aPublico()`), la misma que devuelve
+         *     `GET /viajes/{viajeId}`: el hash del código de inicio nunca aparece y no se incluyen
+         *     emails, teléfonos ni nombres de las partes. `clienteUsuarioId` filtra por el pasajero
+         *     principal o por un acompañante de `viajes.pasajeros`. `total` cuenta todos los viajes
+         *     que cumplen los filtros, no sólo la página. La paginación usa un cursor de texto que
+         *     representa un desplazamiento; un cursor mal formado responde `CURSOR_INVALIDO`.
+         *     Endpoint de sólo lectura: no crea recursos y no usa `Idempotency-Key`.
+         */
+        get: operations["listarViajesOperacion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operador/solicitudes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cola de operación de solicitudes
+         * @description Sólo roles `operador` y `administrador`. Devuelve las solicitudes del esquema
+         *     `despacho` ordenadas por `creadoEn ASC` con `id ASC` como desempate estable, para
+         *     atender primero las búsquedas más antiguas. Por defecto `estado=buscando`;
+         *     `activas` agrupa `buscando` y `asignada`; `todas` no filtra por estado e incluye
+         *     `completada`. `completada` no es un valor de filtro.
+         *
+         *     Cada ítem es la vista pública de la solicitud (`SolicitudDespacho.aPublico()`) más
+         *     `ofertasEmitidas` (todas las ofertas) y `ofertasVigentes` (las que siguen `ofrecida`
+         *     con `venceEn` posterior a `ahora`, sin esperar a la tarea de vencimientos). No se
+         *     expone la lista de ofertas ni emails, teléfonos o nombres del pasajero.
+         *     `clienteUsuarioId` filtra por el pasajero principal de la solicitud. `total` cuenta
+         *     todas las solicitudes que cumplen los filtros, no sólo la página; un cursor más
+         *     allá del final sigue informando el total real. La paginación usa un cursor de texto
+         *     que representa un desplazamiento; un cursor mal formado responde `CURSOR_INVALIDO`
+         *     y un límite fuera de 1..100, `LIMITE_INVALIDO`. Endpoint de sólo lectura: no crea
+         *     recursos y no usa `Idempotency-Key`.
+         */
+        get: operations["listarSolicitudesOperacion"];
         put?: never;
         post?: never;
         delete?: never;
@@ -922,7 +1120,7 @@ export interface paths {
         };
         /**
          * Consultar el estado de una solicitud
-         * @description RF-5.8. El estado `sin_conductores` indica que la ventana de búsqueda se agotó.
+         * @description RF-5.8. El estado `sin_conductores` indica que la ventana de búsqueda se agotó. `completada` indica que el viaje terminó y `cancelada` que se canceló; ambas son terminales y las fija M6 al cerrar el viaje.
          */
         get: operations["obtenerSolicitudViaje"];
         put?: never;
@@ -1088,7 +1286,7 @@ export interface paths {
         put?: never;
         /**
          * Finalizar el viaje registrando el recorrido
-         * @description RF-6.5. Sólo el conductor asignado, y sólo desde el estado `en_curso`.
+         * @description RF-6.5. Sólo el conductor asignado, y sólo desde el estado `en_curso`. Cierra la solicitud de M5 como `completada`.
          */
         post: operations["finalizarViaje"];
         delete?: never;
@@ -1108,7 +1306,7 @@ export interface paths {
         put?: never;
         /**
          * Cancelación del pasajero
-         * @description RF-6.6. Admitida en `asignado` y `arribado`, nunca con el viaje en curso. Corresponde cargo si el conductor ya arribó o si pasó la ventana de gracia configurada.
+         * @description RF-6.6. Admitida en `asignado` y `arribado`, nunca con el viaje en curso. Corresponde cargo si el conductor ya arribó o si pasó la ventana de gracia configurada. Cierra la solicitud de M5 como `cancelada`.
          */
         post: operations["cancelarViajePorCliente"];
         delete?: never;
@@ -1148,7 +1346,7 @@ export interface paths {
         put?: never;
         /**
          * Cancelación de operación
-         * @description RF-6.6. Es la única cancelación admitida con el viaje en curso. No genera cargo al pasajero y no devuelve la solicitud al despacho si el viaje ya había comenzado.
+         * @description RF-6.6. Es la única cancelación admitida con el viaje en curso. No genera cargo al pasajero. Cierra la solicitud de M5 como `cancelada`; no la reabre.
          */
         post: operations["cancelarViajePorOperador"];
         delete?: never;
@@ -1214,6 +1412,481 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tarifas/cotizaciones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cotizar un viaje y persistir la estimación
+         * @description RF-7.1. Sólo rol `pasajero`. Estima distancia y duración con `ServicioMapas` y aplica
+         *     la versión vigente de `tarifas.parametros`:
+         *     `total = max(base, base + round(porKm * km) + round(porMinuto * min))`.
+         *     El dueño de la cotización se toma del actor autenticado, nunca de un identificador del
+         *     cuerpo. Acepta `Idempotency-Key` con alcance por pasajero: reintentar con la misma
+         *     clave y el mismo cuerpo devuelve la cotización original con
+         *     `idempotent-replayed: true` y no crea otra. Una clave reutilizada con otro cuerpo
+         *     responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`.
+         *
+         *     **No captura ningún pago**: no hay orden, autorización, captura, reintegro ni
+         *     liquidación asociada. La cotización es una estimación persistida con vencimiento.
+         */
+        post: operations["cotizarViaje"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tarifas/cotizaciones/{cotizacionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultar una cotización propia
+         * @description Sólo rol `pasajero` y sólo el dueño de la cotización. Una cotización de otro usuario
+         *     responde `403 COTIZACION_AJENA`; una inexistente, `404 COTIZACION_NO_ENCONTRADA`.
+         *     `expirada` se calcula con el reloj del servidor; una cotización vencida se sigue
+         *     devolviendo, no se borra. La respuesta no incluye `usuarioId` ni identificadores
+         *     internos de los parámetros. Es una lectura y no usa `Idempotency-Key`.
+         */
+        get: operations["obtenerCotizacionTarifa"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tarifas/me/metodos-pago": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listar los medios de pago activos del pasajero
+         * @description RF-7.2. Sólo rol `pasajero`. Devuelve únicamente los métodos con `estado: activo`,
+         *     ordenados por `creadoEn DESC, id DESC`. La respuesta nunca incluye el token, el PAN,
+         *     el CVV ni `usuarioId`: sólo marca, `ultimos4` y metadatos. Es una lectura y no usa
+         *     `Idempotency-Key`.
+         */
+        get: operations["listarMetodosPago"];
+        put?: never;
+        /**
+         * Registrar un medio de pago simulado
+         * @description RF-7.2. Sólo rol `pasajero`. El token es opaco y se canjea en un tokenizador local
+         *     simulado por una referencia no sensible, la marca y los últimos cuatro dígitos. El
+         *     token original no se persiste, no se registra en logs y no aparece en la respuesta.
+         *
+         *     El primer método activo del pasajero queda `predeterminado: true`; los siguientes,
+         *     `false`. El tope es de 10 métodos activos por pasajero. Acepta `Idempotency-Key` con
+         *     alcance por pasajero: un reintento idéntico devuelve el mismo método con
+         *     `idempotent-replayed: true` y no crea otro. Una clave reutilizada con otro cuerpo
+         *     responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`.
+         *
+         *     **No captura ningún pago**: no crea una orden, autorización, captura ni movimiento.
+         */
+        post: operations["registrarMetodoPago"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tarifas/me/metodos-pago/{metodoId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Eliminar lógicamente un medio de pago
+         * @description Sólo el dueño y sólo rol `pasajero`. El borrado es lógico: la fila queda con
+         *     `estado: eliminado` y sin ser predeterminada, de modo que una orden futura pueda
+         *     conservar la referencia por identificador. La operación no se puede reintentar con
+         *     éxito: un método ya eliminado o inexistente responde `404 METODO_PAGO_NO_ENCONTRADO`;
+         *     uno de otro usuario, `403 METODO_PAGO_AJENO`. No usa `Idempotency-Key`.
+         */
+        delete: operations["eliminarMetodoPago"];
+        options?: never;
+        head?: never;
+        /**
+         * Cambiar el alias o el predeterminado de un medio de pago
+         * @description Sólo el dueño del método y sólo rol `pasajero`. Exige al menos `alias` o
+         *     `predeterminado`. Marcar uno como predeterminado desmarca el anterior en la misma
+         *     transacción: nunca hay dos predeterminados activos. Enviar `predeterminado: false`
+         *     sobre el predeterminado actual es válido y deja al pasajero sin ninguno.
+         *
+         *     Es idempotente por el estado del recurso y no usa `Idempotency-Key`. Un método de otro
+         *     usuario responde `403 METODO_PAGO_AJENO`; uno inexistente o eliminado,
+         *     `404 METODO_PAGO_NO_ENCONTRADO`. No se acepta PAN, CVV, token ni `usuarioId`.
+         */
+        patch: operations["actualizarMetodoPago"];
+        trace?: never;
+    };
+    "/tarifas/viajes/{viajeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultar las órdenes y la tarifa de un viaje
+         * @description RF-7.3 (parcial). Roles `pasajero`, `chofer`, `operador` y `administrador`. Devuelve
+         *     las órdenes de cobro del viaje y un resumen `tarifa` derivado de ellas:
+         *     `importe` es la suma de las partes con dos decimales, `versionParametros` sale del
+         *     detalle interno de la primera orden y `cantidadPasajeros` es la cantidad de pagadores.
+         *
+         *     Pueden leerla el pagador, el conductor del viaje y el personal de operación. Otro
+         *     usuario recibe `403 ORDEN_AJENA`, y un viaje sin órdenes `404 ORDEN_NO_ENCONTRADA`
+         *     (salvo el personal, que recibe `ordenes: []` sin la clave `tarifa`). Es una lectura y
+         *     no usa `Idempotency-Key`. No expone `detalle`, tokens, PAN ni CVV.
+         */
+        get: operations["obtenerTarifaDeViaje"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tarifas/me/pagos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultar el historial de pagos del pasajero
+         * @description RF-7.7 (parcial). Sólo rol `pasajero`, y siempre el historial propio: el actor se toma
+         *     del token. Devuelve las órdenes del pasajero en orden `creadoEn DESC, id DESC`, con
+         *     paginación por cursor-desplazamiento: `limite` va de 1 a 100 (20 por omisión) y
+         *     `cursor` es el desplazamiento devuelto como `siguienteCursor`. `total` cuenta todas
+         *     las órdenes, no sólo la página.
+         *
+         *     Los reintegros y la liquidación al conductor no forman parte de este contrato. Es una
+         *     lectura y no usa `Idempotency-Key`.
+         */
+        get: operations["listarPagosPasajero"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tarifas/me/liquidaciones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultar las liquidaciones propias del conductor
+         * @description RF-7.8. Sólo rol `chofer`, y siempre las liquidaciones propias: el conductor se toma
+         *     del token, nunca de la query. Orden `desde DESC, creadoEn DESC, id DESC` con paginación
+         *     por cursor-desplazamiento: `limite` va de 1 a 100 (20 por omisión) y `cursor` es el
+         *     desplazamiento devuelto como `siguienteCursor`. `total` cuenta todas las liquidaciones
+         *     del conductor, no sólo la página.
+         *
+         *     No publica `detalle`, el acumulado interno de reintegros, tokens, PAN ni datos
+         *     bancarios. Es una lectura y no usa `Idempotency-Key`.
+         */
+        get: operations["listarLiquidacionesConductor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tarifas/liquidaciones/{liquidacionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultar una liquidación y sus líneas
+         * @description RF-7.8. Roles `chofer`, `operador` y `administrador`. El conductor dueño y el personal
+         *     de operación pueden leerla; otro conductor recibe `403 LIQUIDACION_AJENA` y una
+         *     liquidación inexistente `404 LIQUIDACION_NO_ENCONTRADA`. El pasajero no accede a la
+         *     ruta (`403 ROL_INSUFICIENTE`).
+         *
+         *     Las líneas se publican en `ordenes`; no exponen el acumulado interno de reintegros,
+         *     `detalle`, tokens, PAN, CVV ni datos bancarios. Es una lectura y no usa
+         *     `Idempotency-Key`.
+         */
+        get: operations["obtenerLiquidacionTarifas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tarifas/ordenes/{ordenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultar una orden de cobro y su historial
+         * @description Roles `pasajero`, `chofer`, `operador` y `administrador`. La pueden leer el pagador, el
+         *     conductor del viaje y el personal de operación; otro usuario recibe
+         *     `403 ORDEN_AJENA` y una orden inexistente `404 ORDEN_NO_ENCONTRADA`. Las operaciones se
+         *     publican sin `datos` ni `actorUsuarioId`: la referencia es el identificador
+         *     determinista de la pasarela simulada, nunca un token. Es una lectura y no usa
+         *     `Idempotency-Key`.
+         */
+        get: operations["obtenerOrdenCobro"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tarifas/me/ordenes/{ordenId}/pago": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pagar o reintentar el cobro de una orden pendiente
+         * @description RF-7.3 y RF-7.6. Sólo el pagador de la orden y sólo rol `pasajero`. El cuerpo es
+         *     opcional: si se omite `metodoPagoId` se usa el método predeterminado activo del
+         *     pasajero y, si no existe, responde `409 SIN_METODO_PAGO`. El método indicado debe ser
+         *     del propio actor (`403 METODO_PAGO_AJENO`). Una orden ajena responde
+         *     `403 ORDEN_AJENA`; una inexistente, `404 ORDEN_NO_ENCONTRADA`.
+         *
+         *     La captura es **simulada** y determinista por orden. Un rechazo responde
+         *     `402 PAGO_RECHAZADO` y deja la orden `pendiente` con `motivoEstado: PAGO_RECHAZADO`
+         *     para reintentar con otro método; una autorización sin captura responde
+         *     `502 PAGO_NO_CAPTURADO` y deja la orden `autorizada`. Una orden ya capturada se
+         *     devuelve sin cambios, así que repetir el cobro no duplica el movimiento.
+         *
+         *     Acepta `Idempotency-Key` con alcance por pasajero y orden: un reintento idéntico
+         *     devuelve la respuesta guardada con `idempotent-replayed: true` y no captura dos veces.
+         *     Un error no consume la clave: el pago puede reintentarse. No se acepta `usuarioId`,
+         *     PAN, CVV ni token.
+         */
+        post: operations["pagarOrdenCobro"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tarifas/parametros": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultar la versión vigente de los parámetros tarifarios
+         * @description Sólo rol `administrador`. Devuelve la versión activa (`vigenteHasta: null`). Si no hay
+         *     ninguna versión vigente, responde `503 TARIFA_NO_DISPONIBLE`. Es una lectura y no usa
+         *     `Idempotency-Key`.
+         */
+        get: operations["obtenerParametrosTarifarios"];
+        /**
+         * Reemplazar los parámetros tarifarios
+         * @description Sólo rol `administrador`. En una única transacción cierra la versión vigente y
+         *     inserta la siguiente con `version + 1`; el índice único parcial impide que existan
+         *     dos versiones activas. Los importes de entrada están en unidades monetarias con dos
+         *     decimales y se persisten en centavos enteros.
+         *
+         *     Acepta `Idempotency-Key` con alcance por administrador: un reintento idéntico
+         *     devuelve la respuesta guardada con `idempotent-replayed: true` y no crea una segunda
+         *     versión.
+         *
+         *     **No captura ningún pago.**
+         */
+        put: operations["reemplazarParametrosTarifarios"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tarifas/ordenes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultar el historial financiero administrativo de órdenes
+         * @description RF-7.7 (parcial). Roles `operador` y `administrador`. Lista **todas** las órdenes de
+         *     `tarifas.ordenes`, incluidas las de tipo `viaje` y `cancelacion`, con filtros
+         *     opcionales. El orden es `creadoEn DESC, id DESC` con paginación por
+         *     cursor-desplazamiento y `total` cuenta todas las coincidencias, no sólo la página.
+         *
+         *     `desde` y `hasta` son días ISO (`AAAA-MM-DD`) y la ventana es inclusiva en UTC:
+         *     `desde` compara contra el inicio del día y `hasta` contra el inicio del día siguiente.
+         *     Es una lectura y no usa `Idempotency-Key`. No publica `detalle`, tokens, PAN, CVV ni
+         *     `actorUsuarioId`. Las liquidaciones al conductor (RF-7.8) no forman parte de este
+         *     historial de órdenes: se consultan en `/admin/tarifas/liquidaciones`.
+         */
+        get: operations["listarOrdenesAdministracionTarifas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tarifas/ordenes/{ordenId}/reintegros": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reintegrar total o parcialmente una orden capturada
+         * @description RF-7.5. Roles `operador` y `administrador`. Registra un reintegro total o parcial de
+         *     una orden en estado `capturada` o `reintegrada_parcial`. El importe debe ser positivo
+         *     y no superar el saldo reintegrable (`importe - reintegrado`); un exceso responde
+         *     `409 REINTEGRO_INVALIDO` y un estado no reintegrable, `409 ORDEN_NO_REINTEGRABLE`.
+         *     Un reintegro parcial deja la orden `reintegrada_parcial`; el que agota el saldo,
+         *     `reintegrada_total`.
+         *
+         *     La referencia `sim-ref-<uuid>` la genera el dominio y la operación `reintegro` queda
+         *     en el historial inmutable. **No hay pasarela real ni devolución de dinero.**
+         *
+         *     Acepta `Idempotency-Key` con alcance `tarifas.reintegro:{actorId}:{ordenId}`: un
+         *     reintento idéntico con el mismo cuerpo devuelve la respuesta guardada con
+         *     `idempotent-replayed: true` y no registra un segundo reintegro; un cuerpo distinto con
+         *     la misma clave responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`. Un error libera la clave
+         *     para permitir el reintento. No se aceptan `actorUsuarioId`, `ordenId` ni otros
+         *     identificadores en el cuerpo.
+         */
+        post: operations["reintegrarOrdenCobro"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tarifas/liquidaciones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultar el historial administrativo de liquidaciones
+         * @description RF-7.8. Roles `operador` y `administrador`. Lista **todas** las liquidaciones al
+         *     conductor, con filtros opcionales por conductor, estado y días de alta inclusivos en
+         *     UTC (`desde` compara contra el inicio del día y `hasta` contra el inicio del día
+         *     siguiente). Orden `desde DESC, creadoEn DESC, id DESC` con paginación por
+         *     cursor-desplazamiento y `total` de todas las coincidencias, no sólo la página.
+         *
+         *     Las liquidaciones no forman parte de `GET /admin/tarifas/ordenes`: tienen su propio
+         *     historial. Es una lectura y no usa `Idempotency-Key`. No publica `detalle`,
+         *     `reintegradoCentavos`, tokens, PAN, CVV ni `actorUsuarioId`.
+         */
+        get: operations["listarLiquidacionesAdministracionTarifas"];
+        put?: never;
+        /**
+         * Crear la liquidación de un conductor para un período
+         * @description RF-7.8. Roles `operador` y `administrador`. Liquida las órdenes `tipo: viaje` del
+         *     conductor en estado `capturada` o `reintegrada_parcial`, con `capturadoEn` dentro del
+         *     período inclusivo en UTC, que todavía no pertenecen a otra liquidación. Por línea:
+         *     `bruto = importe - reintegrado`, el neto se reduce en la parte proporcional del
+         *     reintegro y la comisión es la diferencia exacta; se omiten las líneas con bruto cero.
+         *
+         *     Responde `201` cuando la liquidación se crea (`creada: true`) y `200` cuando la clave
+         *     de negocio `(conductor, desde, hasta)` ya existía (`creada: false`). Un período
+         *     existente **no se recalcula**: las órdenes capturadas después no se incorporan. Otro
+         *     período que se solape con uno del mismo conductor responde `409 PERIODO_SOLAPADO`;
+         *     sin órdenes liquidables, `409 SIN_ORDENES_LIQUIDABLES`; monedas distintas,
+         *     `409 MONEDA_INCONSISTENTE`; y si una orden cambió entre el cálculo y la escritura,
+         *     `409 LIQUIDACION_DESACTUALIZADA`.
+         *
+         *     Acepta `Idempotency-Key` con alcance `tarifas.liquidacion:{actorId}`: un reintento
+         *     idéntico devuelve la respuesta guardada con `idempotent-replayed: true` y no crea otra
+         *     liquidación; un cuerpo distinto con la misma clave responde
+         *     `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`. No se aceptan `creadoPor`, estado, importes ni
+         *     `liquidacionId` en el cuerpo: el actor sale del token.
+         */
+        post: operations["crearLiquidacionTarifas"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/tarifas/liquidaciones/{liquidacionId}/pago": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pagar una liquidación pendiente de forma simulada
+         * @description RF-7.8. Roles `operador` y `administrador`. Pasa la liquidación de `pendiente` a
+         *     `liquidada` y escribe `referencia = sim-liq-<liquidacionId>`, `liquidadaEn` y
+         *     `liquidadaPor`. **El pago es simulado**: no hay transferencia, cuenta bancaria ni
+         *     pasarela real.
+         *
+         *     Es idempotente por el estado del recurso: pagar una liquidación ya `liquidada`
+         *     devuelve la misma fila, sin reescribir la referencia ni la fecha originales. Una
+         *     liquidación inexistente responde `404 LIQUIDACION_NO_ENCONTRADA`. Acepta
+         *     `Idempotency-Key` con alcance
+         *     `tarifas.liquidacion-pago:{actorId}:{liquidacionId}`: un reintento idéntico devuelve la
+         *     respuesta guardada con `idempotent-replayed: true`. El cuerpo no lleva datos: la
+         *     liquidación sale de la URL y el actor del token.
+         */
+        post: operations["pagarLiquidacionTarifas"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1266,6 +1939,19 @@ export interface components {
             contrasena: string;
             /** @enum {string} */
             rol: "pasajero" | "chofer";
+        };
+        /**
+         * @description Cuerpo del alta administrativa. Idéntico a `Registro` salvo por `rol`, que acá admite
+         *     los cuatro roles. El registro público sigue limitado a `pasajero` y `chofer`.
+         */
+        AltaDeUsuario: {
+            /** Format: email */
+            email: string;
+            nombre: string;
+            /** @description Debe incluir mayúscula, minúscula y número. */
+            contrasena: string;
+            /** @enum {string} */
+            rol: "pasajero" | "chofer" | "operador" | "administrador";
         };
         Login: {
             email: string;
@@ -1409,6 +2095,38 @@ export interface components {
             viajes: components["schemas"]["ViajeResumen"][];
             siguienteCursor: string | null;
         };
+        /** @description Vista resumida de un viaje en el historial. Es la misma proyección que M6 comparte con `GET /clientes/me/viajes`: no incluye el hash ni el código de inicio, y del pasajero sólo expone su `usuarioId`, sin nombre, email ni teléfono. */
+        ViajeHistorial: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Identificador de usuario del pasajero principal.
+             */
+            usuarioId: string;
+            /**
+             * Format: uuid
+             * @description Identificador de usuario del conductor.
+             */
+            conductorId: string;
+            /** @enum {string} */
+            estado: "asignado" | "arribado" | "en_curso" | "finalizado" | "cancelado";
+            origen: components["schemas"]["PuntoDespacho"];
+            destino: components["schemas"]["PuntoDespacho"];
+            estimacion: components["schemas"]["EstimacionViaje"];
+            recorrido: components["schemas"]["RecorridoViaje"] | null;
+            capacidadPasajeros: number;
+            /** Format: date-time */
+            creadoEn: string;
+            /** Format: date-time */
+            finalizadoEn: string | null;
+        };
+        /** @description Página del historial del chofer. Ordena por `creadoEn DESC` con `id DESC` como desempate estable; el cursor es un desplazamiento en texto. La respuesta no incluye `total`: sólo la página y el siguiente desplazamiento. */
+        HistorialViajesConductor: {
+            viajes: components["schemas"]["ViajeHistorial"][];
+            /** @description Desplazamiento siguiente en texto, o null en la última página. */
+            siguienteCursor: string | null;
+        };
         PerfilConductorEntrada: {
             telefono?: string | null;
             biografia?: string | null;
@@ -1487,6 +2205,101 @@ export interface components {
         };
         ListaVehiculos: {
             vehiculos: components["schemas"]["VehiculoConductor"][];
+        };
+        ConductorAdministracion: {
+            /** Format: uuid */
+            usuarioId: string;
+            /** @description Proviene de M1 por el puerto ServicioIdentidad; no se consulta su esquema. */
+            nombre: string | null;
+            /** Format: email */
+            email: string | null;
+            telefono: string | null;
+            /** @description Proviene de M1. Nulo sólo ante un perfil huérfano inconsistente. */
+            estadoUsuario: components["schemas"]["EstadoUsuario"] | null;
+            /** @enum {string} */
+            estadoHabilitacion: "pendiente" | "observado" | "habilitado" | "suspendido" | "rechazado";
+            motivoHabilitacion: string | null;
+            /** @enum {string} */
+            estadoOperativo: "desconectado" | "no_disponible" | "disponible" | "reservado" | "ocupado";
+            /** @description Existe una licencia del conductor con venceEn mayor o igual a hoy (UTC). */
+            licenciaVigente: boolean;
+            /** @description Cantidad total de vehículos del conductor. */
+            vehiculos: number;
+            /** @description Cantidad de vehículos con estadoHabilitacion pendiente. */
+            vehiculosPendientes: number;
+            /** Format: date-time */
+            creadoEn: string;
+            /** Format: date-time */
+            actualizadoEn: string;
+        };
+        ListaConductoresAdministracion: {
+            conductores: components["schemas"]["ConductorAdministracion"][];
+            siguienteCursor: string | null;
+            /** @description Total de conductores que cumplen los filtros, no sólo la página. */
+            total: number;
+        };
+        VehiculoAdministracion: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Usuario conductor, resuelto dentro del esquema de M3.
+             */
+            conductorUsuarioId: string;
+            /** @description Proviene de M1 por el puerto ServicioIdentidad; no se consulta su esquema. */
+            conductorNombre: string | null;
+            /** @enum {string} */
+            tipo: "auto" | "moto";
+            patente: string;
+            marca: string;
+            modelo: string;
+            anio: number;
+            capacidadPasajeros: number;
+            accesible: boolean;
+            /** @enum {string} */
+            estadoHabilitacion: "pendiente" | "observado" | "habilitado" | "suspendido" | "rechazado";
+            motivoHabilitacion: string | null;
+            /** @description Existe una licencia del conductor con venceEn mayor o igual a hoy (UTC). */
+            licenciaVigente: boolean;
+            /** @description Existe un seguro del vehículo con venceEn mayor o igual a hoy (UTC). */
+            seguroVigente: boolean;
+            /** @description Existe una cédula del vehículo con venceEn mayor o igual a hoy (UTC). */
+            cedulaVigente: boolean;
+            /** @description Conjunción de licenciaVigente, seguroVigente y cedulaVigente. */
+            documentacionCompleta: boolean;
+            /** Format: date-time */
+            creadoEn: string;
+            /** Format: date-time */
+            actualizadoEn: string;
+        };
+        ListaVehiculosAdministracion: {
+            vehiculos: components["schemas"]["VehiculoAdministracion"][];
+            siguienteCursor: string | null;
+            /** @description Total de vehículos que cumplen los filtros, no sólo la página. */
+            total: number;
+        };
+        /**
+         * @description Vista de administración de una cuenta. No incluye `hashContrasena`, sesiones,
+         *     tokens ni otros campos internos.
+         */
+        UsuarioAdministracion: {
+            /** Format: uuid */
+            id: string;
+            /** Format: email */
+            email: string;
+            nombre: string;
+            rol: components["schemas"]["Rol"];
+            estado: components["schemas"]["EstadoUsuario"];
+            /** Format: date-time */
+            creadoEn: string;
+            /** Format: date-time */
+            actualizadoEn: string;
+        };
+        ListaUsuariosAdministracion: {
+            usuarios: components["schemas"]["UsuarioAdministracion"][];
+            siguienteCursor: string | null;
+            /** @description Total de cuentas que cumplen los filtros, no sólo la página. */
+            total: number;
         };
         DocumentoConductorEntrada: {
             referencia: string;
@@ -1699,7 +2512,7 @@ export interface components {
             plazas: number;
             accesible: boolean;
             /** @enum {string} */
-            estado: "buscando" | "asignada" | "cancelada" | "sin_conductores";
+            estado: "buscando" | "asignada" | "cancelada" | "sin_conductores" | "completada";
             /** Format: uuid */
             conductorUsuarioId?: string | null;
             /** Format: uuid */
@@ -1779,7 +2592,7 @@ export interface components {
             /** Format: uuid */
             solicitudId: string;
             /** @enum {string} */
-            tipo: "solicitud_creada" | "busqueda_iniciada" | "oferta_emitida" | "oferta_aceptada" | "oferta_rechazada" | "oferta_vencida" | "solicitud_asignada" | "solicitud_cancelada" | "busqueda_agotada";
+            tipo: "solicitud_creada" | "busqueda_iniciada" | "oferta_emitida" | "oferta_aceptada" | "oferta_rechazada" | "oferta_vencida" | "solicitud_asignada" | "solicitud_cancelada" | "busqueda_agotada" | "solicitud_reabierta" | "solicitud_completada";
             /** Format: uuid */
             actorUsuarioId?: string | null;
             datos?: {
@@ -1804,7 +2617,7 @@ export interface components {
             duracionSegundos: number;
             observaciones?: string | null;
         };
-        /** @description Decisión de M6 sobre el cargo (RF-6.6) e importe pedido al puerto de tarifas. Hasta que exista M7, `origen` vale `tarifas-simulado`: el importe no proviene de una pasarela real. */
+        /** @description Decisión de M6 sobre el cargo (RF-6.6) e importe calculado por M7 con la versión vigente de los parámetros. `origen` vale `tarifas`; el cobro real (pasarela, autorización, captura) todavía no está implementado. */
         CargoCancelacion: {
             aplica: boolean;
             /** @example El conductor ya había arribado al punto de retiro. */
@@ -1813,7 +2626,7 @@ export interface components {
             importe: number;
             /** @example ARS */
             moneda?: string | null;
-            /** @example tarifas-simulado */
+            /** @example tarifas */
             origen?: string | null;
         };
         /** @description El código de verificación nunca aparece acá, ni en claro ni hasheado. `codigoEmitido` indica si el pasajero ya lo emitió (RF-6.4). */
@@ -1856,13 +2669,39 @@ export interface components {
             /** Format: date-time */
             actualizadoEn?: string;
         };
-        /** @description Precio efectivo registrado para el acompañante. Mientras `origen` sea `tarifas-simulado`, el importe no proviene de una pasarela real (ADR 9, decisión 4). */
+        /** @description Página del panel de operación. Cada ítem es la misma vista pública que devuelve `GET /viajes/{viajeId}`: no se arma una segunda proyección ni se incluye el hash del código de inicio. */
+        ListaViajesOperacion: {
+            viajes: components["schemas"]["Viaje"][];
+            siguienteCursor: string | null;
+            /** @description Total de viajes que cumplen los filtros, no sólo la página. */
+            total: number;
+        };
+        SolicitudOperacion: components["schemas"]["SolicitudDespacho"] & {
+            /**
+             * @description Todas las ofertas emitidas para la solicitud.
+             * @example 3
+             */
+            ofertasEmitidas: number;
+            /**
+             * @description Ofertas que siguen `ofrecida` y con `venceEn` posterior al instante de la consulta; no depende de que la tarea de vencimientos ya haya corrido.
+             * @example 2
+             */
+            ofertasVigentes: number;
+        };
+        /** @description Página de la cola de operación de solicitudes, ordenada por `creadoEn ASC` con `id` como desempate estable. Cada ítem es la vista pública de M5 más los conteos de ofertas. */
+        ListaSolicitudesOperacion: {
+            solicitudes: components["schemas"]["SolicitudOperacion"][];
+            siguienteCursor: string | null;
+            /** @description Total de solicitudes que cumplen los filtros, no sólo la página. */
+            total: number;
+        };
+        /** @description Precio efectivo registrado para el acompañante, calculado por M7 (ADR 9, adenda M7 y ADR 11). `origen` vale `tarifas`; el cobro real todavía no está implementado. */
         PrecioPasajero: {
             /** @example 920.5 */
             importe: number;
             /** @example ARS */
             moneda: string;
-            /** @example tarifas-simulado */
+            /** @example tarifas */
             origen: string;
             /** @enum {string} */
             reglaReparto: "partes_iguales";
@@ -1904,7 +2743,7 @@ export interface components {
             importe: number;
             /** @example ARS */
             moneda: string;
-            /** @example tarifas-simulado */
+            /** @example tarifas */
             origen: string;
             /** @enum {string} */
             reglaReparto: "partes_iguales";
@@ -1997,6 +2836,467 @@ export interface components {
         ListaTransicionesViaje: {
             transiciones: components["schemas"]["TransicionViaje"][];
         };
+        /** @description Punto de origen o destino de una cotización. `direccion` es opcional y se devuelve normalizada; no se comparte con terceros. */
+        PuntoTarifa: {
+            /** @example -34.6037 */
+            latitud: number;
+            /** @example -58.3816 */
+            longitud: number;
+            /** @example Av. de Mayo 1370 */
+            direccion?: string | null;
+        };
+        CotizacionTarifaEntrada: {
+            origen: components["schemas"]["PuntoTarifa"];
+            destino: components["schemas"]["PuntoTarifa"];
+            /** @description Si se omite, la cotización se guarda sin tipo declarado. */
+            tipoVehiculo?: ("auto" | "moto") | null;
+            /**
+             * @description Una moto admite una sola plaza.
+             * @default 1
+             */
+            plazas: number;
+            /** @default false */
+            accesible: boolean;
+        };
+        /** @description Cálculo en unidades monetarias con dos decimales. Internamente M7 opera en centavos enteros; el mínimo es igual a `base` (ADR 11, decisión 2). */
+        DesgloseCotizacion: {
+            /** @example 800 */
+            base: number;
+            /**
+             * @description Tarifa unitaria por kilómetro de la versión aplicada.
+             * @example 300
+             */
+            porKm: number;
+            /**
+             * @description Tarifa unitaria por minuto de la versión aplicada.
+             * @example 50
+             */
+            porMinuto: number;
+            /** @example 450 */
+            porDistancia: number;
+            /** @example 250 */
+            porTiempo: number;
+            /** @example 1500 */
+            subtotal: number;
+            /** @example 800 */
+            minimo: number;
+            /** @example 1500 */
+            total: number;
+            /** @example 1.5 */
+            kilometros: number;
+            /** @example 5 */
+            minutos: number;
+            /** @example 1 */
+            versionParametros: number;
+        };
+        /** @description Estimación persistida en `tarifas.cotizaciones` con vencimiento. No es una reserva, no mueve dinero y no crea una orden de pago. `expiraEn` se calcula con `TARIFAS_COTIZACION_TTL_MS` (600 000 ms por omisión). */
+        CotizacionTarifa: {
+            /** Format: uuid */
+            id: string;
+            origen: components["schemas"]["PuntoTarifa"];
+            destino: components["schemas"]["PuntoTarifa"];
+            tipoVehiculo: ("auto" | "moto") | null;
+            plazas: number;
+            accesible: boolean;
+            /** @example 1500 */
+            distanciaMetros: number;
+            /** @example 300 */
+            duracionSegundos: number;
+            /** @example 1500 */
+            importe: number;
+            /** @example ARS */
+            moneda: string;
+            desglose: components["schemas"]["DesgloseCotizacion"];
+            /** @enum {string} */
+            reglaReparto: "partes_iguales";
+            versionParametros: number;
+            /** Format: date-time */
+            expiraEn: string;
+            /** Format: date-time */
+            creadoEn: string;
+        };
+        CotizacionTarifaDetalle: components["schemas"]["CotizacionTarifa"] & {
+            expirada: boolean;
+        };
+        RespuestaCotizacionTarifa: {
+            cotizacion: components["schemas"]["CotizacionTarifa"];
+        };
+        RespuestaCotizacionTarifaDetalle: {
+            cotizacion: components["schemas"]["CotizacionTarifaDetalle"];
+        };
+        ImportesViajeTarifa: {
+            /** @example 800 */
+            base: number;
+            /**
+             * @description En este corte es igual a `base`; un recorrido nunca cuesta menos.
+             * @example 800
+             */
+            minimo: number;
+            /** @example 300 */
+            porKm: number;
+            /** @example 50 */
+            porMinuto: number;
+        };
+        ImportesCancelacionTarifa: {
+            /** @example 500 */
+            base: number;
+            /** @example 50 */
+            porKm: number;
+            /** @example 3000 */
+            maximo: number;
+        };
+        /** @description Versión vigente de `tarifas.parametros`. Es inmutable: un reemplazo cierra esta fila con `vigenteHasta` y crea la siguiente con `version + 1`. Los importes se publican con dos decimales aunque la persistencia sea en centavos enteros. */
+        ParametrosTarifarios: {
+            /** Format: uuid */
+            id: string;
+            /** @example 1 */
+            version: number;
+            /** Format: date-time */
+            vigenteDesde: string;
+            /** Format: date-time */
+            vigenteHasta: string | null;
+            /** @example ARS */
+            moneda: string;
+            /** @example 20 */
+            comisionPct: number;
+            cargoCancelacion: components["schemas"]["ImportesCancelacionTarifa"];
+            viaje: components["schemas"]["ImportesViajeTarifa"];
+            /** Format: date-time */
+            creadoEn: string;
+            /** Format: uuid */
+            creadoPor: string | null;
+        };
+        ParametrosTarifariosEntrada: {
+            /** @description Código ISO de tres letras mayúsculas; `usd` en minúsculas se rechaza. */
+            moneda: string;
+            viaje: {
+                /** @example 800 */
+                base: number;
+                /** @example 300 */
+                porKm: number;
+                /** @example 50 */
+                porMinuto: number;
+            };
+            cargoCancelacion: {
+                /** @example 500 */
+                base: number;
+                /** @example 50 */
+                porKm: number;
+                /** @example 3000 */
+                maximo: number;
+            };
+            /** @default 20 */
+            comisionPct: number;
+        };
+        RespuestaParametrosTarifarios: {
+            parametros: components["schemas"]["ParametrosTarifarios"];
+        };
+        /** @description Alta de un medio de pago simulado. Sólo se acepta un token opaco de la pasarela simulada (`tok_visa_4242`, `tok_mastercard_5555`, `tok_rechazo_0000`) y un alias visible. No se acepta PAN, CVV, vencimiento ni titular: los campos desconocidos se rechazan con `400 DATOS_INVALIDOS`. */
+        MetodoPagoEntrada: {
+            /** @example tok_visa_4242 */
+            token: string;
+            /**
+             * @description Nombre visible; se guarda recortado. Si se omite, queda `null`.
+             * @example Personal
+             */
+            alias?: string;
+        };
+        /** @description Al menos un campo. Marcar `predeterminado: true` desmarca el método anterior de forma atómica; enviar `false` sobre el predeterminado actual deja al pasajero sin ninguno. */
+        MetodoPagoActualizacion: {
+            /** @example Trabajo */
+            alias?: string;
+            predeterminado?: boolean;
+        } | unknown | unknown;
+        /** @description Medio de pago simulado (`tarifas.metodos_pago`). Nunca publica el token, el PAN, el CVV ni el dueño. `ultimos4` es la única parte del número que se conserva. */
+        MetodoPago: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            tipo: "tarjeta_simulada";
+            /**
+             * @description Marca derivada del token simulado.
+             * @example visa
+             */
+            marca: string;
+            /** @example 4242 */
+            ultimos4: string;
+            /** @example Personal */
+            alias: string | null;
+            /** @description Sólo un método activo por pasajero puede ser predeterminado. */
+            predeterminado: boolean;
+            /** @enum {string} */
+            estado: "activo" | "eliminado";
+            /** Format: date-time */
+            creadoEn: string;
+            /** Format: date-time */
+            actualizadoEn: string;
+        };
+        RespuestaMetodoPago: {
+            metodo: components["schemas"]["MetodoPago"];
+        };
+        RespuestaMetodosPago: {
+            /** @description Sólo métodos activos, orden `creadoEn DESC, id DESC`. */
+            metodos: components["schemas"]["MetodoPago"][];
+        };
+        /** @description Deuda de un pagador por un viaje o por un cargo de cancelación (`tarifas.ordenes`). `detalle` es auditoría interna y nunca se publica; `comision` y `neto` se completan al capturar y suman exactamente `importe`. `motivoEstado` explica el último intento fallido de una orden todavía `pendiente`. */
+        OrdenCobro: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            viajeId: string | null;
+            /**
+             * Format: uuid
+             * @description Preparado para M9; en este corte siempre es `null`.
+             */
+            reservaId: string | null;
+            /**
+             * Format: uuid
+             * @description Pagador de la orden.
+             */
+            usuarioId: string;
+            /**
+             * Format: uuid
+             * @description Conductor del viaje, para autorizar su lectura. Es `null` en una orden `cancelacion`, porque no hubo servicio que liquidar.
+             */
+            conductorUsuarioId: string | null;
+            /**
+             * @description `viaje` cobra la tarifa final; `cancelacion` cobra el cargo de RF-7.4 y no tiene conductor.
+             * @enum {string}
+             */
+            tipo: "viaje" | "cancelacion";
+            /** @enum {string} */
+            estado: "pendiente" | "autorizada" | "capturada" | "reintegrada_parcial" | "reintegrada_total" | "cancelada";
+            /** @example 2035 */
+            importe: number;
+            /** @example ARS */
+            moneda: string;
+            /**
+             * @description Comisión de la plataforma calculada al capturar.
+             * @example 407
+             */
+            comision: number | null;
+            /** @example 1628 */
+            neto: number | null;
+            /**
+             * Format: uuid
+             * @description Método usado o último intentado; nunca expone el token.
+             */
+            metodoPagoId: string | null;
+            /** @enum {string} */
+            reglaReparto: "partes_iguales";
+            /** @enum {string|null} */
+            motivoEstado: "SIN_METODO_PAGO" | "PAGO_RECHAZADO" | "CAPTURA_NO_DISPONIBLE" | null;
+            /** Format: date-time */
+            capturadoEn: string | null;
+            /**
+             * @description Acumulado de reintegros en unidades monetarias. Nunca supera `importe`; una orden `reintegrada_parcial` conserva saldo y `reintegrada_total` lo agotó.
+             * @example 0
+             */
+            reintegrado: number;
+            /** Format: date-time */
+            creadoEn: string;
+            /** Format: date-time */
+            actualizadoEn: string;
+        };
+        /** @description Evento inmutable del historial financiero (`tarifas.operaciones`). No publica `datos` ni `actorUsuarioId`; `referencia` es el identificador determinista de la pasarela simulada (`sim-aut-…`, `sim-cap-…`, `sim-rechazo-…`) o `sim-ref-<uuid>` para un reintegro, nunca un token ni un PAN. */
+        OperacionPago: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            ordenId: string;
+            /** @enum {string} */
+            tipo: "autorizacion" | "captura" | "rechazo" | "reintegro";
+            /** @enum {string} */
+            estado: "aprobada" | "rechazada" | "capturada" | "reintegrada";
+            /** @example 2035 */
+            importe: number;
+            /** @example ARS */
+            moneda: string;
+            /**
+             * @description Referencia determinista de la pasarela simulada. Un reintegro usa `sim-ref-<uuid>` y no implica una devolución bancaria real.
+             * @example sim-cap-2d0e9a7a-8a4a-4c9e-9d6a-3f2b1c0d9e8f
+             */
+            referencia: string;
+            /** Format: date-time */
+            ocurridoEn: string;
+        };
+        /** @description Resumen de la tarifa de un viaje derivado de sus órdenes. `importe` es la suma de las partes y `versionParametros` sale del detalle interno de la primera orden: el resumen no repite el desglose ni el identificador de la versión. */
+        TarifaViaje: {
+            /** @example 2035 */
+            importe: number;
+            /** @example ARS */
+            moneda: string;
+            /** @enum {string} */
+            reglaReparto: "partes_iguales";
+            /** @example 1 */
+            versionParametros: number | null;
+            /** @example 1 */
+            cantidadPasajeros: number;
+        };
+        /** @description Pago o reintento de cobro de una orden pendiente. Si se omite `metodoPagoId` se usa el método predeterminado activo del pasajero. No se acepta `usuarioId`, PAN, CVV ni token. */
+        PagoOrdenEntrada: {
+            /**
+             * Format: uuid
+             * @description Método del propio pasajero; uno ajeno responde `403 METODO_PAGO_AJENO`.
+             */
+            metodoPagoId?: string;
+        };
+        RespuestaOrdenCobro: {
+            orden: components["schemas"]["OrdenCobro"];
+        };
+        RespuestaOrdenCobroDetalle: {
+            orden: components["schemas"]["OrdenCobro"];
+            /** @description Historial inmutable, orden `ocurridoEn ASC, id ASC`. */
+            operaciones: components["schemas"]["OperacionPago"][];
+        };
+        /** @description Órdenes de cobro del viaje con su resumen. Cuando el viaje no tiene órdenes, el personal recibe `ordenes: []` y la clave `tarifa` se omite. */
+        RespuestaOrdenesViaje: {
+            /** Format: uuid */
+            viajeId: string;
+            tarifa?: components["schemas"]["TarifaViaje"];
+            ordenes: components["schemas"]["OrdenCobro"][];
+        };
+        RespuestaPagosPasajero: {
+            /** @description Sólo las órdenes del pasajero autenticado, `creadoEn DESC, id DESC`. */
+            ordenes: components["schemas"]["OrdenCobro"][];
+            /** @example 20 */
+            siguienteCursor: string | null;
+            /** @example 2 */
+            total: number;
+        };
+        /** @description Reintegro total o parcial de una orden capturada (RF-7.5). El importe debe ser positivo y no superar el saldo reintegrable (`importe - reintegrado`). `motivo` queda en el historial interno y no se publica en la respuesta. No se aceptan `actorUsuarioId`, `ordenId` ni identificadores del cliente: la orden sale de la URL y el actor del token. */
+        ReintegroEntrada: {
+            /**
+             * @description Importe a devolver en unidades monetarias. Un valor que supera el saldo responde `409 REINTEGRO_INVALIDO`.
+             * @example 10
+             */
+            importe: number;
+            /** @example Devolución parcial por demora. */
+            motivo: string;
+        };
+        RespuestaReintegro: {
+            orden: components["schemas"]["OrdenCobro"];
+            operacion: components["schemas"]["OperacionPago"];
+        };
+        /** @description Página del historial financiero administrativo. `ordenes` está en orden `creadoEn DESC, id DESC`; `total` cuenta todas las coincidencias del filtro, no sólo la página. */
+        RespuestaOrdenesAdministracion: {
+            ordenes: components["schemas"]["OrdenCobro"][];
+            /** @example 20 */
+            siguienteCursor: string | null;
+            /** @example 2 */
+            total: number;
+        };
+        /** @description Liquidación al conductor (RF-7.8). Agrupa las órdenes de viaje de un conductor en un período inclusivo `desde`..`hasta` en UTC, medido sobre `capturadoEn`. Los importes se publican con dos decimales y `totalBruto = comision + totalNeto`. El pago es **simulado**: `referencia` es `sim-liq-<id>` y no existe transferencia, cuenta bancaria ni pasarela real. */
+        Liquidacion: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conductorUsuarioId: string;
+            /**
+             * Format: date
+             * @description Día inicial inclusivo del período, en UTC.
+             * @example 2026-11-21
+             */
+            desde: string;
+            /**
+             * Format: date
+             * @description Día final inclusivo del período, en UTC.
+             * @example 2026-11-21
+             */
+            hasta: string;
+            /** @enum {string} */
+            estado: "pendiente" | "liquidada";
+            /** @example ARS */
+            moneda: string;
+            /**
+             * @description Suma de los brutos de las líneas (`importe - reintegrado`).
+             * @example 2035
+             */
+            totalBruto: number;
+            /** @example 407 */
+            comision: number;
+            /** @example 1628 */
+            totalNeto: number;
+            /** @example 1 */
+            cantidadOrdenes: number;
+            /**
+             * @description `sim-liq-<liquidacionId>` al pagar; `null` mientras está pendiente. No implica una transferencia real.
+             * @example sim-liq-2d0e9a7a-8a4a-4c9e-9d6a-3f2b1c0d9e8f
+             */
+            referencia: string | null;
+            /** Format: uuid */
+            creadoPor: string | null;
+            /** Format: date-time */
+            creadoEn: string;
+            /** Format: date-time */
+            actualizadoEn: string;
+            /** Format: date-time */
+            liquidadaEn: string | null;
+            /** Format: uuid */
+            liquidadaPor: string | null;
+        };
+        /** @description Aporte de una orden de cobro a la liquidación. `importe` es el bruto liquidado (`importeCentavos - reintegradoCentavos`) y `comision + neto = importe`. No publica el acumulado interno de reintegros ni `detalle`. */
+        LineaLiquidacion: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            liquidacionId: string;
+            /** Format: uuid */
+            ordenId: string;
+            /** Format: uuid */
+            viajeId: string | null;
+            /** @example 2035 */
+            importe: number;
+            /** @example ARS */
+            moneda: string;
+            /** @example 407 */
+            comision: number;
+            /** @example 1628 */
+            neto: number;
+            /** Format: date-time */
+            capturadoEn: string | null;
+        };
+        /** @description Alta de una liquidación (RF-7.8). El período es inclusivo en UTC y no puede superar los 366 días; un rango invertido responde `400 PERIODO_INVALIDO`. El actor sale del token: no se aceptan `creadoPor`, estado, importes ni `liquidacionId`. */
+        LiquidacionEntrada: {
+            /**
+             * Format: uuid
+             * @description Conductor que se liquida.
+             */
+            conductorUsuarioId: string;
+            /**
+             * Format: date
+             * @example 2026-11-01
+             */
+            desde: string;
+            /**
+             * Format: date
+             * @example 2026-11-21
+             */
+            hasta: string;
+        };
+        /** @description Página de liquidaciones en orden `desde DESC, creadoEn DESC, id DESC`. `total` cuenta todas las coincidencias del filtro, no sólo la página. */
+        RespuestaLiquidaciones: {
+            liquidaciones: components["schemas"]["Liquidacion"][];
+            /** @example 20 */
+            siguienteCursor: string | null;
+            /** @example 2 */
+            total: number;
+        };
+        RespuestaLiquidacionDetalle: {
+            liquidacion: components["schemas"]["Liquidacion"];
+            /** @description Líneas públicas de la liquidación, orden `capturadoEn ASC, id ASC`. */
+            ordenes: components["schemas"]["LineaLiquidacion"][];
+        };
+        /** @description Resultado del alta. `creada` es `true` cuando la liquidación se insertó en esta petición y `false` cuando la clave de negocio `(conductor, desde, hasta)` ya existía; en ese caso no se recalcula ni se incorporan órdenes nuevas al período. */
+        RespuestaCrearLiquidacion: {
+            liquidacion: components["schemas"]["Liquidacion"];
+            ordenes: components["schemas"]["LineaLiquidacion"][];
+            /** @example true */
+            creada: boolean;
+        };
+        RespuestaPagoLiquidacion: {
+            liquidacion: components["schemas"]["Liquidacion"];
+        };
     };
     responses: {
         /** @description Perfil e identidad del conductor */
@@ -2024,6 +3324,33 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["ListaVehiculos"];
+            };
+        };
+        /** @description Página de la cola de habilitación con identidad compuesta */
+        ConductoresAdministracion200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ListaConductoresAdministracion"];
+            };
+        };
+        /** @description Página de la cola de vehículos con identidad y vigencia documental */
+        VehiculosAdministracion200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ListaVehiculosAdministracion"];
+            };
+        };
+        /** @description Página del listado administrativo de cuentas */
+        UsuariosAdministracion200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ListaUsuariosAdministracion"];
             };
         };
         /** @description Metadatos documentales actualizados */
@@ -2273,6 +3600,24 @@ export interface components {
                 "application/json": components["schemas"]["RespuestaViaje"];
             };
         };
+        /** @description Página del panel de operación */
+        ViajesOperacion200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ListaViajesOperacion"];
+            };
+        };
+        /** @description Página de la cola de operación de solicitudes */
+        SolicitudesOperacion200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ListaSolicitudesOperacion"];
+            };
+        };
         /** @description Viaje activo del actor, o null si no tiene ninguno */
         ViajeActivo200: {
             headers: {
@@ -2363,6 +3708,159 @@ export interface components {
                 "text/event-stream": string;
             };
         };
+        /** @description Cotización calculada y persistida con vencimiento */
+        CotizacionTarifa201: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaCotizacionTarifa"];
+            };
+        };
+        /** @description Cotización del pasajero autenticado, con marca de vencimiento */
+        CotizacionTarifa200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaCotizacionTarifaDetalle"];
+            };
+        };
+        /** @description Versión vigente de los parámetros tarifarios */
+        ParametrosTarifarios200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaParametrosTarifarios"];
+            };
+        };
+        /** @description Medio de pago registrado; el primero activo queda predeterminado */
+        MetodoPago201: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaMetodoPago"];
+            };
+        };
+        /** @description Medio de pago actualizado */
+        MetodoPago200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaMetodoPago"];
+            };
+        };
+        /** @description Métodos activos del pasajero autenticado */
+        MetodosPago200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaMetodosPago"];
+            };
+        };
+        /** @description Órdenes de cobro del viaje y resumen de la tarifa */
+        OrdenesViaje200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaOrdenesViaje"];
+            };
+        };
+        /** @description Orden de cobro con su historial de operaciones */
+        OrdenCobro200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaOrdenCobroDetalle"];
+            };
+        };
+        /** @description Orden capturada, o ya capturada si el cobro se repitió */
+        PagoOrden200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaOrdenCobro"];
+            };
+        };
+        /** @description Página del historial de pagos del pasajero autenticado */
+        PagosPasajero200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaPagosPasajero"];
+            };
+        };
+        /** @description Página del historial financiero administrativo de órdenes */
+        OrdenesAdministracion200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaOrdenesAdministracion"];
+            };
+        };
+        /** @description Reintegro registrado y orden actualizada */
+        Reintegro201: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaReintegro"];
+            };
+        };
+        /** @description Página de liquidaciones del conductor o del historial administrativo */
+        Liquidaciones200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaLiquidaciones"];
+            };
+        };
+        /** @description Liquidación con sus líneas públicas */
+        LiquidacionDetalle200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaLiquidacionDetalle"];
+            };
+        };
+        /** @description Liquidación creada con sus líneas */
+        CrearLiquidacion201: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaCrearLiquidacion"];
+            };
+        };
+        /** @description La clave de negocio ya existía; se devuelve la liquidación sin recalcular */
+        CrearLiquidacion200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaCrearLiquidacion"];
+            };
+        };
+        /** @description Liquidación liquidada, o ya liquidada si el pago se repitió */
+        PagoLiquidacion200: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["RespuestaPagoLiquidacion"];
+            };
+        };
     };
     parameters: {
         /** @description Clave única por intención para evitar efectos duplicados. */
@@ -2370,9 +3868,93 @@ export interface components {
         UsuarioId: string;
         UsuarioIdCliente: string;
         DireccionId: string;
+        CotizacionId: string;
+        MetodoPagoId: string;
+        /** @description Viaje cuyas órdenes de cobro se consultan. */
+        ViajeTarifaId: string;
+        /** @description Orden de cobro de un pagador. */
+        OrdenCobroId: string;
+        /** @description Liquidación al conductor de un período y un conductor. */
+        LiquidacionId: string;
         ConductorUsuarioId: string;
         ConductorVehiculoId: string;
         TipoDocumentoVehiculo: "seguro" | "cedula";
+        /** @description Filtra la cola por estado de habilitación del conductor. */
+        EstadoHabilitacionConductor: "pendiente" | "observado" | "habilitado" | "suspendido" | "rechazado";
+        /** @description Filtra la cola por estado operativo del conductor. */
+        EstadoOperativoConductor: "desconectado" | "no_disponible" | "disponible" | "reservado" | "ocupado";
+        /** @description Cantidad de conductores por página. Fuera del rango responde LIMITE_INVALIDO. */
+        LimiteConductores: number;
+        /**
+         * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+         *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+         */
+        CursorConductores: string;
+        /** @description Filtra la cola por estado de habilitación del vehículo. */
+        EstadoHabilitacionVehiculo: "pendiente" | "observado" | "habilitado" | "suspendido" | "rechazado";
+        /** @description Filtra por el usuario conductor dueño del vehículo (identidad de M1). */
+        ConductorUsuarioIdFiltro: string;
+        /** @description Cantidad de vehículos por página. Fuera del rango responde LIMITE_INVALIDO. */
+        LimiteVehiculos: number;
+        /**
+         * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+         *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+         */
+        CursorVehiculos: string;
+        /** @description Filtra el listado de cuentas por rol. */
+        RolUsuarioAdministracion: "pasajero" | "chofer" | "operador" | "administrador";
+        /** @description Filtra el listado de cuentas por estado de la cuenta. */
+        EstadoUsuarioAdministracion: "activo" | "bloqueado";
+        /**
+         * @description Busca por email o nombre sin distinguir mayúsculas. El texto se compara como
+         *     literal: `%`, `_` y `\` no funcionan como comodines. Un valor vacío o sólo con
+         *     espacios equivale a no filtrar. La consulta usa SQL parametrizado con `ILIKE` y
+         *     `ESCAPE '\'`; nunca se concatena el texto recibido al SQL.
+         */
+        BuscarUsuarioAdministracion: string;
+        /** @description Cantidad de cuentas por página. Fuera del rango responde LIMITE_INVALIDO. */
+        LimiteUsuariosAdministracion: number;
+        /**
+         * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+         *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+         */
+        CursorUsuariosAdministracion: string;
+        /**
+         * @description Filtro por estado del panel de operación. Por defecto `activo`, que agrupa
+         *     `asignado`, `arribado` y `en_curso`. `finalizado` y `cancelado` filtran un único
+         *     estado; `todos` no filtra por estado.
+         */
+        EstadoViajeOperacion: "activo" | "finalizado" | "cancelado" | "todos";
+        /** @description Filtra por el usuario conductor asignado al viaje. */
+        ConductorUsuarioIdOperacion: string;
+        /**
+         * @description Filtra por el usuario cliente: incluye al pasajero principal del viaje y a los
+         *     acompañantes registrados en `viajes.pasajeros`, igual que `GET /clientes/me/viajes`.
+         */
+        ClienteUsuarioIdOperacion: string;
+        /** @description Cantidad de viajes por página. Fuera del rango responde LIMITE_INVALIDO. */
+        LimiteViajesOperacion: number;
+        /**
+         * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+         *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+         */
+        CursorViajesOperacion: string;
+        /**
+         * @description Filtro por estado de la solicitud. Por defecto `buscando`. `activas` agrupa
+         *     `buscando` y `asignada`; `todas` no filtra por estado e incluye las terminales
+         *     (`cancelada`, `sin_conductores`, `completada`). `completada` no es un valor de
+         *     filtro por sí mismo.
+         */
+        EstadoSolicitudOperacion: "buscando" | "asignada" | "sin_conductores" | "cancelada" | "activas" | "todas";
+        /** @description Filtra por el pasajero principal de la solicitud. */
+        ClienteUsuarioIdSolicitudesOperacion: string;
+        /** @description Cantidad de solicitudes por página. Fuera del rango responde LIMITE_INVALIDO. */
+        LimiteSolicitudesOperacion: number;
+        /**
+         * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+         *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+         */
+        CursorSolicitudesOperacion: string;
     };
     requestBodies: never;
     headers: never;
@@ -3312,6 +4894,34 @@ export interface operations {
             404: components["responses"]["Error404"];
         };
     };
+    listarHistorialViajesConductor: {
+        parameters: {
+            query?: {
+                limite?: number;
+                /** @description Desplazamiento en texto; si no es un entero no negativo responde `CURSOR_INVALIDO`. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Página del historial del chofer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistorialViajesConductor"];
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+        };
+    };
     listarMisCalificacionesClientes: {
         parameters: {
             query?: never;
@@ -3470,6 +5080,195 @@ export interface operations {
             401: components["responses"]["Error401"];
             403: components["responses"]["Error403"];
             404: components["responses"]["Error404"];
+        };
+    };
+    listarConductoresAdministracion: {
+        parameters: {
+            query?: {
+                /** @description Filtra la cola por estado de habilitación del conductor. */
+                estadoHabilitacion?: components["parameters"]["EstadoHabilitacionConductor"];
+                /** @description Filtra la cola por estado operativo del conductor. */
+                estadoOperativo?: components["parameters"]["EstadoOperativoConductor"];
+                /** @description Cantidad de conductores por página. Fuera del rango responde LIMITE_INVALIDO. */
+                limite?: components["parameters"]["LimiteConductores"];
+                /**
+                 * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+                 *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+                 */
+                cursor?: components["parameters"]["CursorConductores"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ConductoresAdministracion200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+        };
+    };
+    listarVehiculosAdministracion: {
+        parameters: {
+            query?: {
+                /** @description Filtra la cola por estado de habilitación del vehículo. */
+                estadoHabilitacion?: components["parameters"]["EstadoHabilitacionVehiculo"];
+                /** @description Filtra por el usuario conductor dueño del vehículo (identidad de M1). */
+                conductorUsuarioId?: components["parameters"]["ConductorUsuarioIdFiltro"];
+                /** @description Cantidad de vehículos por página. Fuera del rango responde LIMITE_INVALIDO. */
+                limite?: components["parameters"]["LimiteVehiculos"];
+                /**
+                 * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+                 *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+                 */
+                cursor?: components["parameters"]["CursorVehiculos"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["VehiculosAdministracion200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+        };
+    };
+    listarUsuariosAdministracion: {
+        parameters: {
+            query?: {
+                /** @description Filtra el listado de cuentas por rol. */
+                rol?: components["parameters"]["RolUsuarioAdministracion"];
+                /** @description Filtra el listado de cuentas por estado de la cuenta. */
+                estado?: components["parameters"]["EstadoUsuarioAdministracion"];
+                /**
+                 * @description Busca por email o nombre sin distinguir mayúsculas. El texto se compara como
+                 *     literal: `%`, `_` y `\` no funcionan como comodines. Un valor vacío o sólo con
+                 *     espacios equivale a no filtrar. La consulta usa SQL parametrizado con `ILIKE` y
+                 *     `ESCAPE '\'`; nunca se concatena el texto recibido al SQL.
+                 */
+                buscar?: components["parameters"]["BuscarUsuarioAdministracion"];
+                /** @description Cantidad de cuentas por página. Fuera del rango responde LIMITE_INVALIDO. */
+                limite?: components["parameters"]["LimiteUsuariosAdministracion"];
+                /**
+                 * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+                 *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+                 */
+                cursor?: components["parameters"]["CursorUsuariosAdministracion"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["UsuariosAdministracion200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+        };
+    };
+    altaDeUsuario: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Clave única por intención para evitar efectos duplicados. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AltaDeUsuario"];
+            };
+        };
+        responses: {
+            /** @description Cuenta creada */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        usuario: components["schemas"]["Usuario"];
+                    };
+                };
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
+        };
+    };
+    listarViajesOperacion: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Filtro por estado del panel de operación. Por defecto `activo`, que agrupa
+                 *     `asignado`, `arribado` y `en_curso`. `finalizado` y `cancelado` filtran un único
+                 *     estado; `todos` no filtra por estado.
+                 */
+                estado?: components["parameters"]["EstadoViajeOperacion"];
+                /** @description Filtra por el usuario conductor asignado al viaje. */
+                conductorUsuarioId?: components["parameters"]["ConductorUsuarioIdOperacion"];
+                /**
+                 * @description Filtra por el usuario cliente: incluye al pasajero principal del viaje y a los
+                 *     acompañantes registrados en `viajes.pasajeros`, igual que `GET /clientes/me/viajes`.
+                 */
+                clienteUsuarioId?: components["parameters"]["ClienteUsuarioIdOperacion"];
+                /** @description Cantidad de viajes por página. Fuera del rango responde LIMITE_INVALIDO. */
+                limite?: components["parameters"]["LimiteViajesOperacion"];
+                /**
+                 * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+                 *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+                 */
+                cursor?: components["parameters"]["CursorViajesOperacion"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ViajesOperacion200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+        };
+    };
+    listarSolicitudesOperacion: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Filtro por estado de la solicitud. Por defecto `buscando`. `activas` agrupa
+                 *     `buscando` y `asignada`; `todas` no filtra por estado e incluye las terminales
+                 *     (`cancelada`, `sin_conductores`, `completada`). `completada` no es un valor de
+                 *     filtro por sí mismo.
+                 */
+                estado?: components["parameters"]["EstadoSolicitudOperacion"];
+                /** @description Filtra por el pasajero principal de la solicitud. */
+                clienteUsuarioId?: components["parameters"]["ClienteUsuarioIdSolicitudesOperacion"];
+                /** @description Cantidad de solicitudes por página. Fuera del rango responde LIMITE_INVALIDO. */
+                limite?: components["parameters"]["LimiteSolicitudesOperacion"];
+                /**
+                 * @description Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
+                 *     `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
+                 */
+                cursor?: components["parameters"]["CursorSolicitudesOperacion"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["SolicitudesOperacion200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
         };
     };
     obtenerMiPosicion: {
@@ -4126,6 +5925,441 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Viaje200"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+        };
+    };
+    cotizarViaje: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Clave única por intención para evitar efectos duplicados. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CotizacionTarifaEntrada"];
+            };
+        };
+        responses: {
+            201: components["responses"]["CotizacionTarifa201"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    obtenerCotizacionTarifa: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cotizacionId: components["parameters"]["CotizacionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["CotizacionTarifa200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+        };
+    };
+    listarMetodosPago: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["MetodosPago200"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+        };
+    };
+    registrarMetodoPago: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Clave única por intención para evitar efectos duplicados. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetodoPagoEntrada"];
+            };
+        };
+        responses: {
+            201: components["responses"]["MetodoPago201"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
+        };
+    };
+    eliminarMetodoPago: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                metodoId: components["parameters"]["MetodoPagoId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Medio de pago eliminado lógicamente */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+        };
+    };
+    actualizarMetodoPago: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                metodoId: components["parameters"]["MetodoPagoId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetodoPagoActualizacion"];
+            };
+        };
+        responses: {
+            200: components["responses"]["MetodoPago200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+        };
+    };
+    obtenerTarifaDeViaje: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Viaje cuyas órdenes de cobro se consultan. */
+                viajeId: components["parameters"]["ViajeTarifaId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["OrdenesViaje200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+        };
+    };
+    listarPagosPasajero: {
+        parameters: {
+            query?: {
+                limite?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PagosPasajero200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+        };
+    };
+    listarLiquidacionesConductor: {
+        parameters: {
+            query?: {
+                limite?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Liquidaciones200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+        };
+    };
+    obtenerLiquidacionTarifas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Liquidación al conductor de un período y un conductor. */
+                liquidacionId: components["parameters"]["LiquidacionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["LiquidacionDetalle200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+        };
+    };
+    obtenerOrdenCobro: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Orden de cobro de un pagador. */
+                ordenId: components["parameters"]["OrdenCobroId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["OrdenCobro200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+        };
+    };
+    pagarOrdenCobro: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Clave única por intención para evitar efectos duplicados. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Orden de cobro de un pagador. */
+                ordenId: components["parameters"]["OrdenCobroId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PagoOrdenEntrada"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PagoOrden200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            /** @description Pago rechazado; la orden sigue pendiente */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+            /** @description Autorización registrada pero captura no completada */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    obtenerParametrosTarifarios: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ParametrosTarifarios200"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    reemplazarParametrosTarifarios: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Clave única por intención para evitar efectos duplicados. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParametrosTarifariosEntrada"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ParametrosTarifarios200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
+        };
+    };
+    listarOrdenesAdministracionTarifas: {
+        parameters: {
+            query?: {
+                /** @description Filtra por estado de la orden. */
+                estado?: "pendiente" | "autorizada" | "capturada" | "reintegrada_parcial" | "reintegrada_total" | "cancelada";
+                /** @description Filtra por tipo de orden. */
+                tipo?: "viaje" | "cancelacion";
+                /** @description Filtra por el pagador de la orden. */
+                usuarioId?: string;
+                /** @description Filtra por el viaje asociado. */
+                viajeId?: string;
+                /** @description Día inicial inclusivo en UTC (`AAAA-MM-DD`). */
+                desde?: string;
+                /** @description Día final inclusivo en UTC (`AAAA-MM-DD`). */
+                hasta?: string;
+                /** @description Cantidad de órdenes por página. Fuera del rango 1..100 responde `LIMITE_INVALIDO`. */
+                limite?: number;
+                /** @description Desplazamiento en texto devuelto como `siguienteCursor`. Si no es un entero no negativo responde `CURSOR_INVALIDO`. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["OrdenesAdministracion200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+        };
+    };
+    reintegrarOrdenCobro: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Clave única por intención para evitar efectos duplicados. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Orden de cobro de un pagador. */
+                ordenId: components["parameters"]["OrdenCobroId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReintegroEntrada"];
+            };
+        };
+        responses: {
+            201: components["responses"]["Reintegro201"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            404: components["responses"]["Error404"];
+            409: components["responses"]["Error409"];
+        };
+    };
+    listarLiquidacionesAdministracionTarifas: {
+        parameters: {
+            query?: {
+                /** @description Filtra por el conductor liquidado. */
+                conductorUsuarioId?: string;
+                /** @description Filtra por estado de la liquidación. */
+                estado?: "pendiente" | "liquidada";
+                /** @description Día inicial inclusivo en UTC (`AAAA-MM-DD`) sobre `creadoEn`. */
+                desde?: string;
+                /** @description Día final inclusivo en UTC (`AAAA-MM-DD`) sobre `creadoEn`. */
+                hasta?: string;
+                /** @description Cantidad de liquidaciones por página. Fuera del rango 1..100 responde `LIMITE_INVALIDO`. */
+                limite?: number;
+                /** @description Desplazamiento en texto devuelto como `siguienteCursor`. Si no es un entero no negativo responde `CURSOR_INVALIDO`. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Liquidaciones200"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+        };
+    };
+    crearLiquidacionTarifas: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Clave única por intención para evitar efectos duplicados. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiquidacionEntrada"];
+            };
+        };
+        responses: {
+            200: components["responses"]["CrearLiquidacion200"];
+            201: components["responses"]["CrearLiquidacion201"];
+            400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
+            403: components["responses"]["Error403"];
+            409: components["responses"]["Error409"];
+            503: components["responses"]["Error503"];
+        };
+    };
+    pagarLiquidacionTarifas: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Clave única por intención para evitar efectos duplicados. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Liquidación al conductor de un período y un conductor. */
+                liquidacionId: components["parameters"]["LiquidacionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PagoLiquidacion200"];
+            400: components["responses"]["Error400"];
             401: components["responses"]["Error401"];
             403: components["responses"]["Error403"];
             404: components["responses"]["Error404"];
