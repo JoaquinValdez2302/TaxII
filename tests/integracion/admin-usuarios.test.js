@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import {
   crearAppDePrueba, crearUsuarioDirecto, peticion,
 } from '../ayudas/app.js';
+import { ROLES_VALIDOS } from '../../src/dominio/identidad/Usuario.js';
 
 const CAMPOS_ADMINISTRACION = [
   'actualizadoEn', 'creadoEn', 'email', 'estado', 'id', 'nombre', 'rol',
@@ -266,4 +267,95 @@ test('GET /admin/usuarios exige administrador y valida la query', async (t) => {
   assert.equal(valido.cuerpo.usuarios.length, 1);
   assert.equal(valido.cuerpo.usuarios[0].id, admin.usuario.id);
   assert.equal(valido.cuerpo.total, 1);
+});
+
+test('POST /admin/usuarios crea cuentas de los cuatro roles y quedan utilizables', async (t) => {
+  const app = await crearAppDePrueba();
+  t.after(() => app.cerrar());
+
+  const { token } = await iniciarSesion(app, { rol: 'administrador' });
+  const prefijo = marca();
+
+  for (const rol of ROLES_VALIDOS) {
+    const email = `${prefijo}-${rol}@taxii.test`;
+    const alta = await peticion(app.baseUrl, '/admin/usuarios', {
+      method: 'POST',
+      token,
+      body: { email, nombre: `Persona ${rol}`, contrasena: 'Password123!', rol },
+    });
+
+    assert.equal(alta.estado, 201, JSON.stringify(alta.cuerpo));
+    assert.equal(alta.cuerpo.usuario.rol, rol);
+    assert.equal(alta.cuerpo.usuario.estado, 'activo');
+    assert.equal(alta.cuerpo.usuario.hashContrasena, undefined);
+
+    // Lo que importa no es que responda 201, sino que la cuenta sirva para entrar.
+    const login = await peticion(app.baseUrl, '/auth/login', {
+      method: 'POST', body: { email, contrasena: 'Password123!' },
+    });
+    assert.equal(login.estado, 200, `el ${rol} creado debería poder entrar`);
+    assert.equal(login.cuerpo.usuario.rol, rol);
+  }
+});
+
+test('POST /admin/usuarios valida el cuerpo, el rol y el email repetido', async (t) => {
+  const app = await crearAppDePrueba();
+  t.after(() => app.cerrar());
+
+  const { token } = await iniciarSesion(app, { rol: 'administrador' });
+  const email = `${marca()}@taxii.test`;
+  const base = { email, nombre: 'Persona de prueba', contrasena: 'Password123!', rol: 'operador' };
+
+  const primera = await peticion(app.baseUrl, '/admin/usuarios', {
+    method: 'POST', token, body: base,
+  });
+  assert.equal(primera.estado, 201, JSON.stringify(primera.cuerpo));
+
+  const repetida = await peticion(app.baseUrl, '/admin/usuarios', {
+    method: 'POST', token, body: { ...base, nombre: 'Otra persona' },
+  });
+  assert.equal(repetida.estado, 409);
+  assert.equal(repetida.cuerpo.error.codigo, 'EMAIL_YA_REGISTRADO');
+
+  const rolInvalido = await peticion(app.baseUrl, '/admin/usuarios', {
+    method: 'POST', token,
+    body: { ...base, email: `otro-${email}`, rol: 'superadministrador' },
+  });
+  assert.equal(rolInvalido.estado, 400);
+  assert.equal(rolInvalido.cuerpo.error.codigo, 'DATOS_INVALIDOS');
+
+  const campoDesconocido = await peticion(app.baseUrl, '/admin/usuarios', {
+    method: 'POST', token,
+    body: { ...base, email: `tercero-${email}`, estado: 'bloqueado' },
+  });
+  assert.equal(campoDesconocido.estado, 400, 'strictObject debe rechazar campos no declarados');
+  assert.equal(campoDesconocido.cuerpo.error.codigo, 'DATOS_INVALIDOS');
+});
+
+test('POST /admin/usuarios no duplica la cuenta con la misma Idempotency-Key', async (t) => {
+  const app = await crearAppDePrueba();
+  t.after(() => app.cerrar());
+
+  const { token } = await iniciarSesion(app, { rol: 'administrador' });
+  const email = `${marca()}@taxii.test`;
+  const cuerpo = { email, nombre: 'Persona de prueba', contrasena: 'Password123!', rol: 'chofer' };
+  const clave = `alta-${randomUUID()}`;
+
+  const primera = await peticion(app.baseUrl, '/admin/usuarios', {
+    method: 'POST', token, body: cuerpo, headers: { 'idempotency-key': clave },
+  });
+  assert.equal(primera.estado, 201, JSON.stringify(primera.cuerpo));
+
+  const reintento = await peticion(app.baseUrl, '/admin/usuarios', {
+    method: 'POST', token, body: cuerpo, headers: { 'idempotency-key': clave },
+  });
+  assert.equal(reintento.estado, 201, 'el reintento devuelve la respuesta guardada');
+  assert.equal(reintento.cuerpo.usuario.id, primera.cuerpo.usuario.id, 'no se creó un segundo usuario');
+
+  // Sin la clave, el mismo cuerpo choca con el email ya existente en lugar de duplicarlo.
+  const sinClave = await peticion(app.baseUrl, '/admin/usuarios', {
+    method: 'POST', token, body: cuerpo,
+  });
+  assert.equal(sinClave.estado, 409);
+  assert.equal(sinClave.cuerpo.error.codigo, 'EMAIL_YA_REGISTRADO');
 });

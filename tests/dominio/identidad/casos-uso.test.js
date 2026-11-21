@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crearRegistrarUsuario } from '../../../src/dominio/identidad/casos-uso/registrarUsuario.js';
+import { crearAltaDeUsuario } from '../../../src/dominio/identidad/casos-uso/usuarios.js';
+import { ROLES_VALIDOS } from '../../../src/dominio/identidad/Usuario.js';
 import { crearAutenticar } from '../../../src/dominio/identidad/casos-uso/autenticar.js';
 import {
   crearCerrarSesion,
@@ -148,4 +150,107 @@ test('cerrar sesión revoca el refresco', async () => {
   await assert.rejects(renovar({ refresco: sesion.tokens.refresco }), {
     codigo: 'REFRESCO_INVALIDO',
   });
+});
+
+/**
+ * Alta administrativa de cuentas. La autorización se comprueba en el dominio, no sólo en el
+ * middleware, porque el caso de uso se puede invocar fuera de HTTP: éstos son los tests que
+ * lo ejercitan por esa vía.
+ */
+function entornoDeAlta() {
+  const repositorioUsuarios = crearRepositorioUsuariosMemoria();
+  const altaDeUsuario = crearAltaDeUsuario({ repositorioUsuarios, hasher, reloj });
+  return { repositorioUsuarios, altaDeUsuario };
+}
+
+const ADMIN = Object.freeze({ id: 'admin-1', rol: 'administrador' });
+
+test('el alta administrativa crea cuentas de los cuatro roles', async () => {
+  const { repositorioUsuarios, altaDeUsuario } = entornoDeAlta();
+
+  for (const rol of ROLES_VALIDOS) {
+    const creado = await altaDeUsuario({
+      actor: ADMIN,
+      email: `${rol}@taxii.test`,
+      nombre: `Persona ${rol}`,
+      contrasena: 'Password123!',
+      rol,
+    });
+
+    assert.equal(creado.rol, rol);
+    assert.equal(creado.estado, 'activo');
+    assert.equal(creado.hashContrasena, undefined, 'la vista pública no expone el hash');
+
+    const guardado = await repositorioUsuarios.buscarPorEmailNormalizado(`${rol}@taxii.test`);
+    assert.equal(guardado.rol, rol);
+    assert.notEqual(guardado.hashContrasena, 'Password123!', 'la contraseña se guarda hasheada');
+  }
+});
+
+test('el alta administrativa exige administrador aunque se invoque fuera de HTTP', async () => {
+  const { repositorioUsuarios, altaDeUsuario } = entornoDeAlta();
+
+  for (const rol of ['pasajero', 'chofer', 'operador']) {
+    await assert.rejects(
+      () => altaDeUsuario({
+        actor: { id: `actor-${rol}`, rol },
+        email: `escalada-${rol}@taxii.test`,
+        nombre: 'Intento de escalada',
+        contrasena: 'Password123!',
+        rol: 'administrador',
+      }),
+      (error) => {
+        assert.equal(error.codigo, 'SOLO_ADMINISTRADOR');
+        assert.equal(error.estadoHttp, 403);
+        return true;
+      },
+      `el rol ${rol} no debería poder crear cuentas`,
+    );
+
+    assert.equal(
+      await repositorioUsuarios.buscarPorEmailNormalizado(`escalada-${rol}@taxii.test`),
+      null,
+      'un alta rechazada no deja la cuenta creada',
+    );
+  }
+});
+
+test('el alta administrativa valida el rol, el email repetido y la forma de los datos', async () => {
+  const { altaDeUsuario } = entornoDeAlta();
+  const base = {
+    actor: ADMIN,
+    email: 'repetido@taxii.test',
+    nombre: 'Persona de prueba',
+    contrasena: 'Password123!',
+    rol: 'operador',
+  };
+
+  await assert.rejects(
+    () => altaDeUsuario({ ...base, rol: 'superadministrador' }),
+    (error) => {
+      assert.equal(error.codigo, 'DATOS_INVALIDOS');
+      return true;
+    },
+  );
+
+  await altaDeUsuario(base);
+  await assert.rejects(
+    () => altaDeUsuario({ ...base, nombre: 'Otra persona' }),
+    (error) => {
+      assert.equal(error.codigo, 'EMAIL_YA_REGISTRADO');
+      assert.equal(error.estadoHttp, 409);
+      return true;
+    },
+  );
+
+  // El email se normaliza igual que en el registro público: esta alta choca con la anterior.
+  await assert.rejects(
+    () => altaDeUsuario({ ...base, email: '  REPETIDO@TaxII.test ' }),
+    (error) => {
+      assert.equal(error.codigo, 'EMAIL_YA_REGISTRADO');
+      return true;
+    },
+  );
+
+  await assert.rejects(() => altaDeUsuario({ ...base, email: 'nuevo@taxii.test', contrasena: 'corta' }));
 });

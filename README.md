@@ -211,6 +211,7 @@ La documentación del cliente, sus decisiones de F0 y la estructura están en
 | `npm run start` | Arranca el servidor para ejecución normal/producción. |
 | `npm run setup` | Crea el esquema y carga los datos de prueba. |
 | `npm run seed` | Recarga los datos de prueba sin reinstalar dependencias. |
+| `npm run crear-usuario` | Crea una cuenta con cualquier rol desde la terminal. Resuelve el arranque en frío. |
 | `npm run demo` | Recorre el flujo completo contra un servidor en ejecución y narra cada paso. |
 | `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |
 | `npm run test:watch` | Ejecuta los tests en modo vigilancia. |
@@ -371,6 +372,45 @@ Los siguientes usuarios son datos de desarrollo y no son credenciales reales:
 
 El campo `role` nunca reemplaza la verificación de pertenencia: cambiar un identificador en la
 URL o en el cuerpo de una petición no permite consultar ni modificar el recurso de otra persona.
+
+### Crear cuentas
+
+Hay tres caminos, y cuál corresponde depende del rol.
+
+**Pasajeros y choferes** se registran solos, desde el formulario del cliente web o por API:
+
+```http
+POST /auth/registro
+{ "email": "...", "nombre": "...", "contrasena": "...", "rol": "pasajero" }
+```
+
+Después de entrar, cada uno completa sus datos desde la interfaz: el chofer carga su perfil,
+su vehículo y sus documentos, y queda a la espera de que un administrador lo habilite.
+
+**Operadores y administradores** no pueden autoregistrarse. El registro público sólo admite
+`pasajero` y `chofer` a propósito: si el cuerpo del pedido pudiera elegir el rol, cualquiera
+se autoproclamaría administrador. Los crea un administrador que ya tenga sesión:
+
+```http
+POST /admin/usuarios
+Authorization: Bearer <token-de-administrador>
+{ "email": "...", "nombre": "...", "contrasena": "...", "rol": "operador" }
+```
+
+**El primer administrador** de una base recién migrada no puede salir de ahí, porque ese
+endpoint exige uno previo. Para ese arranque en frío está el comando:
+
+```bash
+npm run crear-usuario -- --email admin2@taxii.test --nombre "Administrador Dos" --rol administrador
+```
+
+La contraseña se pide por teclado, sin eco, y se confirma. No se toma por argumento a
+propósito: quedaría en el historial del shell y sería visible en la lista de procesos. Para
+uso no interactivo, la variable `TAXII_CONTRASENA` la reemplaza.
+
+El comando escribe por el mismo puerto `RepositorioUsuarios` y reutiliza las mismas
+validaciones del dominio que los otros dos caminos, así que la cuenta queda idéntica. Requiere
+`PERSISTENCIA=postgres`: en memoria los datos viven en el proceso y se perderían al salir.
 
 ## Alcance funcional
 

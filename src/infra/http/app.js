@@ -112,6 +112,7 @@ export function crearApp({
       casosIdentidad: casos,
       casosConductores,
       autenticar,
+      ejecutarIdempotente,
     }),
   );
 

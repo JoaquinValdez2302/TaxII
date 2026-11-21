@@ -413,6 +413,30 @@ components:
         rol:
           type: string
           enum: [pasajero, chofer]
+    AltaDeUsuario:
+      type: object
+      additionalProperties: false
+      required: [email, nombre, contrasena, rol]
+      description: |
+        Cuerpo del alta administrativa. Idéntico a `Registro` salvo por `rol`, que acá admite
+        los cuatro roles. El registro público sigue limitado a `pasajero` y `chofer`.
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        nombre:
+          type: string
+          minLength: 2
+          maxLength: 100
+        contrasena:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: Debe incluir mayúscula, minúscula y número.
+        rol:
+          type: string
+          enum: [pasajero, chofer, operador, administrador]
     Login:
       type: object
       additionalProperties: false
@@ -3529,6 +3553,52 @@ paths:
         '400': {$ref: '#/components/responses/Error400'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
+    post:
+      operationId: altaDeUsuario
+      tags: [Usuarios]
+      summary: Alta administrativa de una cuenta
+      description: |
+        Sólo rol `administrador`. Es la única vía por HTTP para crear cuentas con rol
+        `operador` o `administrador`: el registro público de `POST /auth/registro` admite
+        únicamente `pasajero` y `chofer`, porque dejarlo elegir el rol convertiría el alta en
+        una escalada de privilegios.
+
+        La cuenta nace en estado `activo` y con la contraseña hasheada; la respuesta usa la
+        vista pública del usuario y nunca incluye `hashContrasena`. El email se normaliza
+        igual que en el registro, así que un alta con el mismo email en otra combinación de
+        mayúsculas responde `EMAIL_YA_REGISTRADO`.
+
+        Crea un recurso, por lo que acepta `Idempotency-Key`: un reintento con la misma clave
+        y el mismo cuerpo devuelve la respuesta guardada en vez de crear una segunda cuenta.
+
+        El primer administrador de una base recién migrada no puede salir de acá, porque esta
+        operación exige un administrador autenticado. Para ese arranque en frío está el
+        comando `npm run crear-usuario`, que escribe por el mismo puerto sin exponer nada por
+        HTTP.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AltaDeUsuario'
+      responses:
+        '201':
+          description: Cuenta creada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [usuario]
+                properties:
+                  usuario:
+                    $ref: '#/components/schemas/Usuario'
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '409': {$ref: '#/components/responses/Error409'}
   /operador/viajes:
     get:
       operationId: listarViajesOperacion

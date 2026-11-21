@@ -66,6 +66,7 @@ import {
   crearRevocarSesiones,
 } from './dominio/identidad/casos-uso/sesiones.js';
 import {
+  crearAltaDeUsuario,
   crearCambiarEstadoUsuario,
   crearListarUsuariosAdministracion,
   crearObtenerUsuario,
@@ -269,6 +270,11 @@ export async function crearAplicacion({
     }),
     listarUsuariosAdministracion: crearListarUsuariosAdministracion({
       repositorioUsuarios: repositorios.usuarios,
+    }),
+    altaDeUsuario: crearAltaDeUsuario({
+      repositorioUsuarios: repositorios.usuarios,
+      hasher,
+      reloj: relojSistema,
     }),
     solicitarRecuperacion: crearSolicitarRecuperacion({
       repositorioUsuarios: repositorios.usuarios,

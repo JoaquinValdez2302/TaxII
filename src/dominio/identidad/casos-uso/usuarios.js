@@ -6,6 +6,7 @@ import {
 } from '../../errores.js';
 import { ESTADOS_USUARIO_VALIDOS, ROLES, ROLES_VALIDOS } from '../Usuario.js';
 import { desplazamientoDeCursor, limiteDePagina } from '../../paginacion.js';
+import { altaDeCuenta } from './comun.js';
 
 export function crearObtenerUsuario({ repositorioUsuarios }) {
   return async function obtenerUsuario({ actor, usuarioId }) {
@@ -120,5 +121,40 @@ export function crearListarUsuariosAdministracion({ repositorioUsuarios }) {
           : null,
       total,
     };
+  };
+}
+/**
+ * Alta administrativa de cuentas (`POST /admin/usuarios`). Es la única vía para crear
+ * cuentas con rol `operador` o `administrador`: el registro público sólo admite los roles
+ * de autorregistro, y abrirlo a todos los roles convertiría el alta en una escalada de
+ * privilegios al alcance de cualquiera.
+ *
+ * La autorización se comprueba también acá y no sólo en el middleware, por la misma razón
+ * que en el resto de los casos administrativos: el caso de uso se puede invocar fuera de
+ * HTTP, y la defensa que se evalúa es la del servidor, no la de la ruta.
+ *
+ * El primer administrador de una base vacía no puede salir de acá, porque esta operación
+ * exige uno previo. Para ese arranque en frío está `npm run crear-usuario`, que escribe por
+ * el mismo puerto `RepositorioUsuarios` sin exponer nada por HTTP.
+ */
+export function crearAltaDeUsuario({ repositorioUsuarios, hasher, reloj }) {
+  return async function altaDeUsuario({ actor, email, nombre, contrasena, rol }) {
+    if (actor.rol !== ROLES.ADMINISTRADOR) {
+      throw new ErrorDeAutorizacion(
+        'SOLO_ADMINISTRADOR',
+        'Sólo un administrador puede crear cuentas.',
+      );
+    }
+
+    if (!ROLES_VALIDOS.includes(rol)) {
+      throw new ErrorDeValidacion('DATOS_INVALIDOS', 'El rol no es válido.', [
+        { campo: 'rol', mensaje: `Valores permitidos: ${ROLES_VALIDOS.join(', ')}.` },
+      ]);
+    }
+
+    return altaDeCuenta(
+      { repositorioUsuarios, hasher, reloj },
+      { email, nombre, contrasena, rol },
+    );
   };
 }

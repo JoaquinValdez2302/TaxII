@@ -1,8 +1,14 @@
-import { randomUUID } from 'node:crypto';
-import { ErrorDeConflicto, ErrorDeValidacion } from '../../errores.js';
-import { ROLES_AUTORREGISTRO, Usuario } from '../Usuario.js';
-import { normalizarEmail, validarContrasena, validarNombre } from '../valores.js';
+import { ErrorDeValidacion } from '../../errores.js';
+import { ROLES_AUTORREGISTRO } from '../Usuario.js';
+import { altaDeCuenta } from './comun.js';
 
+/**
+ * Registro público (`POST /auth/registro`). Sólo admite los roles de autorregistro: dejar
+ * que el cuerpo del pedido elija `operador` o `administrador` sería permitir que cualquiera
+ * se autoproclame personal, que es la escalada de privilegios más barata que existe. Las
+ * cuentas con rol elevado se crean desde `POST /admin/usuarios`, o con
+ * `npm run crear-usuario` cuando todavía no hay ningún administrador.
+ */
 export function crearRegistrarUsuario({ repositorioUsuarios, hasher, reloj }) {
   return async function registrarUsuario({ email, nombre, contrasena, rol }) {
     if (!ROLES_AUTORREGISTRO.includes(rol)) {
@@ -13,29 +19,9 @@ export function crearRegistrarUsuario({ repositorioUsuarios, hasher, reloj }) {
       );
     }
 
-    const emailNormalizado = normalizarEmail(email);
-    const nombreLimpio = validarNombre(nombre);
-    validarContrasena(contrasena);
-
-    const existente = await repositorioUsuarios.buscarPorEmailNormalizado(emailNormalizado);
-    if (existente) {
-      throw new ErrorDeConflicto('EMAIL_YA_REGISTRADO', 'Ya existe una cuenta con ese email.');
-    }
-
-    const ahora = reloj.ahora();
-    const usuario = new Usuario({
-      id: randomUUID(),
-      email: emailNormalizado,
-      nombre: nombreLimpio,
-      rol,
-      hashContrasena: await hasher.hashear(contrasena),
-      estado: 'activo',
-      creadoEn: ahora,
-      actualizadoEn: ahora,
-    });
-
-    await repositorioUsuarios.guardar(usuario);
-
-    return usuario.aPublico();
+    return altaDeCuenta(
+      { repositorioUsuarios, hasher, reloj },
+      { email, nombre, contrasena, rol },
+    );
   };
 }

@@ -227,6 +227,65 @@ Reglas:
   específico: el costo está acotado por la paginación y el endpoint queda detrás de
   autenticación y autorización.
 
+### `POST /admin/usuarios`
+
+Sólo rol `administrador`. Es la única vía por HTTP para crear cuentas con rol `operador` o
+`administrador`.
+
+```text
+POST /admin/usuarios
+Authorization: Bearer <token-de-administrador>
+Idempotency-Key: alta-operador-2026-11-21
+Content-Type: application/json
+
+{
+  "email": "operador2@taxii.test",
+  "nombre": "Operador Dos",
+  "contrasena": "Operator456!",
+  "rol": "operador"
+}
+```
+
+Respuesta `201`:
+
+```json
+{
+  "usuario": {
+    "id": "uuid",
+    "email": "operador2@taxii.test",
+    "nombre": "Operador Dos",
+    "rol": "operador",
+    "estado": "activo",
+    "creadoEn": "2026-11-21T21:00:00.000Z"
+  }
+}
+```
+
+Reglas:
+
+- `rol` admite los cuatro valores. El registro público de `POST /auth/registro` sigue
+  limitado a `pasajero` y `chofer`: dejar que el cuerpo del pedido elija el rol convertiría
+  el alta en una escalada de privilegios, que es lo primero que busca un atacante.
+- La autorización se verifica en el middleware y otra vez en el dominio
+  (`SOLO_ADMINISTRADOR`), porque el caso de uso también se puede invocar fuera de HTTP.
+- La cuenta nace `activo` y con la contraseña hasheada con bcrypt. La respuesta usa la vista
+  pública del usuario y nunca incluye `hashContrasena`.
+- El email se normaliza igual que en el registro, así que un alta con el mismo email en otra
+  combinación de mayúsculas o con espacios responde `409 EMAIL_YA_REGISTRADO`.
+- Los campos desconocidos se rechazan con `400 DATOS_INVALIDOS` (`z.strictObject`).
+- Crea un recurso, por lo que acepta `Idempotency-Key`: un reintento con la misma clave y el
+  mismo cuerpo devuelve la respuesta guardada en lugar de crear una segunda cuenta.
+- **Arranque en frío:** esta operación exige un administrador autenticado, así que no puede
+  crear el primero. Sobre una base recién migrada se usa `npm run crear-usuario`, que escribe
+  por el mismo puerto `RepositorioUsuarios` y no expone nada por HTTP.
+
+| Código | Descripción |
+|---|---|
+| `400 DATOS_INVALIDOS` | Cuerpo inválido, campo desconocido o rol fuera de los cuatro válidos. |
+| `401 TOKEN_REQUERIDO` | Falta la sesión. |
+| `403 ROL_INSUFICIENTE` | El actor no es administrador. |
+| `409 EMAIL_YA_REGISTRADO` | Ya existe una cuenta con ese email. |
+
 | Código | Descripción |
 |---|---|
 | `200` | Página del listado de cuentas |
@@ -297,6 +356,7 @@ Al confirmar se revocan todas las sesiones del usuario.
 | `GET /auth/usuarios/:id` ajeno | — | ❌ | ❌ | ❌ | ✅ |
 | `PATCH /auth/usuarios/:id/estado` | — | ❌ | ❌ | ❌ | ✅ |
 | `GET /admin/usuarios` | — | ❌ | ❌ | ❌ | ✅ |
+| `POST /admin/usuarios` | — | ❌ | ❌ | ❌ | ✅ |
 | Revocar sesiones ajenas | — | ❌ | ❌ | ❌ | ✅ |
 
 El rol `operador` no tiene permisos adicionales en M1; en M2 puede consultar perfiles de clientes.
