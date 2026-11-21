@@ -214,6 +214,86 @@ export function comisionYNeto(importeCentavos, comisionPct) {
   return { comisionCentavos, netoCentavos: importeCentavos - comisionCentavos };
 }
 
+const FECHA_ISO_DIA = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Tope del período que puede cubrir una liquidación (RF-7.8). Un año más un día admite tanto
+ * un rango anual inclusivo como el 29 de febrero de un año bisiesto, y evita que una consulta
+ * administrativa pida liquidar toda la historia de un conductor de una sola vez.
+ */
+export const DIAS_MAXIMOS_LIQUIDACION = 366;
+
+function periodoInvalido(campo, mensaje) {
+  throw new ErrorDeValidacion('PERIODO_INVALIDO', 'El período de la liquidación no es válido.', [
+    { campo, mensaje },
+  ]);
+}
+
+/**
+ * Día de una liquidación en formato `AAAA-MM-DD`. Además del formato, exige una fecha real:
+ * `2026-02-30` o `2026-13-01` se rechazan con `PERIODO_INVALIDO` (400) y no se convierten en
+ * otro día por acarreo del calendario.
+ */
+export function diaLiquidacion(valor, campo = 'desde') {
+  if (typeof valor !== 'string' || !FECHA_ISO_DIA.test(valor)) {
+    periodoInvalido(campo, 'Debe ser una fecha en formato AAAA-MM-DD.');
+  }
+  const instante = new Date(`${valor}T00:00:00.000Z`);
+  if (Number.isNaN(instante.getTime()) || instante.toISOString().slice(0, 10) !== valor) {
+    periodoInvalido(campo, 'Debe ser una fecha real en formato AAAA-MM-DD.');
+  }
+  return valor;
+}
+
+/**
+ * Período inclusivo `desde`..`hasta` en UTC. El tope es `DIAS_MAXIMOS_LIQUIDACION`; un rango
+ * invertido o demasiado largo responde `PERIODO_INVALIDO` (400) antes de tocar la persistencia.
+ */
+export function periodoLiquidacion(desde, hasta) {
+  const inicio = diaLiquidacion(desde, 'desde');
+  const fin = diaLiquidacion(hasta, 'hasta');
+  if (fin < inicio) periodoInvalido('hasta', 'No puede ser anterior a desde.');
+
+  const dias =
+    Math.round(
+      (Date.parse(`${fin}T00:00:00.000Z`) - Date.parse(`${inicio}T00:00:00.000Z`)) / 86_400_000,
+    ) + 1;
+  if (dias > DIAS_MAXIMOS_LIQUIDACION) {
+    periodoInvalido('hasta', `El período no puede superar ${DIAS_MAXIMOS_LIQUIDACION} días.`);
+  }
+  return { desde: inicio, hasta: fin };
+}
+
+/**
+ * Neto liquidado de una orden, en centavos enteros. El reintegro reduce el bruto en su importe
+ * nominal y el neto en la parte **proporcional** que representaba la comisión:
+ *
+ * ```text
+ * bruto   = importeCentavos - reintegradoCentavos
+ * neto    = netoCentavos - round(reintegradoCentavos * netoCentavos / importeCentavos)
+ * comision = bruto - neto
+ * ```
+ *
+ * El redondeo ocurre una sola vez y el resultado se acota a `[0, netoCentavos]`, de modo que
+ * un acumulado inconsistente nunca produce una liquidación negativa ni mayor al neto original.
+ * Una orden de importe cero no tiene nada que liquidar y devuelve `0`.
+ */
+export function netoLiquidadoCentavos({ importeCentavos, netoCentavos, reintegradoCentavos = 0 }) {
+  for (const [campo, valor] of [
+    ['importeCentavos', importeCentavos],
+    ['netoCentavos', netoCentavos],
+    ['reintegradoCentavos', reintegradoCentavos],
+  ]) {
+    if (!Number.isInteger(valor) || valor < 0) {
+      invalido(campo, 'Debe ser un importe en centavos entero no negativo.');
+    }
+  }
+  if (importeCentavos === 0) return 0;
+
+  const reduccion = Math.round((reintegradoCentavos * netoCentavos) / importeCentavos);
+  return Math.min(netoCentavos, Math.max(0, netoCentavos - reduccion));
+}
+
 /** Valida y convierte los parámetros que acepta un reemplazo administrativo. */
 export function parametrosDesdeDatos(datos) {
   if (!datos || typeof datos !== 'object') {

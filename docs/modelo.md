@@ -5,9 +5,10 @@ Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes**, **M3 — Cond
 vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho**, **M6 — Viajes y ciclo de
 vida**, incluida la **variante C de viajes compartidos** (ADR 9), y **M7 — Tarifas**, en sus
 cortes de parámetros, cotizaciones, medios de pago simulados, órdenes con
-autorización/captura simuladas, cargos de cancelación y reintegros (ADR 11). El historial
-financiero administrativo y el alta de reintegros ya se consultan por HTTP (corte 4b). Las
-liquidaciones al conductor (RF-7.8) siguen pendientes.
+autorización/captura simuladas, cargos de cancelación, reintegros y liquidaciones al conductor
+(ADR 11). El historial financiero administrativo y el alta de reintegros ya se consultan por
+HTTP (corte 4b); las liquidaciones existen en dominio y persistencia (corte 5a), pero sus
+endpoints llegan en el corte 5b.
 
 ## Principios
 
@@ -431,11 +432,12 @@ principal y a los acompañantes, y el estado por omisión agrupa los tres estado
 
 ## Tarifas (M7)
 
-Esquema `tarifas`. Los cortes 1a, 1b, 2, 3a, 3b, 4a y 4b implementan **parámetros versionados,
-cotizaciones, medios de pago simulados, órdenes de cobro con autorización/captura simuladas,
-el cargo de cancelación como orden, los reintegros totales o parciales y el historial
-financiero administrativo** (RF-7.1 a RF-7.7, este último todavía parcial). No hay pasarela
-real ni llamada de red. Las liquidaciones al conductor (RF-7.8) siguen pendientes del corte 5.
+Esquema `tarifas`. Los cortes 1a, 1b, 2, 3a, 3b, 4a, 4b y 5a implementan **parámetros
+versionados, cotizaciones, medios de pago simulados, órdenes de cobro con autorización/captura
+simuladas, el cargo de cancelación como orden, los reintegros totales o parciales, el historial
+financiero administrativo y las liquidaciones al conductor** (RF-7.1 a RF-7.8, con RF-7.7
+todavía parcial y los endpoints de liquidaciones en el corte 5b). No hay pasarela real ni
+llamada de red; el pago de una liquidación también es simulado.
 
 Expuestos por HTTP (cortes 1b, 2, 3b y 4b): `POST /tarifas/cotizaciones` (sólo `pasajero`,
 acepta `Idempotency-Key` con alcance por dueño) y `GET /tarifas/cotizaciones/{cotizacionId}`
@@ -637,7 +639,8 @@ Invariantes:
   órdenes para operadores y administradores, con filtros opcionales por `estado`, `tipo`,
   `usuarioId`, `viajeId` y días `desde`/`hasta` inclusivos en UTC (`creado_en >= $desde::date`
   y `creado_en < ($hasta::date + interval '1 day')`). Orden `creadoEn DESC, id DESC` y `total`
-  de todas las coincidencias. No reemplaza las liquidaciones de RF-7.8.
+  de todas las coincidencias. Las liquidaciones ya existen (corte 5a), pero este historial
+  todavía no las expone: los endpoints de liquidaciones llegan en el corte 5b.
 
 ### Operaciones e historial financiero
 
@@ -667,6 +670,73 @@ Invariantes:
   del adaptador PostgreSQL; la llamada a la pasarela queda fuera de esa transacción. El
   reintegro también escribe el acumulado y la operación en una sola transacción con
   `SELECT ... FOR UPDATE` sobre la orden.
+
+### Liquidaciones al conductor
+
+Tablas `tarifas.liquidaciones` y `tarifas.liquidacion_ordenes` (corte 5a, RF-7.8). Una
+liquidación agrupa las órdenes de viaje de **un conductor** en un período inclusivo
+`desde`..`hasta` en UTC, medido sobre `ordenes.capturado_en`, y calcula el bruto, la comisión y
+el neto que le corresponden. Los endpoints HTTP llegan en el corte 5b; en este corte existen
+sólo el dominio, los adaptadores y las pruebas.
+
+| Campo (`liquidaciones`) | Tipo | Regla |
+|---|---|---|
+| `id` | UUID | Identidad de la liquidación |
+| `conductorUsuarioId` | UUID | Conductor liquidado |
+| `desde` / `hasta` | date | Días inclusivos en UTC; `hasta >= desde` |
+| `estado` | texto | `pendiente` o `liquidada` |
+| `moneda` | char(3) | Única para todas las órdenes del período |
+| `totalBrutoCentavos` | entero | Suma de los brutos de las líneas |
+| `comisionCentavos` / `totalNetoCentavos` | entero | Reparten exactamente el bruto: `comision + neto = bruto` |
+| `cantidadOrdenes` | entero | Cantidad de líneas |
+| `referencia` | texto \| nulo | `sim-liq-<liquidacionId>` al pagar; nunca una transferencia real |
+| `creadoPor` / `liquidadaPor` | UUID \| nulo | Actor del alta y del pago simulado |
+| `creadoEn` / `actualizadoEn` / `liquidadaEn` | timestamptz | Auditoría |
+
+| Campo (`liquidacion_ordenes`) | Tipo | Regla |
+|---|---|---|
+| `id` | UUID | Identidad de la línea |
+| `liquidacionId` | UUID | FK a `liquidaciones` |
+| `ordenId` | UUID | FK a `ordenes`; **único**, una orden en una sola liquidación |
+| `viajeId` | UUID \| nulo | Viaje de la orden, para el detalle |
+| `importeCentavos` | entero | Bruto liquidado: `importeCentavos - reintegradoCentavos` |
+| `comisionCentavos` / `netoCentavos` | entero | `comision + neto = importe` por línea |
+| `moneda` | char(3) | Moneda de la orden |
+| `capturadoEn` | timestamptz \| nulo | Instante de captura que ubicó la orden en el período |
+| `creadoEn` | timestamptz | Alta de la línea |
+
+Invariantes:
+
+- **Una liquidación por `(conductor, desde, hasta)`**, garantizada por índice único. Repetir la
+  clave devuelve la liquidación existente con `creada: false` y **no recalcula**: las órdenes
+  que hayan aparecido después no se incorporan a un período ya liquidado.
+- **Un período del mismo conductor no puede solaparse con otro**: responde
+  `409 PERIODO_SOLAPADO`. El período es inclusivo, así que `20..20` y `21..21` son contiguos y
+  válidos, pero `20..21` y `21..22` se rechazan.
+- **Una orden pertenece a una sola liquidación**, garantizado por `UNIQUE (orden_id)`. Sólo son
+  candidatas las órdenes `tipo = 'viaje'`, `capturada` o `reintegrada_parcial`, del conductor,
+  con `capturado_en` en la ventana y todavía sin liquidar. Una orden `cancelacion` no tiene
+  conductor y nunca se liquida; una `reintegrada_total` no deja bruto.
+- **Aritmética por línea:** `bruto = importe - reintegrado` y
+  `neto = netoOriginal - round(reintegrado * netoOriginal / importe)`, acotado a
+  `[0, netoOriginal]`; la comisión es la diferencia exacta. Se omiten las líneas con bruto
+  cero; sin líneas, `409 SIN_ORDENES_LIQUIDABLES`. Las monedas distintas responden
+  `409 MONEDA_INCONSISTENTE`.
+- **Alta concurrente:** el adaptador PostgreSQL toma un advisory lock por conductor, devuelve
+  la clave existente o rechaza el solapamiento, y bloquea cada orden candidata con
+  `SELECT ... FOR UPDATE` en orden de `id` para revalidar estado, conductor, ventana y
+  `reintegrado_centavos`. Si una orden cambió entre el cálculo y la escritura responde
+  `409 LIQUIDACION_DESACTUALIZADA`; el operador debe reintentar.
+- **Pago simulado:** `pendiente` → `liquidada` con `referencia = sim-liq-<id>`, `liquidadaEn` y
+  `liquidadaPor`. Pagar una liquidación ya liquidada la devuelve sin cambios. No hay
+  transferencia, cuenta bancaria ni pasarela real.
+- **Una orden liquidada no se reintegra:** responde `409 ORDEN_EN_LIQUIDACION`. La comprobación
+  se hace en el dominio y **también** dentro de la transacción de `RepositorioOrdenes.reintegrar`,
+  después del `SELECT ... FOR UPDATE`, para que la carrera con el alta de la liquidación no
+  deje un asiento inconsistente.
+- La vista pública (`Liquidacion.aPublico()`, `LineaLiquidacion.aPublico()`) expone importes
+  decimales y fechas `AAAA-MM-DD`; no expone `reintegradoCentavos` (dato interno de
+  revalidación), tokens, PAN, CVV ni el `detalle` de las órdenes.
 
 ## Estados
 
@@ -811,9 +881,11 @@ cancelar. La cancelación del conductor antes del inicio devuelve la solicitud a
 ## Próximos módulos
 
 M8 (notificaciones) y M9 (reservas) se agregarán a este documento en sus respectivas fases,
-junto con sus invariantes y diagramas. M7 está implementado hasta el corte 4b: parámetros,
+junto con sus invariantes y diagramas. M7 está implementado hasta el corte 5a: parámetros,
 cotizaciones, medios de pago simulados, órdenes con autorización/captura simuladas, cargos de
-cancelación, reintegros y su historial administrativo (ADR 11). Las **liquidaciones al
-conductor (RF-7.8) siguen pendientes del corte 5**. La variante C ya está implementada en M6:
-capacidad congelada, acompañantes, compatibilidad de ruta, precio calculado por M7 a través de
-`ServicioTarifas` y participantes compartidos en el historial y las calificaciones.
+cancelación, reintegros, su historial administrativo y las **liquidaciones al conductor**
+(RF-7.8) en dominio y persistencia (ADR 11). Los endpoints HTTP de las liquidaciones, con el
+historial administrativo completo de RF-7.7, llegan en el corte 5b. La variante C ya está
+implementada en M6: capacidad congelada, acompañantes, compatibilidad de ruta, precio calculado
+por M7 a través de `ServicioTarifas` y participantes compartidos en el historial y las
+calificaciones.

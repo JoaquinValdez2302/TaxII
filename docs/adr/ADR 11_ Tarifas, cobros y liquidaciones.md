@@ -6,7 +6,8 @@
 - **Requisitos:** RF-7.1 implementado en el corte 1a; RF-7.2 en el corte 2 (medios simulados);
   RF-7.3 y RF-7.6 en los cortes 3a (dominio y persistencia) y 3b (HTTP); RF-7.4 y RF-7.5
   implementados en los cortes 4a (dominio y persistencia) y 4b (HTTP); RF-7.7 **parcial**
-  (historial de órdenes y operaciones, sin liquidaciones); RF-7.8 pendiente del corte 5.
+  (historial de órdenes y operaciones, todavía sin liquidaciones por HTTP); RF-7.8 implementado
+  en dominio y persistencia en el corte 5a, con sus endpoints pendientes del corte 5b.
 
 ## Contexto
 
@@ -265,8 +266,8 @@ de que el pagador tenga método: la orden queda pendiente con su motivo.
 
 Esta adenda documenta lo implementado en los cortes 4a y 4b. **RF-7.4 y RF-7.5 quedan
 implementados**: el cargo de cancelación se registra como una orden más y el reintegro total o
-parcial se ejecuta sin pasarela real. RF-7.7 sigue **parcial** (órdenes y operaciones, sin
-liquidaciones) y RF-7.8 sigue pendiente del corte 5.
+parcial se ejecuta sin pasarela real. RF-7.7 sigue **parcial** (órdenes y operaciones; las
+liquidaciones de RF-7.8 existen desde el corte 5a pero todavía no se exponen por HTTP).
 
 ### Decisión 14: el cargo de cancelación es una orden `cancelacion`
 
@@ -342,10 +343,96 @@ la URL y el actor del token, nunca del cuerpo.
   estados y las operaciones `autorizacion`, `captura`, `rechazo` y `reintegro`.
 - El cobro y el reintegro siguen siendo **simulados**: no hay pasarela real, red,
   conciliación bancaria ni devolución de dinero.
-- Las **liquidaciones al conductor (RF-7.8) siguen pendientes**; `comision_centavos` y
-  `neto_centavos` ya se calculan al capturar, pero no hay liquidación ni asiento de pago.
+- Las **liquidaciones al conductor (RF-7.8)** se agregan en el corte 5a a nivel de dominio y
+  persistencia; `comision_centavos` y `neto_centavos` se calculan al capturar y ahora se
+  agregan en un asiento de liquidación con pago simulado.
 - La API crece con dos endpoints administrativos y sus esquemas Zod; `openapi.yaml` pasa a la
   versión 0.14.0 y `docs/api.md` documenta el contrato.
+
+## Adenda (corte 5a): liquidaciones al conductor
+
+Esta adenda documenta el corte 5a. **RF-7.8 queda implementado a nivel de dominio y
+persistencia, con pago simulado**; los endpoints HTTP y la exposición de las liquidaciones en
+el historial de RF-7.7 son del corte 5b. No se toca `openapi.yaml`, `docs/api.md` ni el README
+en este corte.
+
+### Decisión 18: qué se liquida y cómo se reparte un reintegro
+
+Una liquidación cubre **un conductor** y un rango de días **inclusivo** `desde`..`hasta` en
+UTC, medido sobre `ordenes.capturado_en`. Las candidatas son órdenes `tipo = 'viaje'`, del
+conductor, en estado `capturada` o `reintegrada_parcial`, con `capturado_en` dentro de la
+ventana y que todavía no pertenecen a ninguna liquidación. Las órdenes `cancelacion` nunca se
+liquidan porque no tienen conductor, y una `reintegrada_total` no deja bruto.
+
+Por orden se liquida:
+
+```text
+bruto    = importeCentavos - reintegradoCentavos
+neto     = netoCentavos - round(reintegradoCentavos * netoCentavos / importeCentavos)
+comision = bruto - neto
+```
+
+El neto se acota a `[0, netoCentavos]` y una orden de importe cero devuelve cero. El redondeo
+ocurre una sola vez por línea y la comisión es la **diferencia exacta**, de modo que
+`comision + neto = bruto` en cada línea y, sumando, en el total. Se omiten las líneas con bruto
+cero; si no queda ninguna, el alta responde `409 SIN_ORDENES_LIQUIDABLES`. Todas las
+candidatas deben compartir `moneda`; si no, `409 MONEDA_INCONSISTENTE`.
+
+La intuición del reintegro proporcional: si se devolvió el 40 % del importe, el conductor
+también deja de percibir el 40 % de su neto, sin que la plataforma regale ni retenga centavos
+por el redondeo.
+
+### Decisión 19: idempotencia, solapamiento y bloqueo
+
+La clave de negocio es `(conductorUsuarioId, desde, hasta)` y tiene índice único. Repetirla
+devuelve la liquidación existente con `creada: false` y **no recalcula** aunque hayan aparecido
+órdenes nuevas en el período: un período liquidado es inmutable. Cualquier otro período que se
+solape con uno del mismo conductor responde `409 PERIODO_SOLAPADO`; periodos contiguos (`20..20`
+y `21..21`) son válidos.
+
+`crearSiFalta` es una sola transacción PostgreSQL:
+
+1. `pg_advisory_xact_lock(hashtext('liquidacion:' || conductorUsuarioId))` serializa todas las
+   altas del conductor, incluso de períodos distintos.
+2. Busca la clave exacta y devuelve la existente con sus líneas.
+3. Rechaza el solapamiento.
+4. Bloquea **cada orden candidata con `SELECT ... FOR UPDATE` en orden de `id`** y revalida
+   estado, conductor, ventana de captura, `reintegrado_centavos` y que no esté ya incluida. Si
+   algo cambió responde `409 LIQUIDACION_DESACTUALIZADA` y el operador debe reintentar.
+5. Inserta la liquidación y sus líneas. `UNIQUE (orden_id)` en `liquidacion_ordenes` es la
+   última defensa contra incluir dos veces la misma orden.
+
+El bloqueo de una sola orden en el reintegro y el bloqueo del conjunto ordenado por `id` en la
+liquidación respetan el orden del ADR 4. Si el reintegro gana, la liquidación detecta el
+`reintegrado_centavos` distinto y no escribe; si la liquidación gana, el reintegro que espera el
+`FOR UPDATE` encuentra la línea y responde `409 ORDEN_EN_LIQUIDACION`. El adaptador en memoria
+reproduce la sección crítica sin `await`, pero la garantía real la da el motor;
+`tests/integracion/tarifas-liquidaciones-pg.test.js` la ejercita.
+
+### Decisión 20: pago simulado y guarda del reintegro
+
+`liquidarLiquidacion` pasa la liquidación de `pendiente` a `liquidada` con
+`referencia = 'sim-liq-<liquidacionId>'`, `liquidadaEn` y `liquidadaPor`. No hay pasarela,
+transferencia ni cuenta bancaria: es el mismo criterio que la captura simulada. El `UPDATE` es
+condicional (`WHERE estado = 'pendiente'`), así que repetir el pago devuelve la misma fila sin
+pisar la referencia ni la fecha originales; dos pagos concurrentes terminan ambos con el mismo
+asiento.
+
+Una orden que pertenece a una liquidación ya no se reintegra: `reintegrarOrden` responde
+`409 ORDEN_EN_LIQUIDACION` y **el adaptador de órdenes repite la comprobación dentro de su
+transacción**, después del `SELECT ... FOR UPDATE`, leyendo `tarifas.liquidacion_ordenes`. Sin
+esa segunda comprobación, un reintegro concurrente podría devolver dinero que ya se liquidó al
+conductor.
+
+### Consecuencias de la adenda
+
+- RF-7.8 existe en dominio y persistencia; sus endpoints y la vista de liquidaciones en el
+  historial financiero llegan en el corte 5b.
+- El pago al conductor es **simulado**: no hay transferencia ni conciliación bancaria.
+- Se agregan dos tablas y una migración (`022_tarifas_liquidaciones.sql`), más el adaptador
+  PostgreSQL, el adaptador en memoria y una prueba de integración real.
+- Las liquidaciones no reescriben órdenes: sólo leen su estado, su importe y el acumulado de
+  reintegros bajo bloqueo.
 
 ## Alternativas consideradas
 
@@ -376,12 +463,15 @@ la URL y el actor del token, nunca del cuerpo.
 
 ### Negativas
 
-- Una tabla y una migración nuevas, más un adaptador en memoria y otro PostgreSQL.
+- Una tabla y una migración nuevas, más un adaptador en memoria y otro PostgreSQL. El corte 5a
+  suma dos tablas (`liquidaciones` y `liquidacion_ordenes`) y sus dos adaptadores.
 - La cotización compartida puede diferir en un centavo de la tarifa final.
 - El tipo de vehículo todavía no cambia el precio.
-- El cobro y el reintegro son simulados y la **liquidación al conductor (RF-7.8) sigue
-  pendiente**: un importe con `origen: "tarifas"`, una captura o un reintegro no mueven dinero
-  real.
+- El cobro, el reintegro y la **liquidación al conductor (RF-7.8)** son simulados: un importe
+  con `origen: "tarifas"`, una captura, un reintegro o un pago de liquidación no mueven dinero
+  real. El pago de una liquidación sólo deja un estado y una referencia `sim-liq-<id>`.
+- Un período ya liquidado no incorpora órdenes que se capturen después: la operación debe
+  esperar al siguiente período o corregirse con un reintegro antes de liquidar.
 
 ## Criterios de revisión
 
@@ -415,12 +505,19 @@ la URL y el actor del token, nunca del cuerpo.
   `tests/seguridad/tarifas-reintegros.test.js` y
   `tests/integracion/tarifas-reintegros-pg.test.js`.
 - **RF-7.7 (parcial):** historial de órdenes y operaciones para pasajero y personal; incluye
-  `GET /admin/tarifas/ordenes` y las operaciones `reintegro`. **Sin liquidaciones.**
+  `GET /admin/tarifas/ordenes` y las operaciones `reintegro`. Las liquidaciones existen en
+  dominio y persistencia, pero este historial todavía no las expone; sus endpoints son del
+  corte 5b.
 - **VC-4 / ADR 9:** estimación por pasajero y reparto exacto en la tarifa final.
 - **RNF-08:** una sola versión activa protegida por índice único; reparto sin pérdida de
   centavos.
-- **RF-7.8:** pendiente del corte 5. `comision_centavos` y `neto_centavos` se calculan al
-  capturar, pero no existe liquidación al conductor.
+- **RF-7.8 (corte 5a):** liquidación al conductor con bruto, comisión y neto por orden,
+  período inclusivo en UTC, clave `(conductor, desde, hasta)`, solapamiento rechazado,
+  advisory lock por conductor y `SELECT ... FOR UPDATE` de órdenes en orden de `id`, pago
+  simulado e idempotente y guarda `ORDEN_EN_LIQUIDACION` en el reintegro. `crearLiquidacion`,
+  `obtenerLiquidacion`, `listarLiquidacionesDeConductor`,
+  `listarLiquidacionesAdministracion`, `liquidarLiquidacion` y
+  `tests/integracion/tarifas-liquidaciones-pg.test.js`; endpoints en el corte 5b.
 
 ## Referencias
 
@@ -432,7 +529,9 @@ la URL y el actor del token, nunca del cuerpo.
 - `src/dominio/tarifas/`, `src/infra/db/migraciones/018_tarifas_parametros_cotizaciones.sql`,
   `src/infra/db/migraciones/020_tarifas_ordenes_operaciones.sql`,
   `src/infra/db/migraciones/021_tarifas_cancelacion_reintegros.sql`,
+  `src/infra/db/migraciones/022_tarifas_liquidaciones.sql`,
   `tests/dominio/tarifas/`, `tests/integracion/tarifas-pg.test.js`,
   `tests/integracion/tarifas-reintegros.test.js`,
+  `tests/integracion/tarifas-liquidaciones-pg.test.js`,
   `tests/integracion/tarifas-admin-ordenes.test.js` y
   `tests/integracion/m6-tarifas.test.js`.

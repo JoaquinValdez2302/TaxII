@@ -54,6 +54,16 @@ export const ESTADOS_ORDEN_REINTEGRABLES = Object.freeze([
 ]);
 
 /**
+ * Estados que aportan plata a una liquidación al conductor (RF-7.8): lo capturado y lo que
+ * conserva un saldo parcial. Una orden pendiente o autorizada no cobró nada, una reintegrada
+ * por completo no deja bruto y una `cancelacion` no se liquida porque no tiene conductor.
+ */
+export const ESTADOS_ORDEN_LIQUIDABLES = Object.freeze([
+  ESTADO_ORDEN_CAPTURADA,
+  ESTADO_ORDEN_REINTEGRADA_PARCIAL,
+]);
+
+/**
  * Un rechazo NO es terminal: la orden sigue `pendiente` con `motivoEstado = PAGO_RECHAZADO`
  * y puede reintentarse con otro método. Estos motivos explican el último intento fallido.
  */
@@ -71,6 +81,22 @@ export const TIPOS_OPERACION = Object.freeze([
   TIPO_OPERACION_CAPTURA,
   TIPO_OPERACION_RECHAZO,
   TIPO_OPERACION_REINTEGRO,
+]);
+
+/**
+ * Liquidación al conductor (RF-7.8, esquema `tarifas`, tablas `liquidaciones` y
+ * `liquidacion_ordenes`). Agrupa las órdenes de viaje de un conductor en una ventana de días
+ * UTC inclusiva y calcula el bruto, la comisión y el neto a pagarle.
+ *
+ * El pago es **simulado**: no hay transferencia real, no se llama a ninguna pasarela y no se
+ * guarda una cuenta bancaria. `liquidarLiquidacion` sólo cambia el estado y escribe una
+ * referencia `sim-liq-<id>`.
+ */
+export const ESTADO_LIQUIDACION_PENDIENTE = 'pendiente';
+export const ESTADO_LIQUIDACION_LIQUIDADA = 'liquidada';
+export const ESTADOS_LIQUIDACION = Object.freeze([
+  ESTADO_LIQUIDACION_PENDIENTE,
+  ESTADO_LIQUIDACION_LIQUIDADA,
 ]);
 
 export const ESTADO_OPERACION_APROBADA = 'aprobada';
@@ -252,6 +278,85 @@ export class OrdenCobro {
       reintegrado: centavosADecimal(reintegradoCentavos ?? 0),
       creadoEn,
       actualizadoEn,
+    };
+  }
+}
+
+/**
+ * Liquidación al conductor (RF-7.8, tabla `tarifas.liquidaciones`). Cubre un conductor y un
+ * rango de días **inclusivo** `desde`..`hasta` en UTC sobre `ordenes.capturado_en`.
+ *
+ * `totalBrutoCentavos` es lo efectivamente capturado menos lo reintegrado;
+ * `comisionCentavos` es la comisión retenida y `totalNetoCentavos` lo que recibe el conductor.
+ * La suma de las líneas coincide exactamente con los totales, sin redondeos acumulados.
+ *
+ * `aPublico()` expone importes decimales y las fechas tal como se guardaron (`AAAA-MM-DD`),
+ * pero nunca el detalle interno ni datos de la pasarela.
+ */
+export class Liquidacion {
+  constructor(datos) {
+    Object.assign(this, datos);
+  }
+
+  aPublico() {
+    const {
+      id, conductorUsuarioId, desde, hasta, estado, moneda, totalBrutoCentavos,
+      comisionCentavos, totalNetoCentavos, cantidadOrdenes, referencia, creadoPor,
+      creadoEn, actualizadoEn, liquidadaEn, liquidadaPor,
+    } = this;
+
+    return {
+      id,
+      conductorUsuarioId,
+      desde,
+      hasta,
+      estado,
+      moneda,
+      totalBruto: centavosADecimal(totalBrutoCentavos),
+      comision: centavosADecimal(comisionCentavos),
+      totalNeto: centavosADecimal(totalNetoCentavos),
+      cantidadOrdenes,
+      referencia,
+      creadoPor,
+      creadoEn,
+      actualizadoEn,
+      liquidadaEn,
+      liquidadaPor,
+    };
+  }
+}
+
+/**
+ * Línea de una liquidación (tabla `tarifas.liquidacion_ordenes`): el aporte de **una** orden de
+ * cobro a la liquidación. `importeCentavos` es el bruto liquidado de esa orden
+ * (`importeCentavos - reintegradoCentavos`) y `comisionCentavos + netoCentavos` suman
+ * exactamente ese bruto.
+ *
+ * `reintegradoCentavos` es un dato **interno** que el adaptador PostgreSQL usa para verificar
+ * que la orden no cambió entre el cálculo y la escritura (`LIQUIDACION_DESACTUALIZADA`); no
+ * sale por `aPublico()`.
+ */
+export class LineaLiquidacion {
+  constructor(datos) {
+    Object.assign(this, datos);
+  }
+
+  aPublico() {
+    const {
+      id, liquidacionId, ordenId, viajeId, importeCentavos, moneda, comisionCentavos,
+      netoCentavos, capturadoEn,
+    } = this;
+
+    return {
+      id,
+      liquidacionId,
+      ordenId,
+      viajeId,
+      importe: centavosADecimal(importeCentavos),
+      moneda,
+      comision: centavosADecimal(comisionCentavos),
+      neto: centavosADecimal(netoCentavos),
+      capturadoEn,
     };
   }
 }

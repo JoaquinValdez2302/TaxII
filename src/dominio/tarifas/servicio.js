@@ -6,19 +6,21 @@ import {
 import { ROLES } from '../identidad/Usuario.js';
 import { desplazamientoDeCursor, limiteDePagina } from '../paginacion.js';
 import {
-  Cotizacion, ESTADO_METODO_PAGO_ACTIVO, ESTADO_ORDEN_CAPTURADA, ESTADO_ORDEN_PENDIENTE,
-  ESTADO_OPERACION_APROBADA, ESTADO_OPERACION_CAPTURADA, ESTADO_OPERACION_RECHAZADA,
-  ESTADOS_ORDEN, ESTADOS_ORDEN_REINTEGRABLES, MetodoPago, MOTIVO_CAPTURA_NO_DISPONIBLE,
-  MOTIVO_PAGO_RECHAZADO, MOTIVO_SIN_METODO_PAGO, OperacionPago, OrdenCobro, ORIGEN_TARIFAS,
-  ParametrosTarifa, REGLA_REPARTO_PARTES_IGUALES, TIPO_METODO_PAGO_SIMULADO,
-  TIPO_OPERACION_AUTORIZACION, TIPO_OPERACION_CAPTURA, TIPO_OPERACION_RECHAZO,
-  TIPO_ORDEN_CANCELACION, TIPO_ORDEN_VIAJE, TIPOS_ORDEN,
+  Cotizacion, ESTADO_LIQUIDACION_PENDIENTE, ESTADO_METODO_PAGO_ACTIVO, ESTADO_ORDEN_CAPTURADA,
+  ESTADO_ORDEN_PENDIENTE, ESTADO_OPERACION_APROBADA, ESTADO_OPERACION_CAPTURADA,
+  ESTADO_OPERACION_RECHAZADA, ESTADOS_LIQUIDACION, ESTADOS_ORDEN, ESTADOS_ORDEN_REINTEGRABLES,
+  LineaLiquidacion, Liquidacion, MetodoPago, MOTIVO_CAPTURA_NO_DISPONIBLE, MOTIVO_PAGO_RECHAZADO,
+  MOTIVO_SIN_METODO_PAGO, OperacionPago, OrdenCobro, ORIGEN_TARIFAS, ParametrosTarifa,
+  REGLA_REPARTO_PARTES_IGUALES, TIPO_METODO_PAGO_SIMULADO, TIPO_OPERACION_AUTORIZACION,
+  TIPO_OPERACION_CAPTURA, TIPO_OPERACION_RECHAZO, TIPO_ORDEN_CANCELACION, TIPO_ORDEN_VIAJE,
+  TIPOS_ORDEN,
 } from './modelos.js';
 import {
   accesibleTarifa, aliasMetodoPago, cantidadPasajerosTarifa, centavosADecimal,
   comisionYNeto, datosTokenizado, desglosePublico, importeReintegroCentavos, motivoReintegro,
-  parametrosDesdeDatos, pasajerosTarifa, plazasTarifa, predeterminadoMetodoPago, puntoTarifa,
-  recorridoValido, repartirEnCentavos, rutaTarifa, tipoVehiculoTarifa, ttlValido,
+  netoLiquidadoCentavos, parametrosDesdeDatos, pasajerosTarifa, periodoLiquidacion, plazasTarifa,
+  predeterminadoMetodoPago, puntoTarifa, recorridoValido, repartirEnCentavos, rutaTarifa,
+  tipoVehiculoTarifa, ttlValido,
 } from './valores.js';
 
 /**
@@ -79,6 +81,92 @@ function diaFiltro(valor, campo) {
   return valor;
 }
 
+function filtroLiquidacionInvalido(campo, mensaje) {
+  throw new ErrorDeValidacion(
+    'DATOS_INVALIDOS',
+    'Los filtros de liquidaciones no son válidos.',
+    [{ campo, mensaje }],
+  );
+}
+
+function estadoLiquidacionFiltro(valor) {
+  if (valor === undefined || valor === null) return null;
+  if (!ESTADOS_LIQUIDACION.includes(valor)) {
+    filtroLiquidacionInvalido(
+      'estado',
+      `Valores permitidos: ${ESTADOS_LIQUIDACION.join(', ')}.`,
+    );
+  }
+  return valor;
+}
+
+function uuidLiquidacionFiltro(valor, campo) {
+  if (valor === undefined || valor === null) return null;
+  if (typeof valor !== 'string' || !UUID_FILTRO.test(valor)) {
+    filtroLiquidacionInvalido(campo, 'Debe ser un UUID.');
+  }
+  return valor;
+}
+
+function diaLiquidacionFiltro(valor, campo) {
+  if (valor === undefined || valor === null) return null;
+  if (typeof valor !== 'string' || !FECHA_ISO_DIA.test(valor)) {
+    filtroLiquidacionInvalido(campo, 'Debe ser una fecha en formato AAAA-MM-DD.');
+  }
+  const instante = new Date(`${valor}T00:00:00.000Z`);
+  if (Number.isNaN(instante.getTime()) || instante.toISOString().slice(0, 10) !== valor) {
+    filtroLiquidacionInvalido(campo, 'Debe ser una fecha real en formato AAAA-MM-DD.');
+  }
+  return valor;
+}
+
+function conductorDeLiquidacion(valor) {
+  if (typeof valor !== 'string' || !UUID_FILTRO.test(valor)) {
+    throw new ErrorDeValidacion(
+      'DATO_TARIFA_INVALIDO',
+      'Los datos de la liquidación no son válidos.',
+      [{ campo: 'conductorUsuarioId', mensaje: 'Debe ser un UUID.' }],
+    );
+  }
+  return valor;
+}
+
+/**
+ * Línea de liquidación de una orden, en centavos enteros. El bruto descuenta el reintegro
+ * acumulado y la comisión es la diferencia exacta contra el neto proporcional, de modo que
+ * `comision + neto = bruto` en cada línea (ADR 11, adenda del corte 5).
+ */
+function lineaLiquidacion({ liquidacionId, orden, instante }) {
+  const reintegradoCentavos = orden.reintegradoCentavos ?? 0;
+  const brutoCentavos = orden.importeCentavos - reintegradoCentavos;
+  const netoCentavos = netoLiquidadoCentavos({
+    importeCentavos: orden.importeCentavos,
+    netoCentavos: orden.netoCentavos ?? 0,
+    reintegradoCentavos,
+  });
+  return new LineaLiquidacion({
+    id: randomUUID(),
+    liquidacionId,
+    ordenId: orden.id,
+    viajeId: orden.viajeId ?? null,
+    importeCentavos: brutoCentavos,
+    comisionCentavos: brutoCentavos - netoCentavos,
+    netoCentavos,
+    moneda: orden.moneda,
+    capturadoEn: orden.capturadoEn,
+    creadoEn: instante,
+    // Dato interno: el adaptador lo compara con la fila bloqueada antes de escribir.
+    reintegradoCentavos,
+  });
+}
+
+function sinOrdenesLiquidables() {
+  throw new ErrorDeConflicto(
+    'SIN_ORDENES_LIQUIDABLES',
+    'El período no tiene órdenes de viaje liquidables para el conductor.',
+  );
+}
+
 /**
  * Fórmula única del cargo de cancelación (RF-7.4): base más el costo del kilómetro estimado,
  * acotado por el tope de la versión vigente. La comparten la cotización pura y el registro
@@ -106,10 +194,10 @@ function cargoCancelacionCalculado(parametros, viaje, motivo) {
 }
 
 /**
- * M7 — Tarifas, cortes 1a, 1b, 2, 3a, 3b y 4a: parámetros persistidos, cotizaciones, precios que
- * consume M6, medios de pago simulados (RF-7.2), órdenes de cobro con autorización y captura
- * simuladas (RF-7.3 y RF-7.6), cargo de cancelación como orden (RF-7.4) y reintegros totales o
- * parciales (RF-7.5).
+ * M7 — Tarifas, cortes 1a, 1b, 2, 3a, 3b, 4a y 5a: parámetros persistidos, cotizaciones,
+ * precios que consume M6, medios de pago simulados (RF-7.2), órdenes de cobro con autorización
+ * y captura simuladas (RF-7.3 y RF-7.6), cargo de cancelación como orden (RF-7.4), reintegros
+ * totales o parciales (RF-7.5) y liquidaciones al conductor (RF-7.8, dominio y persistencia).
  *
  * No hay pasarela real ni red. La pasarela simulada es determinista e idempotente por orden,
  * y el tokenizador convierte los tokens opacos en una referencia no sensible: ni el token ni
@@ -129,6 +217,7 @@ export function crearServicioTarifas({
   repositorio,
   repositorioMetodosPago,
   repositorioOrdenes,
+  repositorioLiquidaciones,
   tokenizador,
   pasarelaPagos,
   servicioMapas,
@@ -200,6 +289,18 @@ export function crearServicioTarifas({
       noDisponible('Las órdenes de cobro no están disponibles.');
     }
     return repositorioOrdenes;
+  }
+
+  /**
+   * Las liquidaciones al conductor (RF-7.8) se agregaron en el corte 5a. Igual que las
+   * órdenes, la inyección es opcional: un consumidor que sólo usa los precios de M7 sigue
+   * arrancando, y las operaciones de liquidación responden `503` en vez de romper.
+   */
+  function repositorioDeLiquidaciones() {
+    if (!repositorioLiquidaciones) {
+      noDisponible('Las liquidaciones al conductor no están disponibles.');
+    }
+    return repositorioLiquidaciones;
   }
 
   function pasarelaDePagos() {
@@ -1067,6 +1168,19 @@ export function crearServicioTarifas({
       if (!orden) {
         throw new ErrorNoEncontrado('ORDEN_NO_ENCONTRADA', 'La orden de cobro no existe.');
       }
+      // Una orden ya liquidada al conductor no se reintegra: la liquidación se calculó con lo
+      // efectivamente capturado y devolver dinero después dejaría el asiento inconsistente.
+      // El adaptador vuelve a comprobarlo dentro de su transacción; esta lectura temprana sólo
+      // evita llegar a la sección crítica con una orden que ya pertenece a una liquidación.
+      if (repositorioLiquidaciones) {
+        const enLiquidacion = await repositorioLiquidaciones.buscarLiquidacionDeOrden(orden.id);
+        if (enLiquidacion) {
+          throw new ErrorDeConflicto(
+            'ORDEN_EN_LIQUIDACION',
+            'La orden de cobro ya pertenece a una liquidación al conductor.',
+          );
+        }
+      }
       if (!ESTADOS_ORDEN_REINTEGRABLES.includes(orden.estado)) {
         throw new ErrorDeConflicto(
           'ORDEN_NO_REINTEGRABLE',
@@ -1120,6 +1234,251 @@ export function crearServicioTarifas({
         orden: resultado.orden.aPublico(),
         operacion: resultado.operacion.aPublico(),
       };
+    },
+
+    /**
+     * RF-7.8 — crea la liquidación de un conductor para un período **inclusivo** en UTC.
+     *
+     * Sólo operadores y administradores. Se toman las órdenes `tipo = 'viaje'`, capturadas o
+     * parcialmente reintegradas, del conductor, con `capturado_en` dentro de `desde`..`hasta`
+     * que todavía no pertenecen a otra liquidación. Todas deben compartir moneda
+     * (`MONEDA_INCONSISTENTE`, 409). Sin candidatos —o con todos sus brutos en cero— responde
+     * `SIN_ORDENES_LIQUIDABLES` (409).
+     *
+     * La clave de negocio `(conductor, desde, hasta)` es idempotente: repetir la llamada
+     * devuelve la liquidación existente con `creada: false` **sin recalcular** aunque hayan
+     * aparecido órdenes nuevas. Otro período que se solape con uno existente del mismo
+     * conductor responde `PERIODO_SOLAPADO` (409). El adaptador es la garantía real de ambas
+     * reglas; acá se consulta antes sólo para no recalcular un replay.
+     *
+     * Devolver `creada` permite al corte 5b distinguir si la respuesta HTTP corresponde a un
+     * alta (`201`) o a la repetición idempotente de una clave existente (`200`).
+     */
+    async crearLiquidacion({ actor, conductorUsuarioId, desde, hasta }) {
+      if (!esPersonal(actor)) {
+        throw new ErrorDeAutorizacion(
+          'ROL_INSUFICIENTE',
+          'Se requiere un operador o un administrador para crear una liquidación.',
+        );
+      }
+      const conductor = conductorDeLiquidacion(conductorUsuarioId);
+      const periodo = periodoLiquidacion(desde, hasta);
+      const liquidaciones = repositorioDeLiquidaciones();
+
+      const existente = await liquidaciones.buscarPorClave({
+        conductorUsuarioId: conductor,
+        desde: periodo.desde,
+        hasta: periodo.hasta,
+      });
+      if (existente) {
+        const lineas = await liquidaciones.listarLineas(existente.id);
+        return {
+          liquidacion: existente.aPublico(),
+          lineas: lineas.map((linea) => linea.aPublico()),
+          creada: false,
+        };
+      }
+
+      const ordenes = await liquidaciones.listarLiquidables({
+        conductorUsuarioId: conductor,
+        ...periodo,
+      });
+      if (ordenes.length === 0) sinOrdenesLiquidables();
+      if (new Set(ordenes.map((orden) => orden.moneda)).size > 1) {
+        throw new ErrorDeConflicto(
+          'MONEDA_INCONSISTENTE',
+          'Las órdenes del período no comparten la misma moneda.',
+        );
+      }
+
+      const instante = ahora();
+      const id = randomUUID();
+      const lineas = ordenes
+        .map((orden) => lineaLiquidacion({ liquidacionId: id, orden, instante }))
+        // Una orden cuyo reintegro agotó el bruto no aporta nada a la liquidación.
+        .filter((linea) => linea.importeCentavos > 0);
+      if (lineas.length === 0) sinOrdenesLiquidables();
+
+      const totalBrutoCentavos = lineas.reduce(
+        (total, linea) => total + linea.importeCentavos,
+        0,
+      );
+      const comisionCentavos = lineas.reduce(
+        (total, linea) => total + linea.comisionCentavos,
+        0,
+      );
+      const totalNetoCentavos = lineas.reduce(
+        (total, linea) => total + linea.netoCentavos,
+        0,
+      );
+
+      const liquidacion = new Liquidacion({
+        id,
+        conductorUsuarioId: conductor,
+        desde: periodo.desde,
+        hasta: periodo.hasta,
+        estado: ESTADO_LIQUIDACION_PENDIENTE,
+        moneda: lineas[0].moneda,
+        totalBrutoCentavos,
+        comisionCentavos,
+        totalNetoCentavos,
+        cantidadOrdenes: lineas.length,
+        referencia: null,
+        creadoPor: actor.id,
+        creadoEn: instante,
+        actualizadoEn: instante,
+        liquidadaEn: null,
+        liquidadaPor: null,
+      });
+
+      // El adaptador vuelve a verificar la clave, el solapamiento y cada orden bajo bloqueo;
+      // si otra petición ganó la carrera, devuelve su liquidación con `creada: false`.
+      const resultado = await liquidaciones.crearSiFalta({ liquidacion, lineas });
+      return {
+        liquidacion: resultado.liquidacion.aPublico(),
+        lineas: resultado.lineas.map((linea) => linea.aPublico()),
+        creada: resultado.creada,
+      };
+    },
+
+    /**
+     * Detalle de una liquidación con sus líneas públicas en `ordenes`. El conductor dueño y el
+     * personal de operación pueden leerla; cualquier otro usuario recibe `403 LIQUIDACION_AJENA`
+     * y una liquidación inexistente, `404 LIQUIDACION_NO_ENCONTRADA`.
+     */
+    async obtenerLiquidacion({ actor, liquidacionId }) {
+      const liquidaciones = repositorioDeLiquidaciones();
+      const liquidacion = await liquidaciones.buscar(liquidacionId);
+      if (!liquidacion) {
+        throw new ErrorNoEncontrado(
+          'LIQUIDACION_NO_ENCONTRADA',
+          'La liquidación no existe.',
+        );
+      }
+      const autorizado = liquidacion.conductorUsuarioId === actor?.id || esPersonal(actor);
+      if (!autorizado) {
+        throw new ErrorDeAutorizacion(
+          'LIQUIDACION_AJENA',
+          'La liquidación pertenece a otro conductor.',
+        );
+      }
+
+      const lineas = await liquidaciones.listarLineas(liquidacion.id);
+      return {
+        liquidacion: liquidacion.aPublico(),
+        ordenes: lineas.map((linea) => linea.aPublico()),
+      };
+    },
+
+    /**
+     * Liquidaciones propias del conductor autenticado: sólo rol `chofer`. Orden estable
+     * `desde DESC, creadoEn DESC, id DESC` —primero el período más reciente— con
+     * cursor-desplazamiento y `total` de todas las liquidaciones, no sólo de la página.
+     */
+    async listarLiquidacionesDeConductor({ actor, limite, cursor }) {
+      if (actor?.rol !== ROLES.CHOFER) {
+        throw new ErrorDeAutorizacion(
+          'ROL_INSUFICIENTE',
+          'Se requiere el rol de chofer para consultar sus liquidaciones.',
+        );
+      }
+      const limiteNumerico = limiteDePagina(limite);
+      const desplazamiento = desplazamientoDeCursor(cursor);
+      const { liquidaciones, total } =
+        await repositorioDeLiquidaciones().listarPorConductor({
+          conductorUsuarioId: actor.id,
+          limite: limiteNumerico,
+          desplazamiento,
+        });
+
+      return {
+        liquidaciones: liquidaciones.map((liquidacion) => liquidacion.aPublico()),
+        siguienteCursor:
+          desplazamiento + limiteNumerico < total
+            ? String(desplazamiento + limiteNumerico)
+            : null,
+        total,
+      };
+    },
+
+    /**
+     * Historial administrativo de liquidaciones (RF-7.8, corte 5b). Sólo operadores y
+     * administradores. `conductorUsuarioId` y `estado` filtran por conductor y por estado;
+     * `desde`/`hasta` son días `AAAA-MM-DD` inclusivos en UTC sobre `creado_en`, la misma
+     * semántica que el historial administrativo de órdenes. Orden
+     * `desde DESC, creadoEn DESC, id DESC` y `total` de todas las coincidencias.
+     */
+    async listarLiquidacionesAdministracion({
+      actor, conductorUsuarioId, estado, desde, hasta, limite, cursor,
+    }) {
+      if (!esPersonal(actor)) {
+        throw new ErrorDeAutorizacion(
+          'ROL_INSUFICIENTE',
+          'Se requiere un operador o un administrador para consultar las liquidaciones.',
+        );
+      }
+      const conductorValidado = uuidLiquidacionFiltro(
+        conductorUsuarioId,
+        'conductorUsuarioId',
+      );
+      const estadoValidado = estadoLiquidacionFiltro(estado);
+      const desdeValidado = diaLiquidacionFiltro(desde, 'desde');
+      const hastaValidado = diaLiquidacionFiltro(hasta, 'hasta');
+      const limiteNumerico = limiteDePagina(limite);
+      const desplazamiento = desplazamientoDeCursor(cursor);
+
+      const { liquidaciones, total } =
+        await repositorioDeLiquidaciones().listarAdministracion({
+          conductorUsuarioId: conductorValidado,
+          estado: estadoValidado,
+          desde: desdeValidado,
+          hasta: hastaValidado,
+          limite: limiteNumerico,
+          desplazamiento,
+        });
+
+      return {
+        liquidaciones: liquidaciones.map((liquidacion) => liquidacion.aPublico()),
+        siguienteCursor:
+          desplazamiento + limiteNumerico < total
+            ? String(desplazamiento + limiteNumerico)
+            : null,
+        total,
+      };
+    },
+
+    /**
+     * RF-7.8 — pago **simulado** de una liquidación pendiente. Escribe
+     * `referencia = 'sim-liq-<liquidacionId>'`, `liquidadaEn` y `liquidadaPor`, y pasa el
+     * estado a `liquidada`. No hay transferencia ni pasarela real.
+     *
+     * Es idempotente: pagar una liquidación ya `liquidada` la devuelve sin cambios, con la
+     * misma referencia y fecha. El `UPDATE ... WHERE estado = 'pendiente'` del adaptador deja
+     * que dos pagos concurrentes terminen ambos con la misma fila.
+     */
+    async liquidarLiquidacion({ actor, liquidacionId }) {
+      if (!esPersonal(actor)) {
+        throw new ErrorDeAutorizacion(
+          'ROL_INSUFICIENTE',
+          'Se requiere un operador o un administrador para pagar una liquidación.',
+        );
+      }
+      const liquidaciones = repositorioDeLiquidaciones();
+      const liquidacion = await liquidaciones.buscar(liquidacionId);
+      if (!liquidacion) {
+        throw new ErrorNoEncontrado(
+          'LIQUIDACION_NO_ENCONTRADA',
+          'La liquidación no existe.',
+        );
+      }
+
+      const actualizada = await liquidaciones.marcarLiquidada({
+        liquidacionId: liquidacion.id,
+        referencia: `sim-liq-${liquidacion.id}`,
+        actorUsuarioId: actor.id,
+        ahora: ahora(),
+      });
+      return { liquidacion: (actualizada ?? liquidacion).aPublico() };
     },
 
     /**

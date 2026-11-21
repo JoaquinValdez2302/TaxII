@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { ErrorDeConflicto } from '../../../dominio/errores.js';
 import {
   ESTADO_OPERACION_REINTEGRADA, ESTADO_ORDEN_REINTEGRADA_PARCIAL,
   ESTADO_ORDEN_REINTEGRADA_TOTAL, ESTADOS_ORDEN_REINTEGRABLES, OperacionPago, OrdenCobro,
   TIPO_OPERACION_REINTEGRO,
 } from '../../../dominio/tarifas/modelos.js';
 
-const ORDEN = `id, usuario_id, conductor_usuario_id, viaje_id, reserva_id, cotizacion_id,
+export const ORDEN = `id, usuario_id, conductor_usuario_id, viaje_id, reserva_id, cotizacion_id,
   tipo, estado, importe_centavos, moneda, comision_centavos, neto_centavos,
   reintegrado_centavos, metodo_pago_id, regla_reparto, detalle, motivo_estado,
   creado_en, actualizado_en, capturado_en`;
@@ -13,7 +14,7 @@ const ORDEN = `id, usuario_id, conductor_usuario_id, viaje_id, reserva_id, cotiz
 const OPERACION = `id, orden_id, tipo, estado, importe_centavos, moneda, referencia, datos,
   ocurrido_en, actor_usuario_id`;
 
-function mapearOrden(fila) {
+export function mapearOrden(fila) {
   return fila && new OrdenCobro({
     id: fila.id,
     usuarioId: fila.usuario_id,
@@ -338,6 +339,10 @@ export function crearRepositorioOrdenesPg(pool) {
      * revalida estado y saldo antes de escribir, de modo que dos reintegros concurrentes con
      * claves distintas no pueden superar el importe capturado. La operación `reintegro` se
      * inserta en la misma transacción; la referencia la genera el dominio.
+     *
+     * Desde el corte 5a, una orden incluida en `tarifas.liquidacion_ordenes` lanza
+     * `ORDEN_EN_LIQUIDACION` (409): la liquidación se calculó con lo capturado y devolver
+     * dinero después dejaría el asiento del conductor inconsistente.
      */
     async reintegrar({
       ordenId, importeCentavos, motivo, actorUsuarioId, referencia, ahora,
@@ -348,7 +353,22 @@ export function crearRepositorioOrdenesPg(pool) {
           [ordenId],
         );
         const orden = mapearOrden(rows[0]);
-        if (!orden || !ESTADOS_ORDEN_REINTEGRABLES.includes(orden.estado)) {
+        if (!orden) return null;
+        // Una orden que ya pertenece a una liquidación no se reintegra: la liquidación se
+        // calculó con lo capturado y una devolución posterior dejaría el asiento inconsistente.
+        // La comprobación va después del `FOR UPDATE` para que la carrera con la creación de la
+        // liquidación se resuelva en un único orden de bloqueo.
+        const { rows: enLiquidacion } = await cliente.query(
+          `SELECT 1 FROM tarifas.liquidacion_ordenes WHERE orden_id = $1 LIMIT 1`,
+          [ordenId],
+        );
+        if (enLiquidacion.length > 0) {
+          throw new ErrorDeConflicto(
+            'ORDEN_EN_LIQUIDACION',
+            'La orden de cobro ya pertenece a una liquidación al conductor.',
+          );
+        }
+        if (!ESTADOS_ORDEN_REINTEGRABLES.includes(orden.estado)) {
           return null;
         }
         if (!Number.isInteger(importeCentavos) || importeCentavos <= 0) return null;

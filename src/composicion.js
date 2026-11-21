@@ -18,6 +18,7 @@ import { crearRepositorioViajesPg } from './infra/db/viajes/repositorioViajesPg.
 import { crearRepositorioTarifasPg } from './infra/db/tarifas/repositorioTarifasPg.js';
 import { crearRepositorioMetodosPagoPg } from './infra/db/tarifas/repositorioMetodosPagoPg.js';
 import { crearRepositorioOrdenesPg } from './infra/db/tarifas/repositorioOrdenesPg.js';
+import { crearRepositorioLiquidacionesPg } from './infra/db/tarifas/repositorioLiquidacionesPg.js';
 import { crearRepositorioUsuariosMemoria } from './infra/memoria/identidad/repositorioUsuariosMemoria.js';
 import { crearRepositorioSesionesMemoria } from './infra/memoria/identidad/repositorioSesionesMemoria.js';
 import { crearRepositorioRecuperacionMemoria } from './infra/memoria/identidad/repositorioRecuperacionMemoria.js';
@@ -33,6 +34,7 @@ import { crearRepositorioViajesMemoria } from './infra/memoria/viajes/repositori
 import { crearRepositorioTarifasMemoria } from './infra/memoria/tarifas/repositorioTarifasMemoria.js';
 import { crearRepositorioMetodosPagoMemoria } from './infra/memoria/tarifas/repositorioMetodosPagoMemoria.js';
 import { crearRepositorioOrdenesMemoria } from './infra/memoria/tarifas/repositorioOrdenesMemoria.js';
+import { crearRepositorioLiquidacionesMemoria } from './infra/memoria/tarifas/repositorioLiquidacionesMemoria.js';
 import { crearServicioMapasFalso } from './infra/memoria/mapas/servicioMapasFalso.js';
 import { crearServicioMapasHaversine } from './infra/externos/mapas/servicioMapasHaversine.js';
 import { crearLimpiezaUbicacion } from './infra/ubicacion/limpieza.js';
@@ -99,6 +101,11 @@ import { crearCasosViajes } from './dominio/viajes/servicio.js';
 import { crearServicioTarifas } from './dominio/tarifas/servicio.js';
 
 export function crearRepositoriosMemoria({ parametrosTarifa } = {}) {
+  // Mismo `Set` para los dos adaptadores: emula el `UNIQUE (orden_id)` de
+  // `tarifas.liquidacion_ordenes` y permite que el reintegro vea una orden ya liquidada.
+  const ordenesEnLiquidacion = new Set();
+  const ordenes = crearRepositorioOrdenesMemoria({ ordenesEnLiquidacion });
+
   return {
     usuarios: crearRepositorioUsuariosMemoria(),
     sesiones: crearRepositorioSesionesMemoria(),
@@ -116,7 +123,11 @@ export function crearRepositoriosMemoria({ parametrosTarifa } = {}) {
     viajes: crearRepositorioViajesMemoria(),
     tarifas: crearRepositorioTarifasMemoria({ parametrosIniciales: parametrosTarifa }),
     metodosPago: crearRepositorioMetodosPagoMemoria(),
-    ordenes: crearRepositorioOrdenesMemoria(),
+    ordenes,
+    liquidaciones: crearRepositorioLiquidacionesMemoria({
+      repositorioOrdenes: ordenes,
+      ordenesEnLiquidacion,
+    }),
   };
 }
 
@@ -139,6 +150,7 @@ export function crearRepositoriosPg(pool) {
     tarifas: crearRepositorioTarifasPg(pool),
     metodosPago: crearRepositorioMetodosPagoPg(pool),
     ordenes: crearRepositorioOrdenesPg(pool),
+    liquidaciones: crearRepositorioLiquidacionesPg(pool),
   };
 }
 
@@ -377,17 +389,19 @@ export async function crearAplicacion({
   const busEventosViajes = dependencias.busEventosViajes ?? crearBusEventosMemoria({ logger });
 
   /**
-   * M7 — Tarifas, cortes 1a, 1b, 2 y 3a. Se construye antes que M6 porque M6 consume el puerto
-   * `ServicioTarifas` para el cargo de cancelación, el precio compartido y el registro de la
-   * tarifa final. Usa el puerto `ServicioMapas` directamente; así M7 no depende del servicio
-   * de ubicación de M4. Los medios de pago y la pasarela son simulados: no hay red, no se
-   * recibe un PAN y las referencias son deterministas por orden.
+   * M7 — Tarifas, cortes 1a, 1b, 2, 3a, 4a, 4b y 5a. Se construye antes que M6 porque M6
+   * consume el puerto `ServicioTarifas` para el cargo de cancelación, el precio compartido y
+   * el registro de la tarifa final. Usa el puerto `ServicioMapas` directamente; así M7 no
+   * depende del servicio de ubicación de M4. Los medios de pago, la pasarela y las
+   * liquidaciones son simulados: no hay red, no se recibe un PAN y las referencias son
+   * deterministas por orden o por liquidación.
    */
   const pasarelaPagos = dependencias.pasarelaPagos ?? crearPasarelaPagosSimulada();
   const casosTarifas = instrumentarCasos('tarifas', crearServicioTarifas({
     repositorio: repositorios.tarifas,
     repositorioMetodosPago: repositorios.metodosPago,
     repositorioOrdenes: repositorios.ordenes,
+    repositorioLiquidaciones: repositorios.liquidaciones,
     tokenizador: crearTokenizadorSimulado(),
     pasarelaPagos,
     servicioMapas,
@@ -457,13 +471,14 @@ export async function crearAplicacion({
       return true;
     }
     const { rows } = await pool.query(
-      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho, to_regclass('viajes.viajes') AS viajes, to_regclass('viajes.pasajeros') AS pasajeros, to_regclass('tarifas.parametros') AS tarifas_parametros, to_regclass('tarifas.cotizaciones') AS tarifas_cotizaciones, to_regclass('tarifas.metodos_pago') AS tarifas_metodos_pago, to_regclass('tarifas.ordenes') AS tarifas_ordenes, to_regclass('tarifas.operaciones') AS tarifas_operaciones",
+      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho, to_regclass('viajes.viajes') AS viajes, to_regclass('viajes.pasajeros') AS pasajeros, to_regclass('tarifas.parametros') AS tarifas_parametros, to_regclass('tarifas.cotizaciones') AS tarifas_cotizaciones, to_regclass('tarifas.metodos_pago') AS tarifas_metodos_pago, to_regclass('tarifas.ordenes') AS tarifas_ordenes, to_regclass('tarifas.operaciones') AS tarifas_operaciones, to_regclass('tarifas.liquidaciones') AS tarifas_liquidaciones, to_regclass('tarifas.liquidacion_ordenes') AS tarifas_liquidacion_ordenes",
     );
     return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores &&
       rows[0]?.ubicacion && rows[0]?.despacho && rows[0]?.viajes && rows[0]?.pasajeros &&
       rows[0]?.tarifas_parametros && rows[0]?.tarifas_cotizaciones &&
       rows[0]?.tarifas_metodos_pago && rows[0]?.tarifas_ordenes &&
-      rows[0]?.tarifas_operaciones);
+      rows[0]?.tarifas_operaciones && rows[0]?.tarifas_liquidaciones &&
+      rows[0]?.tarifas_liquidacion_ordenes);
   };
 
   const app = crearApp({

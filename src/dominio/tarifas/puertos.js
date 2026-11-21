@@ -13,7 +13,8 @@
  *
  * Los reintegros (RF-7.5) y el cargo de cancelación como orden (RF-7.4) se agregaron en el
  * corte 4a; el corte 4b expone el alta del reintegro y el historial administrativo de órdenes
- * por HTTP. Las liquidaciones del corte 5 siguen pendientes.
+ * por HTTP. Las liquidaciones al conductor (RF-7.8) se agregan en el corte 5a a nivel de
+ * dominio y persistencia; sus endpoints HTTP son del corte 5b.
  *
  * @typedef {Object} RepositorioTarifas
  * @property {() => Promise<import('./modelos.js').ParametrosTarifa|null>} obtenerVigentes
@@ -86,6 +87,46 @@
  * @property {(ordenId: string) => Promise<Array<import('./modelos.js').OperacionPago>>} listarOperaciones
  *   Orden `ocurridoEn ASC, id ASC`.
  *
+ * @typedef {Object} RepositorioLiquidaciones
+ * @property {(datos: {conductorUsuarioId: string, desde: string, hasta: string}) => Promise<Array<import('./modelos.js').OrdenCobro>>} listarLiquidables
+ *   RF-7.8. Órdenes candidatas de una liquidación: `tipo = 'viaje'`,
+ *   `conductorUsuarioId` del conductor, estado `capturada` o `reintegrada_parcial`,
+ *   `capturadoEn` dentro de `desde`..`hasta` inclusivo en UTC y que todavía no pertenecen a
+ *   ninguna liquidación. Orden `capturadoEn ASC, id ASC`. Una orden `cancelacion` (sin
+ *   conductor) nunca es candidata.
+ * @property {(datos: {liquidacion: import('./modelos.js').Liquidacion, lineas: Array<import('./modelos.js').LineaLiquidacion>}) => Promise<{liquidacion: import('./modelos.js').Liquidacion, lineas: Array<import('./modelos.js').LineaLiquidacion>, creada: boolean}>} crearSiFalta
+ *   Alta idempotente por la clave de negocio `(conductorUsuarioId, desde, hasta)`. Si la clave
+ *   ya existe devuelve esa liquidación y sus líneas con `creada: false`, sin recalcular. Un
+ *   período que se solape con otro del mismo conductor lanza `PERIODO_SOLAPADO` (409).
+ *   PostgreSQL toma un advisory lock por conductor, bloquea cada orden candidata con
+ *   `SELECT ... FOR UPDATE` en orden de `id` y revalida estado, conductor, ventana de captura,
+ *   `reintegradoCentavos` y que la orden no esté ya incluida; si algo cambió lanza
+ *   `LIQUIDACION_DESACTUALIZADA` (409) y el operador debe reintentar. El adaptador en memoria
+ *   reproduce la semántica con una sección crítica sin `await`, pero la garantía real es la
+ *   del motor.
+ * @property {(id: string) => Promise<import('./modelos.js').Liquidacion|null>} buscar
+ * @property {(datos: {conductorUsuarioId: string, desde: string, hasta: string}) => Promise<import('./modelos.js').Liquidacion|null>} buscarPorClave
+ *   Liquidación de la clave de negocio exacta, o `null`.
+ * @property {(ordenId: string) => Promise<import('./modelos.js').Liquidacion|null>} buscarLiquidacionDeOrden
+ *   Liquidación a la que pertenece una orden, o `null`. Es la lectura que usa el dominio para
+ *   responder `ORDEN_EN_LIQUIDACION` antes de reintegrar; el adaptador de órdenes repite la
+ *   comprobación dentro de su transacción.
+ * @property {(liquidacionId: string) => Promise<Array<import('./modelos.js').LineaLiquidacion>>} listarLineas
+ *   Líneas en orden de `capturadoEn ASC, id ASC`.
+ * @property {(datos: {conductorUsuarioId: string, limite: number, desplazamiento: number}) => Promise<{liquidaciones: Array<import('./modelos.js').Liquidacion>, total: number}>} listarPorConductor
+ *   Liquidaciones del conductor, orden `desde DESC, creadoEn DESC, id DESC`; `total` cuenta
+ *   todas las filas, no sólo la página.
+ * @property {(datos: {conductorUsuarioId: string|null, estado: string|null, desde: string|null, hasta: string|null, limite: number, desplazamiento: number}) => Promise<{liquidaciones: Array<import('./modelos.js').Liquidacion>, total: number}>} listarAdministracion
+ *   Historial administrativo. Filtros opcionales por conductor, estado y ventana de días
+ *   `AAAA-MM-DD` inclusiva en UTC sobre `creadoEn` (no sobre el período liquidado). Mismo
+ *   orden y total que `listarPorConductor`; PostgreSQL usa dos consultas parametrizadas
+ *   (página y `count(*)::integer`).
+ * @property {(datos: {liquidacionId: string, referencia: string, actorUsuarioId: string, ahora: Date}) => Promise<import('./modelos.js').Liquidacion|null>} marcarLiquidada
+ *   Pago simulado: `UPDATE ... WHERE id = $1 AND estado = 'pendiente'` que escribe
+ *   `estado = 'liquidada'`, `referencia`, `liquidadaEn`, `liquidadaPor` y `actualizadoEn`.
+ *   Devuelve la fila vigente. Si ya estaba `liquidada`, la devuelve sin cambios (idempotente);
+ *   si la liquidación no existe, `null`. No hay transferencia real.
+ *
  * @typedef {Object} PasarelaPagos
  * @property {(datos: {orden: object, metodo: object}) => Promise<{estado: string, referencia?: string, motivo?: string}>} autorizar
  *   Determinista por orden. La referencia del método `sim-rechazo-0000` produce
@@ -135,7 +176,34 @@
  *   autorizada, cancelada o ya reintegrada por completo), `409 ORDEN_NO_REINTEGRABLE`; un
  *   importe mayor al saldo reintegrable, `409 REINTEGRO_INVALIDO`. `importe` es un decimal
  *   positivo y `motivo` de 5 a 300 caracteres. La referencia `sim-ref-<uuid>` la genera el
- *   dominio: la pasarela simulada no hace un reintegro real.
+ *   dominio: la pasarela simulada no hace un reintegro real. Una orden que ya pertenece a una
+ *   liquidación responde `409 ORDEN_EN_LIQUIDACION`, y el adaptador de órdenes vuelve a
+ *   comprobarlo dentro de la transacción del reintegro.
+ * @property {(datos: {actor: {id: string, rol: string}, conductorUsuarioId: string, desde: string, hasta: string}) => Promise<{liquidacion: object, lineas: Array<object>, creada: boolean}>} crearLiquidacion
+ *   RF-7.8 (corte 5a). Sólo `operador` o `administrador`. Valida el UUID del conductor y el
+ *   período `AAAA-MM-DD` inclusivo en UTC (`400 PERIODO_INVALIDO`); un período de más de 366
+ *   días también se rechaza. Toma las órdenes `viaje` capturadas o parcialmente reintegradas
+ *   del conductor, no liquidadas, con `capturadoEn` en el período. Sin candidatos,
+ *   `409 SIN_ORDENES_LIQUIDABLES`; monedas distintas, `409 MONEDA_INCONSISTENTE`; período
+ *   solapado, `409 PERIODO_SOLAPADO`; órdenes que cambiaron entre el cálculo y la escritura,
+ *   `409 LIQUIDACION_DESACTUALIZADA`. Es idempotente por `(conductor, desde, hasta)`:
+ *   repetirla devuelve `creada: false` sin recalcular. `lineas` y `liquidacion` salen en su
+ *   vista pública.
+ * @property {(datos: {actor: {id: string, rol: string}, liquidacionId: string}) => Promise<{liquidacion: object, ordenes: Array<object>}>} obtenerLiquidacion
+ *   Conductor dueño o personal de operación. Una liquidación ajena responde
+ *   `403 LIQUIDACION_AJENA`; una inexistente, `404 LIQUIDACION_NO_ENCONTRADA`. `ordenes` son
+ *   las líneas públicas de la liquidación.
+ * @property {(datos: {actor: {id: string, rol: string}, limite?: number, cursor?: string}) => Promise<{liquidaciones: Array<object>, siguienteCursor: string|null, total: number}>} listarLiquidacionesDeConductor
+ *   Sólo rol `chofer` (`403 ROL_INSUFICIENTE`). Sus propias liquidaciones, orden
+ *   `desde DESC, creadoEn DESC, id DESC`, cursor-desplazamiento y total.
+ * @property {(datos: {actor: {id: string, rol: string}, conductorUsuarioId?: string|null, estado?: string|null, desde?: string|null, hasta?: string|null, limite?: number, cursor?: string}) => Promise<{liquidaciones: Array<object>, siguienteCursor: string|null, total: number}>} listarLiquidacionesAdministracion
+ *   Sólo `operador` o `administrador`. Filtros opcionales por conductor, estado y días
+ *   `AAAA-MM-DD` inclusivos en UTC sobre `creadoEn`; mismo orden, cursor y total.
+ * @property {(datos: {actor: {id: string, rol: string}, liquidacionId: string}) => Promise<{liquidacion: object}>} liquidarLiquidacion
+ *   Sólo `operador` o `administrador`. Pago **simulado**: `pendiente` → `liquidada` con
+ *   `referencia = sim-liq-<liquidacionId>`, `liquidadaEn` y `liquidadaPor`. Pagar una
+ *   liquidación ya liquidada devuelve la misma fila sin cambios; una inexistente, `404
+ *   LIQUIDACION_NO_ENCONTRADA`.
  * @property {(datos: {ruta: {distanciaMetros: number, duracionSegundos: number}, cantidadPasajeros: number}) => Promise<{importe: number, moneda: string, origen: string, reglaReparto: string, detalle: object}>} estimarViajeCompartido
  *   Estimación por pasajero de la variante C. La cotización muestra un importe redondeado al
  *   centavo; `calcularTarifaFinal` es la que garantiza el reparto exacto (ADR 9, adenda M7).

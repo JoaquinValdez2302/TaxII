@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { ErrorDeConflicto } from '../../../dominio/errores.js';
 import {
   ESTADO_OPERACION_REINTEGRADA, ESTADO_ORDEN_REINTEGRADA_PARCIAL,
-  ESTADO_ORDEN_REINTEGRADA_TOTAL, ESTADOS_ORDEN_REINTEGRABLES, OperacionPago, OrdenCobro,
-  TIPO_OPERACION_REINTEGRO,
+  ESTADO_ORDEN_REINTEGRADA_TOTAL, ESTADOS_ORDEN_LIQUIDABLES, ESTADOS_ORDEN_REINTEGRABLES,
+  OperacionPago, OrdenCobro, TIPO_OPERACION_REINTEGRO,
 } from '../../../dominio/tarifas/modelos.js';
 
 /**
@@ -16,8 +17,13 @@ import {
  * comprobación y el `set`, igual que el `SELECT ... FOR UPDATE` del motor. Las garantías reales
  * del índice y del bloqueo se prueban en `tests/integracion/tarifas-ordenes-pg.test.js` y
  * `tests/integracion/tarifas-reintegros-pg.test.js`.
+ *
+ * `ordenesEnLiquidacion` es un `Set` compartido con `RepositorioLiquidaciones` en memoria: la
+ * composición pasa el mismo objeto a los dos adaptadores para emular el `UNIQUE (orden_id)` de
+ * `tarifas.liquidacion_ordenes`. Sin él, el adaptador de liquidaciones no puede marcar órdenes
+ * y el reintegro no ve la restricción; la garantía real sigue siendo la de PostgreSQL.
  */
-export function crearRepositorioOrdenesMemoria() {
+export function crearRepositorioOrdenesMemoria({ ordenesEnLiquidacion = new Set() } = {}) {
   const ordenes = new Map();
   const operaciones = [];
   const clavesOperacion = new Set();
@@ -48,6 +54,64 @@ export function crearRepositorioOrdenesMemoria() {
     operaciones.push(guardada);
     clavesOperacion.add(clave);
     return clonarOperacion(guardada);
+  }
+
+  /** Ventana inclusiva en UTC: `desde` al inicio del día y `hasta` al inicio del siguiente. */
+  function ventanaDe(desde, hasta) {
+    return [
+      Date.parse(`${desde}T00:00:00.000Z`),
+      Date.parse(`${hasta}T00:00:00.000Z`) + 86_400_000,
+    ];
+  }
+
+  function esLiquidable(orden, conductorUsuarioId, desdeMs, hastaMs) {
+    if (!orden || orden.tipo !== 'viaje') return false;
+    if (orden.conductorUsuarioId !== conductorUsuarioId) return false;
+    if (!ESTADOS_ORDEN_LIQUIDABLES.includes(orden.estado)) return false;
+    if (!orden.capturadoEn) return false;
+    const capturadoEn = new Date(orden.capturadoEn).getTime();
+    return capturadoEn >= desdeMs && capturadoEn < hastaMs;
+  }
+
+  /**
+   * Órdenes candidatas de una liquidación (RF-7.8). Es la contraparte en memoria de la
+   * consulta SQL del adaptador PostgreSQL y la usa `RepositorioLiquidaciones` en memoria: por
+   * eso es sincrónica y no forma parte del puerto. Excluye las órdenes que ya están en alguna
+   * liquidación.
+   */
+  function listarCandidatasLiquidacion({ conductorUsuarioId, desde, hasta }) {
+    const [desdeMs, hastaMs] = ventanaDe(desde, hasta);
+    return [...ordenes.values()]
+      .filter((orden) => esLiquidable(orden, conductorUsuarioId, desdeMs, hastaMs) &&
+        !ordenesEnLiquidacion.has(orden.id))
+      .sort((a, b) => {
+        const capturadoA = new Date(a.capturadoEn).getTime();
+        const capturadoB = new Date(b.capturadoEn).getTime();
+        if (capturadoA !== capturadoB) return capturadoA - capturadoB;
+        return a.id.localeCompare(b.id);
+      })
+      .map(clonarOrden);
+  }
+
+  /**
+   * Revalidación sincrónica de las líneas de una liquidación antes de escribirla: la orden debe
+   * seguir siendo liquidable, conservar el mismo `reintegradoCentavos` con el que se calculó el
+   * bruto y no estar ya incluida en otra liquidación. Reemplaza, sin `await` intermedio, al
+   * `SELECT ... FOR UPDATE` + revalidación del adaptador PostgreSQL.
+   */
+  function verificarLineasLiquidacion({ conductorUsuarioId, desde, hasta, lineas }) {
+    const [desdeMs, hastaMs] = ventanaDe(desde, hasta);
+    for (const linea of lineas) {
+      const orden = ordenes.get(linea.ordenId);
+      if (!esLiquidable(orden, conductorUsuarioId, desdeMs, hastaMs)) return false;
+      if (ordenesEnLiquidacion.has(orden.id)) return false;
+      if ((orden.reintegradoCentavos ?? 0) !== (linea.reintegradoCentavos ?? 0)) return false;
+      if (orden.importeCentavos !== linea.importeCentavos + (linea.reintegradoCentavos ?? 0)) {
+        return false;
+      }
+      if (orden.moneda !== linea.moneda) return false;
+    }
+    return true;
   }
 
   return {
@@ -140,6 +204,11 @@ export function crearRepositorioOrdenesMemoria() {
       return clonarOrden(ordenes.get(id));
     },
 
+    // Contrapartes en memoria de las consultas de `RepositorioLiquidaciones`; no pertenecen al
+    // puerto `RepositorioOrdenes` y sólo las usa el adaptador de liquidaciones.
+    listarCandidatasLiquidacion,
+    verificarLineasLiquidacion,
+
     async actualizar(orden, { desdeEstado = null, operaciones: nuevas = [] } = {}) {
       // Sección crítica sin `await`: otro pago no puede intercalarse entre la verificación
       // del estado y la escritura.
@@ -174,7 +243,16 @@ export function crearRepositorioOrdenesMemoria() {
       ordenId, importeCentavos, motivo, actorUsuarioId, referencia, ahora,
     }) {
       const existente = ordenes.get(ordenId);
-      if (!existente || !ESTADOS_ORDEN_REINTEGRABLES.includes(existente.estado)) {
+      if (!existente) return null;
+      // Una orden ya liquidada no admite reintegro (RF-7.8). La comprobación es sincrónica con
+      // la escritura, igual que el `FOR UPDATE` + lectura de `liquidacion_ordenes` del motor.
+      if (ordenesEnLiquidacion.has(existente.id)) {
+        throw new ErrorDeConflicto(
+          'ORDEN_EN_LIQUIDACION',
+          'La orden de cobro ya pertenece a una liquidación al conductor.',
+        );
+      }
+      if (!ESTADOS_ORDEN_REINTEGRABLES.includes(existente.estado)) {
         return null;
       }
       if (!Number.isInteger(importeCentavos) || importeCentavos <= 0) return null;
