@@ -384,6 +384,18 @@ test('obtenerOrden autoriza al pagador, al conductor y al personal', async () =>
   for (const actor of [PASAJERO, CHOFER, OPERADOR, ADMINISTRADOR]) {
     const vista = await servicio.obtenerOrden({ actor, ordenId: orden.id });
     assert.deepEqual(vista.orden, orden, actor.rol);
+    // El detalle agrega las operaciones del historial, ya en su vista pública.
+    assert.equal(vista.operaciones.length, 2, actor.rol);
+    assert.deepEqual(
+      vista.operaciones.map((operacion) => operacion.tipo).sort(),
+      ['autorizacion', 'captura'],
+    );
+    for (const operacion of vista.operaciones) {
+      assert.deepEqual(Object.keys(operacion).sort(), CAMPOS_OPERACION);
+      assert.equal(operacion.ordenId, orden.id);
+      assert.equal(operacion.datos, undefined);
+      assert.equal(operacion.actorUsuarioId, undefined);
+    }
   }
 
   await assert.rejects(
@@ -448,6 +460,8 @@ test('listarOrdenesDeViaje autoriza y el personal puede recibir una lista vacía
     actor: OPERADOR, viajeId: viaje.id,
   });
   assert.deepEqual(vacio, { viajeId: viaje.id, ordenes: [] });
+  // Sin órdenes no hay resumen que publicar: el personal recibe el listado vacío y nada más.
+  assert.equal(vacio.tarifa, undefined);
   await assert.rejects(
     () => servicio.listarOrdenesDeViaje({ actor: PASAJERO, viajeId: viaje.id }),
     codigoEsperado('ORDEN_NO_ENCONTRADA', 404),
@@ -462,6 +476,16 @@ test('listarOrdenesDeViaje autoriza y el personal puede recibir una lista vacía
     const listado = await servicio.listarOrdenesDeViaje({ actor, viajeId: viaje.id });
     assert.equal(listado.viajeId, viaje.id);
     assert.deepEqual(listado.ordenes, ordenes, actor.rol);
+    // El resumen se deriva de las órdenes: no repite desglose ni el id de la versión.
+    assert.deepEqual(listado.tarifa, {
+      importe: 10,
+      moneda: 'ARS',
+      reglaReparto: 'partes_iguales',
+      versionParametros: 1,
+      cantidadPasajeros: 1,
+    }, actor.rol);
+    assert.equal(listado.tarifa.parametrosId, undefined);
+    assert.equal(listado.tarifa.desglose, undefined);
   }
   await assert.rejects(
     () => servicio.listarOrdenesDeViaje({
@@ -469,6 +493,30 @@ test('listarOrdenesDeViaje autoriza y el personal puede recibir una lista vacía
       viajeId: viaje.id,
     }),
     codigoEsperado('ORDEN_AJENA', 403),
+  );
+});
+
+test('listarOrdenesDeViaje suma las partes de un viaje compartido', async () => {
+  const { servicio, reloj } = armar({ parametrosIniciales: PARAMETROS_REPARTO });
+  await crearMetodo(servicio, reloj, { actor: PASAJERO });
+  await crearMetodo(servicio, reloj, { actor: OTRO_PASAJERO });
+  const viaje = viajeDe([PASAJERO.id, OTRO_PASAJERO.id]);
+  await servicio.registrarTarifaFinal({
+    viaje,
+    pasajeros: [PASAJERO.id, OTRO_PASAJERO.id],
+  });
+
+  const listado = await servicio.listarOrdenesDeViaje({
+    actor: CHOFER,
+    viajeId: viaje.id,
+  });
+  assert.equal(listado.ordenes.length, 2);
+  assert.equal(listado.tarifa.cantidadPasajeros, 2);
+  // La suma de las partes es exactamente el total del viaje, sin perder centavos.
+  assert.equal(listado.tarifa.importe, 10);
+  assert.equal(
+    listado.ordenes.reduce((total, orden) => total + Math.round(orden.importe * 100), 0),
+    1_000,
   );
 });
 

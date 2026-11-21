@@ -127,15 +127,18 @@
  *   Sólo el pagador. Si la orden ya está `capturada`, la devuelve sin cambios. Usa el método
  *   indicado o el predeterminado activo; ambos deben pertenecer al pagador. Un rechazo
  *   responde `402 PAGO_RECHAZADO` y deja la orden `pendiente` para reintentar.
- * @property {(datos: {actor: {id: string, rol: string}, ordenId: string}) => Promise<{orden: object}>} obtenerOrden
+ * @property {(datos: {actor: {id: string, rol: string}, ordenId: string}) => Promise<{orden: object, operaciones: Array<object>}>} obtenerOrden
  *   Pagador, conductor del viaje o personal de operación. Otro usuario recibe
- *   `403 ORDEN_AJENA`; una orden inexistente, `404 ORDEN_NO_ENCONTRADA`.
+ *   `403 ORDEN_AJENA`; una orden inexistente, `404 ORDEN_NO_ENCONTRADA`. Las operaciones se
+ *   devuelven con su vista pública, sin `datos` ni `actorUsuarioId`.
  * @property {(datos: {actor: {id: string, rol: string}, limite?: number, cursor?: string}) => Promise<{ordenes: Array<object>, siguienteCursor: string|null, total: number}>} listarPagosDeUsuario
  *   Historial del pasajero: sólo sus órdenes, orden `creadoEn DESC, id DESC`, cursor-
  *   desplazamiento y total. El historial financiero completo es de cortes posteriores.
- * @property {(datos: {actor: {id: string, rol: string}, viajeId: string}) => Promise<{viajeId: string, ordenes: Array<object>}>} listarOrdenesDeViaje
- *   Pagador, conductor del viaje o personal. Si el viaje no tiene órdenes, el personal recibe
- *   una lista vacía y cualquier otro usuario `404 ORDEN_NO_ENCONTRADA`.
+ * @property {(datos: {actor: {id: string, rol: string}, viajeId: string}) => Promise<{viajeId: string, tarifa?: {importe: number, moneda: string, reglaReparto: string, versionParametros: number|null, cantidadPasajeros: number}, ordenes: Array<object>}>} listarOrdenesDeViaje
+ *   Pagador, conductor del viaje o personal. Con órdenes, agrega el resumen `tarifa` (suma de
+ *   las partes, moneda, regla, versión de parámetros y cantidad de pagadores). Si el viaje no
+ *   tiene órdenes, el personal recibe una lista vacía **sin** `tarifa` y cualquier otro
+ *   usuario `404 ORDEN_NO_ENCONTRADA`.
  *
  * @typedef {Object} Reloj
  * @property {() => Date} ahora

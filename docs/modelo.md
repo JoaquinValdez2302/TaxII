@@ -5,8 +5,8 @@ Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes**, **M3 — Cond
 vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho**, **M6 — Viajes y ciclo de
 vida**, incluida la **variante C de viajes compartidos** (ADR 9), y **M7 — Tarifas**, en sus
 cortes de parámetros, cotizaciones, medios de pago simulados y órdenes con
-autorización/captura simuladas (ADR 11). Los reintegros y las liquidaciones de M7 todavía no
-están implementados; los endpoints HTTP de órdenes son del corte 3b.
+autorización/captura simuladas (ADR 11). Las órdenes y su historial ya se consultan y se pagan
+por HTTP (corte 3b). Los reintegros y las liquidaciones de M7 todavía no están implementados.
 
 ## Principios
 
@@ -430,20 +430,25 @@ principal y a los acompañantes, y el estado por omisión agrupa los tres estado
 
 ## Tarifas (M7)
 
-Esquema `tarifas`. Los cortes 1a, 1b, 2 y 3a implementan **parámetros versionados,
+Esquema `tarifas`. Los cortes 1a, 1b, 2, 3a y 3b implementan **parámetros versionados,
 cotizaciones, medios de pago simulados y órdenes de cobro con autorización/captura
 simuladas** (RF-7.1, RF-7.2, RF-7.3 y RF-7.6). No hay pasarela real ni llamada de red. Los
 reintegros (RF-7.5), el historial financiero completo y las liquidaciones al conductor
 (RF-7.8) siguen pendientes de los cortes 4 y 5.
 
-Expuestos por HTTP (cortes 1b y 2): `POST /tarifas/cotizaciones` (sólo `pasajero`, acepta
+Expuestos por HTTP (cortes 1b, 2 y 3b): `POST /tarifas/cotizaciones` (sólo `pasajero`, acepta
 `Idempotency-Key` con alcance por dueño) y `GET /tarifas/cotizaciones/{cotizacionId}` (sólo el
 dueño, agrega `expirada`); `GET`/`POST /tarifas/me/metodos-pago` y
 `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}` (sólo `pasajero` y sólo el dueño; el
-`POST` acepta `Idempotency-Key` por pasajero); `GET /admin/tarifas/parametros` y
+`POST` acepta `Idempotency-Key` por pasajero); `GET /tarifas/viajes/{viajeId}` y
+`GET /tarifas/ordenes/{ordenId}` (pagador, conductor del viaje y personal de operación, con
+autorización por recurso en el dominio); `GET /tarifas/me/pagos` (historial del pasajero, con
+cursor-desplazamiento); `POST /tarifas/me/ordenes/{ordenId}/pago` (sólo el pagador, acepta
+`Idempotency-Key` con alcance por pasajero y orden); `GET /admin/tarifas/parametros` y
 `PUT /admin/tarifas/parametros` (sólo `administrador`, el `PUT` acepta `Idempotency-Key` con
-alcance por administrador). **Los endpoints de órdenes de cobro son del corte 3b**: este corte
-agrega los casos de uso y la persistencia, pero ninguna ruta HTTP nueva.
+alcance por administrador). El corte 3b no agrega entidades ni tablas: expone por HTTP las
+órdenes y operaciones ya persistidas en el 3a. Los endpoints no publican tokens, PAN, CVV,
+`detalle` ni `actorUsuarioId`.
 
 ### Parámetros tarifarios
 
@@ -769,8 +774,8 @@ cancelar. La cancelación del conductor antes del inicio devuelve la solicitud a
 
 M8 (notificaciones) y M9 (reservas) se agregarán a este documento en sus respectivas fases,
 junto con sus invariantes y diagramas. M7 está implementado en sus cortes de parámetros,
-cotizaciones, medios de pago simulados y órdenes con autorización/captura simuladas (ADR 11);
-los reintegros y las liquidaciones se documentarán al implementarse en los cortes 4 y 5, y los
-endpoints HTTP de órdenes en el corte 3b. La variante C ya está implementada en M6:
+cotizaciones, medios de pago simulados y órdenes con autorización/captura simuladas (ADR 11),
+incluidos sus endpoints HTTP de consulta y pago (corte 3b). Los reintegros y las liquidaciones
+se documentarán al implementarse en los cortes 4 y 5. La variante C ya está implementada en M6:
 capacidad congelada, acompañantes, compatibilidad de ruta, precio calculado por M7 a través de
 `ServicioTarifas` y participantes compartidos en el historial y las calificaciones.

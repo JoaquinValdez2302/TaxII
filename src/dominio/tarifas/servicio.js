@@ -680,12 +680,16 @@ export function crearServicioTarifas({
     },
 
     /**
-     * Lectura de una orden (corte 3b la expone por HTTP). Pagador, conductor del viaje y
-     * personal de operación; cualquier otro usuario recibe `403 ORDEN_AJENA` y una orden
-     * inexistente `404 ORDEN_NO_ENCONTRADA`.
+     * Lectura de una orden con su historial de operaciones (corte 3b). Pagador, conductor del
+     * viaje y personal de operación; cualquier otro usuario recibe `403 ORDEN_AJENA` y una
+     * orden inexistente `404 ORDEN_NO_ENCONTRADA`.
+     *
+     * Las operaciones se leen después de autorizar, para no cargar el historial de una orden
+     * ajena, y salen por `aPublico()`: nunca exponen `datos` ni `actorUsuarioId`.
      */
     async obtenerOrden({ actor, ordenId }) {
-      const orden = await repositorioDeOrdenes().buscar(ordenId);
+      const ordenes = repositorioDeOrdenes();
+      const orden = await ordenes.buscar(ordenId);
       if (!orden) {
         throw new ErrorNoEncontrado('ORDEN_NO_ENCONTRADA', 'La orden de cobro no existe.');
       }
@@ -698,7 +702,12 @@ export function crearServicioTarifas({
           'La orden de cobro pertenece a otro usuario.',
         );
       }
-      return { orden: orden.aPublico() };
+
+      const operaciones = await ordenes.listarOperaciones(orden.id);
+      return {
+        orden: orden.aPublico(),
+        operaciones: operaciones.map((operacion) => operacion.aPublico()),
+      };
     },
 
     /**
@@ -730,9 +739,14 @@ export function crearServicioTarifas({
     },
 
     /**
-     * Órdenes de un viaje para el pagador, el conductor o el personal. Si el viaje no tiene
-     * órdenes, el personal recibe una lista vacía y cualquier otro usuario `404`: no se
+     * Órdenes de un viaje para el pagador, el conductor o el personal, con un resumen de la
+     * tarifa (corte 3b). Si el viaje no tiene órdenes, el personal recibe una lista vacía
+     * **sin** `tarifa` — no hay importe que resumir — y cualquier otro usuario `404`: no se
      * revela la existencia de viajes ajenos.
+     *
+     * `tarifa.importe` es la suma de las partes en centavos convertida a decimal, y
+     * `versionParametros` sale del `detalle` interno de la primera orden: el resumen no repite
+     * el desglose ni el identificador de la versión de parámetros.
      */
     async listarOrdenesDeViaje({ actor, viajeId }) {
       const ordenes = await repositorioDeOrdenes().listarPorViaje({ viajeId });
@@ -756,7 +770,21 @@ export function crearServicioTarifas({
         );
       }
 
-      return { viajeId, ordenes: ordenes.map((orden) => orden.aPublico()) };
+      const totalCentavos = ordenes.reduce(
+        (total, orden) => total + orden.importeCentavos,
+        0,
+      );
+      return {
+        viajeId,
+        tarifa: {
+          importe: centavosADecimal(totalCentavos),
+          moneda: ordenes[0].moneda,
+          reglaReparto: ordenes[0].reglaReparto,
+          versionParametros: ordenes[0].detalle?.versionParametros ?? null,
+          cantidadPasajeros: ordenes.length,
+        },
+        ordenes: ordenes.map((orden) => orden.aPublico()),
+      };
     },
 
     /**

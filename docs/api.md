@@ -1253,9 +1253,9 @@ importe lo pide al puerto de tarifas y lo registra en `cargoCancelacion`:
 ```
 
 El campo `origen` identifica el motor que calculó el importe: hoy siempre `tarifas`, porque lo
-calcula M7 con la versión vigente de los parámetros. **No proviene de una pasarela ni implica
-un cobro**: la autorización, la captura y el historial financiero (RF-7.2, RF-7.3, RF-7.7) son
-cortes posteriores. M6 sigue decidiendo si corresponde el cargo; M7 sólo pone el precio.
+calcula M7 con la versión vigente de los parámetros. **El cargo de cancelación no genera una
+orden ni un cobro en este corte**; las órdenes de `tarifas.ordenes` se emiten al finalizar el
+viaje (ver M7). M6 sigue decidiendo si corresponde el cargo; M7 sólo pone el precio.
 
 **Devolución al despacho (RF-6.7).** Cuando el conductor cancela antes de que el viaje comience,
 M6 pide a M5 que reabra la solicitud: vuelve a `buscando`, se limpian el conductor y el
@@ -1479,16 +1479,18 @@ dice y explica qué correr.
 
 ## Módulo M7: Tarifas
 
-M7 es propietario del esquema `tarifas`: parámetros versionados, cotizaciones con vencimiento y
-medios de pago **simulados** de los pasajeros. Estos endpoints **no capturan pagos**: no hay
-órdenes, autorizaciones/capturas, reintegros, historial financiero ni liquidaciones al conductor.
-El importe de `cargoCancelacion` que ya devuelve M6 se calcula con estos mismos parámetros, pero
-tampoco se cobra.
+M7 es propietario del esquema `tarifas`: parámetros versionados, cotizaciones con vencimiento,
+medios de pago **simulados**, órdenes de cobro de los viajes y su historial de operaciones. El
+pago es **simulado**: no hay pasarela real ni llamada de red, y una captura no mueve dinero de
+verdad. Sigue sin haber reintegros ni liquidaciones al conductor: esos cortes son posteriores.
+
+El importe de `cargoCancelacion` que ya devuelve M6 se calcula con estos mismos parámetros, y
+la tarifa final de cada viaje genera **una orden por pagador**. El pago se puede reintentar
+desde `POST /tarifas/me/ordenes/{ordenId}/pago`; un rechazo no es terminal.
 
 Los medios de pago existen para RF-7.2: el pasajero registra un token opaco de una pasarela
-simulada, el sistema guarda sólo la marca y los últimos cuatro dígitos, y así queda listo el
-método que usarán las órdenes de un corte posterior. **No hay llamada a una pasarela real**, no
-se acepta PAN ni CVV y el token nunca se devuelve ni se registra en logs.
+simulada, el sistema guarda sólo la marca y los últimos cuatro dígitos. **No hay llamada a una
+pasarela real**, no se acepta PAN ni CVV y el token nunca se devuelve ni se registra en logs.
 
 Las decisiones de diseño están en el
 [ADR 11](<adr/ADR 11_ Tarifas, cobros y liquidaciones.md>).
@@ -1624,8 +1626,9 @@ Sólo rol `pasajero`. Acepta `Idempotency-Key` con alcance por pasajero.
 
 - `token` es opaco y debe existir en el **tokenizador simulado**: `tok_visa_4242`,
   `tok_mastercard_5555` o `tok_rechazo_0000`. Cualquier otro token responde
-  `400 METODO_PAGO_INVALIDO`. El token de rechazo es un método válido; los cobros con él se
-  rechazarán en un corte posterior.
+  `400 METODO_PAGO_INVALIDO`. El token de rechazo es un método válido: los cobros con él se
+  rechazan con `402 PAGO_RECHAZADO` y la orden queda `pendiente` para reintentar con otro
+  método.
 - `alias` es opcional, se recorta y admite hasta 50 caracteres. No se acepta PAN, CVV,
   vencimiento ni titular: cualquier campo desconocido responde `400 DATOS_INVALIDOS`.
 - El primer método activo del pasajero queda `predeterminado: true` automáticamente; los
@@ -1690,6 +1693,250 @@ pueda conservar la referencia por identificador. El método desaparece del lista
 Un método de otro usuario responde `403 METODO_PAGO_AJENO`; uno inexistente o ya eliminado,
 `404 METODO_PAGO_NO_ENCONTRADO`. No usa `Idempotency-Key`; repetir el borrado no es exitoso
 porque el recurso ya no está activo.
+
+### `GET /tarifas/viajes/:viajeId`
+
+Roles `pasajero`, `chofer`, `operador` y `administrador`. Devuelve las órdenes de cobro del
+viaje y un resumen `tarifa` derivado de ellas. La autorización es por recurso: la leen el
+pagador, el conductor del viaje y el personal de operación.
+
+```json
+{
+  "viajeId": "uuid-del-viaje",
+  "tarifa": {
+    "importe": 2035,
+    "moneda": "ARS",
+    "reglaReparto": "partes_iguales",
+    "versionParametros": 1,
+    "cantidadPasajeros": 1
+  },
+  "ordenes": [
+    {
+      "id": "uuid-de-la-orden",
+      "viajeId": "uuid-del-viaje",
+      "reservaId": null,
+      "usuarioId": "uuid-del-pagador",
+      "conductorUsuarioId": "uuid-del-chofer",
+      "tipo": "viaje",
+      "estado": "pendiente",
+      "importe": 2035,
+      "moneda": "ARS",
+      "comision": null,
+      "neto": null,
+      "metodoPagoId": null,
+      "reglaReparto": "partes_iguales",
+      "motivoEstado": "SIN_METODO_PAGO",
+      "capturadoEn": null,
+      "reintegrado": 0,
+      "creadoEn": "2026-11-21T12:05:00.000Z",
+      "actualizadoEn": "2026-11-21T12:05:00.000Z"
+    }
+  ]
+}
+```
+
+Reglas:
+
+- `tarifa.importe` es la **suma de las partes** de las órdenes, en unidades monetarias con dos
+  decimales. `versionParametros` sale del detalle interno de la primera orden y
+  `cantidadPasajeros` es la cantidad de órdenes (una por pagador, ADR 11).
+- `comision` y `neto` se completan recién al capturar y suman exactamente `importe`. Una orden
+  `pendiente` explica su último intento en `motivoEstado`: `SIN_METODO_PAGO`,
+  `PAGO_RECHAZADO` o `CAPTURA_NO_DISPONIBLE`.
+- Un **viaje sin órdenes** responde `404 ORDEN_NO_ENCONTRADA` al pagador y al chofer, para no
+  revelar la existencia de viajes ajenos. El **personal** recibe `200 { viajeId, ordenes: [] }`
+  y la clave `tarifa` se omite: no hay importe que resumir.
+- Un viaje con órdenes consultado por un usuario que no es parte ni personal responde
+  `403 ORDEN_AJENA`.
+- No se publica `detalle` (auditoría interna con desglose y versión de parámetros), ni tokens,
+  PAN, CVV ni datos del método de pago. Es una lectura: no usa `Idempotency-Key`.
+
+| Código | Descripción |
+|---|---|
+| `200` | Órdenes del viaje con su resumen `tarifa` |
+| `400` | `DATOS_INVALIDOS` si `viajeId` no es un UUID |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ORDEN_AJENA` si el viaje tiene órdenes de otro usuario |
+| `404` | `ORDEN_NO_ENCONTRADA` si el viaje no tiene órdenes y el actor no es personal |
+
+### `GET /tarifas/me/pagos?limite=20&cursor=...`
+
+Sólo rol `pasajero`, y siempre el historial **propio**: el pagador se toma del token, nunca de un
+identificador del cliente. Devuelve las órdenes del pasajero en orden `creadoEn DESC, id DESC`,
+con paginación por cursor-desplazamiento.
+
+```json
+{
+  "ordenes": [
+    {
+      "id": "uuid-de-la-orden",
+      "viajeId": "uuid-del-viaje",
+      "usuarioId": "uuid-del-pagador",
+      "estado": "capturada",
+      "importe": 2035,
+      "moneda": "ARS",
+      "comision": 407,
+      "neto": 1628,
+      "metodoPagoId": "uuid-del-metodo",
+      "motivoEstado": null,
+      "capturadoEn": "2026-11-21T12:10:00.000Z",
+      "reintegrado": 0,
+      "creadoEn": "2026-11-21T12:05:00.000Z",
+      "actualizadoEn": "2026-11-21T12:10:00.000Z"
+    }
+  ],
+  "siguienteCursor": null,
+  "total": 1
+}
+```
+
+Reglas:
+
+- `limite` va de **1 a 100** y por omisión es 20. `cursor` es el desplazamiento que devolvió
+  `siguienteCursor` en la página anterior; `null` significa que no hay más páginas.
+- `total` cuenta todas las órdenes del pasajero, no sólo la página.
+- **RF-7.7 es parcial**: este historial lista órdenes y su estado, no reintegros ni
+  liquidaciones al conductor. Es una lectura: no usa `Idempotency-Key`.
+
+| Código | Descripción |
+|---|---|
+| `200` | Página del historial del pasajero |
+| `400` | `LIMITE_INVALIDO`, `CURSOR_INVALIDO` o `DATOS_INVALIDOS` (campos desconocidos) |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `pasajero` |
+
+### `GET /tarifas/ordenes/:ordenId`
+
+Roles `pasajero`, `chofer`, `operador` y `administrador`. Devuelve la orden y su historial de
+operaciones. La leen el pagador, el conductor del viaje y el personal de operación.
+
+```json
+{
+  "orden": {
+    "id": "uuid-de-la-orden",
+    "viajeId": "uuid-del-viaje",
+    "reservaId": null,
+    "usuarioId": "uuid-del-pagador",
+    "conductorUsuarioId": "uuid-del-chofer",
+    "tipo": "viaje",
+    "estado": "capturada",
+    "importe": 2035,
+    "moneda": "ARS",
+    "comision": 407,
+    "neto": 1628,
+    "metodoPagoId": "uuid-del-metodo",
+    "reglaReparto": "partes_iguales",
+    "motivoEstado": null,
+    "capturadoEn": "2026-11-21T12:10:00.000Z",
+    "reintegrado": 0,
+    "creadoEn": "2026-11-21T12:05:00.000Z",
+    "actualizadoEn": "2026-11-21T12:10:00.000Z"
+  },
+  "operaciones": [
+    {
+      "id": "uuid-de-la-operacion",
+      "ordenId": "uuid-de-la-orden",
+      "tipo": "autorizacion",
+      "estado": "aprobada",
+      "importe": 2035,
+      "moneda": "ARS",
+      "referencia": "sim-aut-uuid-de-la-orden",
+      "ocurridoEn": "2026-11-21T12:09:59.000Z"
+    },
+    {
+      "id": "uuid-de-la-operacion",
+      "ordenId": "uuid-de-la-orden",
+      "tipo": "captura",
+      "estado": "capturada",
+      "importe": 2035,
+      "moneda": "ARS",
+      "referencia": "sim-cap-uuid-de-la-orden",
+      "ocurridoEn": "2026-11-21T12:10:00.000Z"
+    }
+  ]
+}
+```
+
+Reglas:
+
+- `operaciones` es el historial **inmutable** en orden `ocurridoEn ASC`. Los tipos son
+  `autorizacion`, `captura`, `rechazo` y, en un corte posterior, `reintegro`. La `referencia` es
+  el identificador determinista de la pasarela simulada (`sim-aut-…`, `sim-cap-…`,
+  `sim-rechazo-…`), nunca un token ni un PAN.
+- No se publican `datos` ni `actorUsuarioId` de las operaciones, ni el `detalle` de la orden.
+- Una orden ajena responde `403 ORDEN_AJENA`; una inexistente, `404 ORDEN_NO_ENCONTRADA`. Es una
+  lectura: no usa `Idempotency-Key`.
+
+| Código | Descripción |
+|---|---|
+| `200` | Orden con su historial de operaciones |
+| `400` | `DATOS_INVALIDOS` si `ordenId` no es un UUID |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ORDEN_AJENA` si la orden pertenece a otro usuario |
+| `404` | `ORDEN_NO_ENCONTRADA` |
+
+### `POST /tarifas/me/ordenes/:ordenId/pago`
+
+Sólo el **pagador** de la orden y sólo rol `pasajero`. Paga o reintenta el cobro de una orden
+pendiente contra la pasarela **simulada**. Acepta `Idempotency-Key` con alcance por pasajero y
+orden.
+
+```json
+{ "metodoPagoId": "uuid-del-metodo" }
+```
+
+El cuerpo es opcional: si se omite `metodoPagoId` se usa el método predeterminado activo del
+pasajero. El método tiene que ser del propio actor. No se acepta `usuarioId`, PAN, CVV, token ni
+vencimiento: los campos desconocidos responden `400 DATOS_INVALIDOS`.
+
+Respuesta `200`:
+
+```json
+{
+  "orden": {
+    "id": "uuid-de-la-orden",
+    "viajeId": "uuid-del-viaje",
+    "usuarioId": "uuid-del-pagador",
+    "estado": "capturada",
+    "importe": 2035,
+    "moneda": "ARS",
+    "comision": 407,
+    "neto": 1628,
+    "metodoPagoId": "uuid-del-metodo",
+    "motivoEstado": null,
+    "capturadoEn": "2026-11-21T12:10:00.000Z",
+    "reintegrado": 0
+  }
+}
+```
+
+Reglas:
+
+- **Un rechazo no es terminal.** Responde `402 PAGO_RECHAZADO` y deja la orden `pendiente` con
+  `motivoEstado: "PAGO_RECHAZADO"`; el pasajero puede reintentar con otro método. El método
+  `tok_rechazo_0000` siempre rechaza y no se memoriza.
+- Si la autorización existió pero la captura no se completó, responde `502 PAGO_NO_CAPTURADO` y
+  la orden queda `autorizada` con `motivoEstado: "CAPTURA_NO_DISPONIBLE"` para conciliar. La
+  pasarela simulada no recorre este camino en el flujo normal.
+- Sin método predeterminado responde `409 SIN_METODO_PAGO`; no se inventa un método.
+- Si la orden ya está `capturada`, se devuelve sin cambios: repetir el cobro no duplica el
+  movimiento. Una orden en otro estado no pagable responde `409 ORDEN_NO_PAGABLE`.
+- Con la misma `Idempotency-Key` y el mismo cuerpo se devuelve la respuesta guardada con
+  `idempotent-replayed: true` y no se captura dos veces. Un error **no consume la clave**: el
+  pago puede reintentarse. Un cuerpo distinto con la misma clave responde
+  `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`.
+- No se publican tokens, PAN, CVV ni el `detalle` interno de la orden.
+
+| Código | Descripción |
+|---|---|
+| `200` | Orden capturada (o ya capturada si se repitió el cobro) |
+| `400` | `DATOS_INVALIDOS`, `CLAVE_IDEMPOTENCIA_INVALIDA` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `402` | `PAGO_RECHAZADO`; la orden sigue `pendiente` |
+| `403` | `ROL_INSUFICIENTE`, `ORDEN_AJENA`, `METODO_PAGO_AJENO` |
+| `404` | `ORDEN_NO_ENCONTRADA`, `METODO_PAGO_NO_ENCONTRADO` |
+| `409` | `SIN_METODO_PAGO`, `ORDEN_NO_PAGABLE`, `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
+| `502` | `PAGO_NO_CAPTURADO`; la orden queda `autorizada` |
 
 ### `GET /admin/tarifas/parametros`
 
@@ -1760,12 +2007,17 @@ versión. Las cotizaciones posteriores usan la versión nueva; las ya creadas co
 | `POST /tarifas/me/metodos-pago` | ✅ | ❌ | ❌ | ❌ |
 | `PATCH /tarifas/me/metodos-pago/{id}` | ✅ (propio) | ❌ | ❌ | ❌ |
 | `DELETE /tarifas/me/metodos-pago/{id}` | ✅ (propio) | ❌ | ❌ | ❌ |
+| `GET /tarifas/viajes/{viajeId}` | ✅ (pagador) | ✅ (conductor del viaje) | ✅ (personal) | ✅ (personal) |
+| `GET /tarifas/me/pagos` | ✅ (propios) | ❌ | ❌ | ❌ |
+| `GET /tarifas/ordenes/{ordenId}` | ✅ (pagador) | ✅ (conductor del viaje) | ✅ (personal) | ✅ (personal) |
+| `POST /tarifas/me/ordenes/{ordenId}/pago` | ✅ (pagador) | ❌ | ❌ | ❌ |
 | `GET /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
 | `PUT /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
 
-El rol no alcanza por sí solo: la cotización y el método de pago se buscan por su identificador
-y se compara el dueño contra el actor autenticado. Ningún endpoint acepta un `usuarioId` del
-cliente. Los medios de pago son simulados: no hay cobro, orden ni pasarela real en este corte.
+El rol no alcanza por sí solo: la cotización, el método de pago y la orden se buscan por su
+identificador y se compara el dueño (o la participación en el viaje) contra el actor
+autenticado. Ningún endpoint acepta un `usuarioId` del cliente. Los cobros son simulados: no
+hay pasarela real ni red, y no hay reintegros ni liquidaciones al conductor en este corte.
 
 ## Variables relevantes
 

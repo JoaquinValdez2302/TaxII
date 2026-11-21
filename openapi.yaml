@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores, viajes y tarifas
-  version: 0.12.0
+  version: 0.13.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -20,9 +20,12 @@ info:
     `POST /tarifas/cotizaciones`, `GET /tarifas/cotizaciones/{cotizacionId}` y
     `GET`/`PUT /admin/tarifas/parametros`. También expone medios de pago **simulados** del
     pasajero: `GET`/`POST /tarifas/me/metodos-pago` y
-    `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}`. Ninguna operación captura pagos: no
-    existen órdenes de pago, autorizaciones, capturas, reintegros ni liquidaciones en este
-    contrato. Los tokens de pago son opacos y no se devuelven; no se acepta PAN ni CVV.
+    `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}`. Las órdenes de cobro de los viajes
+    se consultan con `GET /tarifas/viajes/{viajeId}` y `GET /tarifas/ordenes/{ordenId}`, el
+    historial del pasajero con `GET /tarifas/me/pagos`, y una orden pendiente se cobra con
+    `POST /tarifas/me/ordenes/{ordenId}/pago`. La captura es **simulada** y nunca recibe un
+    PAN: los tokens de pago son opacos y no se devuelven. Los reintegros y las liquidaciones
+    siguen pendientes.
   license:
     name: Uso académico
     url: https://example.org/licencia-academica
@@ -103,6 +106,22 @@ components:
       name: metodoId
       in: path
       required: true
+      schema:
+        type: string
+        format: uuid
+    ViajeTarifaId:
+      name: viajeId
+      in: path
+      required: true
+      description: Viaje cuyas órdenes de cobro se consultan.
+      schema:
+        type: string
+        format: uuid
+    OrdenCobroId:
+      name: ordenId
+      in: path
+      required: true
+      description: Orden de cobro de un pagador.
       schema:
         type: string
         format: uuid
@@ -1853,6 +1872,134 @@ components:
           type: array
           items: {$ref: '#/components/schemas/MetodoPago'}
           description: Sólo métodos activos, orden `creadoEn DESC, id DESC`.
+    OrdenCobro:
+      type: object
+      description: >-
+        Deuda de un pagador por un viaje (`tarifas.ordenes`). `detalle` es auditoría interna y
+        nunca se publica; `comision` y `neto` se completan al capturar y suman exactamente
+        `importe`. `motivoEstado` explica el último intento fallido de una orden todavía
+        `pendiente`.
+      required:
+        [id, viajeId, reservaId, usuarioId, conductorUsuarioId, tipo, estado, importe, moneda,
+         comision, neto, metodoPagoId, reglaReparto, motivoEstado, capturadoEn, reintegrado,
+         creadoEn, actualizadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        viajeId: {type: [string, 'null'], format: uuid}
+        reservaId:
+          type: [string, 'null']
+          format: uuid
+          description: Preparado para M9; en este corte siempre es `null`.
+        usuarioId: {type: string, format: uuid, description: Pagador de la orden.}
+        conductorUsuarioId: {type: [string, 'null'], format: uuid}
+        tipo: {type: string, enum: [viaje]}
+        estado:
+          type: string
+          enum:
+            [pendiente, autorizada, capturada, reintegrada_parcial, reintegrada_total,
+             cancelada]
+        importe: {type: number, minimum: 0, example: 2035}
+        moneda: {type: string, pattern: '^[A-Z]{3}$', example: 'ARS'}
+        comision:
+          type: [number, 'null']
+          minimum: 0
+          example: 407
+          description: Comisión de la plataforma calculada al capturar.
+        neto: {type: [number, 'null'], minimum: 0, example: 1628}
+        metodoPagoId:
+          type: [string, 'null']
+          format: uuid
+          description: Método usado o último intentado; nunca expone el token.
+        reglaReparto: {type: string, enum: [partes_iguales]}
+        motivoEstado:
+          type: [string, 'null']
+          enum: [SIN_METODO_PAGO, PAGO_RECHAZADO, CAPTURA_NO_DISPONIBLE, null]
+        capturadoEn: {type: [string, 'null'], format: date-time}
+        reintegrado:
+          type: number
+          minimum: 0
+          example: 0
+          description: 0 en este corte; los reintegros son de un corte posterior.
+        creadoEn: {type: string, format: date-time}
+        actualizadoEn: {type: string, format: date-time}
+    OperacionPago:
+      type: object
+      description: >-
+        Evento inmutable del historial financiero (`tarifas.operaciones`). No publica `datos`
+        ni `actorUsuarioId`; `referencia` es el identificador determinista de la pasarela
+        simulada, nunca un token ni un PAN.
+      required: [id, ordenId, tipo, estado, importe, moneda, referencia, ocurridoEn]
+      properties:
+        id: {type: string, format: uuid}
+        ordenId: {type: string, format: uuid}
+        tipo: {type: string, enum: [autorizacion, captura, rechazo, reintegro]}
+        estado: {type: string, enum: [aprobada, rechazada, capturada, reintegrada]}
+        importe: {type: number, minimum: 0, example: 2035}
+        moneda: {type: string, pattern: '^[A-Z]{3}$', example: 'ARS'}
+        referencia:
+          type: string
+          example: sim-cap-2d0e9a7a-8a4a-4c9e-9d6a-3f2b1c0d9e8f
+        ocurridoEn: {type: string, format: date-time}
+    TarifaViaje:
+      type: object
+      description: >-
+        Resumen de la tarifa de un viaje derivado de sus órdenes. `importe` es la suma de las
+        partes y `versionParametros` sale del detalle interno de la primera orden: el resumen
+        no repite el desglose ni el identificador de la versión.
+      required: [importe, moneda, reglaReparto, versionParametros, cantidadPasajeros]
+      properties:
+        importe: {type: number, minimum: 0, example: 2035}
+        moneda: {type: string, pattern: '^[A-Z]{3}$', example: 'ARS'}
+        reglaReparto: {type: string, enum: [partes_iguales]}
+        versionParametros: {type: [integer, 'null'], minimum: 1, example: 1}
+        cantidadPasajeros: {type: integer, minimum: 1, example: 1}
+    PagoOrdenEntrada:
+      type: object
+      additionalProperties: false
+      description: >-
+        Pago o reintento de cobro de una orden pendiente. Si se omite `metodoPagoId` se usa el
+        método predeterminado activo del pasajero. No se acepta `usuarioId`, PAN, CVV ni token.
+      properties:
+        metodoPagoId:
+          type: string
+          format: uuid
+          description: Método del propio pasajero; uno ajeno responde `403 METODO_PAGO_AJENO`.
+    RespuestaOrdenCobro:
+      type: object
+      required: [orden]
+      properties:
+        orden: {$ref: '#/components/schemas/OrdenCobro'}
+    RespuestaOrdenCobroDetalle:
+      type: object
+      required: [orden, operaciones]
+      properties:
+        orden: {$ref: '#/components/schemas/OrdenCobro'}
+        operaciones:
+          type: array
+          items: {$ref: '#/components/schemas/OperacionPago'}
+          description: Historial inmutable, orden `ocurridoEn ASC, id ASC`.
+    RespuestaOrdenesViaje:
+      type: object
+      description: >-
+        Órdenes de cobro del viaje con su resumen. Cuando el viaje no tiene órdenes, el
+        personal recibe `ordenes: []` y la clave `tarifa` se omite.
+      required: [viajeId, ordenes]
+      properties:
+        viajeId: {type: string, format: uuid}
+        tarifa: {$ref: '#/components/schemas/TarifaViaje'}
+        ordenes:
+          type: array
+          items: {$ref: '#/components/schemas/OrdenCobro'}
+    RespuestaPagosPasajero:
+      type: object
+      required: [ordenes, siguienteCursor, total]
+      properties:
+        ordenes:
+          type: array
+          items: {$ref: '#/components/schemas/OrdenCobro'}
+          description: Sólo las órdenes del pasajero autenticado, `creadoEn DESC, id DESC`.
+        siguienteCursor: {type: [string, 'null'], example: '20'}
+        total: {type: integer, minimum: 0, example: 2}
   responses:
     Conductor200:
       description: Perfil e identidad del conductor
@@ -2055,6 +2202,18 @@ components:
     MetodosPago200:
       description: Métodos activos del pasajero autenticado
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaMetodosPago'}}}
+    OrdenesViaje200:
+      description: Órdenes de cobro del viaje y resumen de la tarifa
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaOrdenesViaje'}}}
+    OrdenCobro200:
+      description: Orden de cobro con su historial de operaciones
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaOrdenCobroDetalle'}}}
+    PagoOrden200:
+      description: Orden capturada, o ya capturada si el cobro se repitió
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaOrdenCobro'}}}
+    PagosPasajero200:
+      description: Página del historial de pagos del pasajero autenticado
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaPagosPasajero'}}}
 paths:
   /health:
     get:
@@ -4026,6 +4185,126 @@ paths:
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
         '404': {$ref: '#/components/responses/Error404'}
+  /tarifas/viajes/{viajeId}:
+    get:
+      operationId: obtenerTarifaDeViaje
+      tags: [Tarifas]
+      summary: Consultar las órdenes y la tarifa de un viaje
+      description: |
+        RF-7.3 (parcial). Roles `pasajero`, `chofer`, `operador` y `administrador`. Devuelve
+        las órdenes de cobro del viaje y un resumen `tarifa` derivado de ellas:
+        `importe` es la suma de las partes con dos decimales, `versionParametros` sale del
+        detalle interno de la primera orden y `cantidadPasajeros` es la cantidad de pagadores.
+
+        Pueden leerla el pagador, el conductor del viaje y el personal de operación. Otro
+        usuario recibe `403 ORDEN_AJENA`, y un viaje sin órdenes `404 ORDEN_NO_ENCONTRADA`
+        (salvo el personal, que recibe `ordenes: []` sin la clave `tarifa`). Es una lectura y
+        no usa `Idempotency-Key`. No expone `detalle`, tokens, PAN ni CVV.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/ViajeTarifaId'}]
+      responses:
+        '200': {$ref: '#/components/responses/OrdenesViaje200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+  /tarifas/me/pagos:
+    get:
+      operationId: listarPagosPasajero
+      tags: [Tarifas]
+      summary: Consultar el historial de pagos del pasajero
+      description: |
+        RF-7.7 (parcial). Sólo rol `pasajero`, y siempre el historial propio: el actor se toma
+        del token. Devuelve las órdenes del pasajero en orden `creadoEn DESC, id DESC`, con
+        paginación por cursor-desplazamiento: `limite` va de 1 a 100 (20 por omisión) y
+        `cursor` es el desplazamiento devuelto como `siguienteCursor`. `total` cuenta todas
+        las órdenes, no sólo la página.
+
+        Los reintegros y la liquidación al conductor no forman parte de este contrato. Es una
+        lectura y no usa `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: limite
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - name: cursor
+          in: query
+          required: false
+          schema: {type: string, pattern: '^[0-9]+$'}
+      responses:
+        '200': {$ref: '#/components/responses/PagosPasajero200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /tarifas/ordenes/{ordenId}:
+    get:
+      operationId: obtenerOrdenCobro
+      tags: [Tarifas]
+      summary: Consultar una orden de cobro y su historial
+      description: |
+        Roles `pasajero`, `chofer`, `operador` y `administrador`. La pueden leer el pagador, el
+        conductor del viaje y el personal de operación; otro usuario recibe
+        `403 ORDEN_AJENA` y una orden inexistente `404 ORDEN_NO_ENCONTRADA`. Las operaciones se
+        publican sin `datos` ni `actorUsuarioId`: la referencia es el identificador
+        determinista de la pasarela simulada, nunca un token. Es una lectura y no usa
+        `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/OrdenCobroId'}]
+      responses:
+        '200': {$ref: '#/components/responses/OrdenCobro200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+  /tarifas/me/ordenes/{ordenId}/pago:
+    post:
+      operationId: pagarOrdenCobro
+      tags: [Tarifas]
+      summary: Pagar o reintentar el cobro de una orden pendiente
+      description: |
+        RF-7.3 y RF-7.6. Sólo el pagador de la orden y sólo rol `pasajero`. El cuerpo es
+        opcional: si se omite `metodoPagoId` se usa el método predeterminado activo del
+        pasajero y, si no existe, responde `409 SIN_METODO_PAGO`. El método indicado debe ser
+        del propio actor (`403 METODO_PAGO_AJENO`). Una orden ajena responde
+        `403 ORDEN_AJENA`; una inexistente, `404 ORDEN_NO_ENCONTRADA`.
+
+        La captura es **simulada** y determinista por orden. Un rechazo responde
+        `402 PAGO_RECHAZADO` y deja la orden `pendiente` con `motivoEstado: PAGO_RECHAZADO`
+        para reintentar con otro método; una autorización sin captura responde
+        `502 PAGO_NO_CAPTURADO` y deja la orden `autorizada`. Una orden ya capturada se
+        devuelve sin cambios, así que repetir el cobro no duplica el movimiento.
+
+        Acepta `Idempotency-Key` con alcance por pasajero y orden: un reintento idéntico
+        devuelve la respuesta guardada con `idempotent-replayed: true` y no captura dos veces.
+        Un error no consume la clave: el pago puede reintentarse. No se acepta `usuarioId`,
+        PAN, CVV ni token.
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/OrdenCobroId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PagoOrdenEntrada'}
+      responses:
+        '200': {$ref: '#/components/responses/PagoOrden200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '402':
+          description: Pago rechazado; la orden sigue pendiente
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
+        '502':
+          description: Autorización registrada pero captura no completada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /admin/tarifas/parametros:
     get:
       operationId: obtenerParametrosTarifarios
