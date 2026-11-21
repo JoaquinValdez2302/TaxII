@@ -14,12 +14,17 @@ export const ESTADOS_METODO_PAGO = Object.freeze([
 ]);
 
 /**
- * Órdenes de cobro (esquema `tarifas`, tabla `ordenes`). En este corte sólo se emiten para
- * viajes; `reserva` queda preparado para M9. Una orden por pagador y viaje, garantizado por
- * índice único parcial, y dinero siempre en centavos enteros (ADR 11, adenda de pagos).
+ * Órdenes de cobro (esquema `tarifas`, tabla `ordenes`). `viaje` cobra la tarifa final y
+ * `cancelacion` el cargo de cancelación (RF-7.4); `reserva` queda preparado para M9. Una orden
+ * por pagador, viaje y tipo, garantizado por índice único parcial, y dinero siempre en centavos
+ * enteros (ADR 11, adendas de pagos y reintegros).
+ *
+ * Una orden de cancelación no tiene conductor: se cobra al cliente que canceló y no genera
+ * liquidación, porque no hay servicio prestado que repartir.
  */
 export const TIPO_ORDEN_VIAJE = 'viaje';
-export const TIPOS_ORDEN = Object.freeze([TIPO_ORDEN_VIAJE]);
+export const TIPO_ORDEN_CANCELACION = 'cancelacion';
+export const TIPOS_ORDEN = Object.freeze([TIPO_ORDEN_VIAJE, TIPO_ORDEN_CANCELACION]);
 
 export const ESTADO_ORDEN_PENDIENTE = 'pendiente';
 export const ESTADO_ORDEN_AUTORIZADA = 'autorizada';
@@ -37,6 +42,16 @@ export const ESTADOS_ORDEN = Object.freeze([
 ]);
 /** Estados en los que todavía se puede intentar un cobro; el resto se lee sin reintentar. */
 export const ESTADOS_ORDEN_PAGABLES = Object.freeze([ESTADO_ORDEN_PENDIENTE]);
+
+/**
+ * Estados desde los que se admite un reintegro (RF-7.5): una orden capturada todavía no
+ * devolvió nada y una parcialmente reintegrada conserva saldo. Una orden pendiente, autorizada,
+ * cancelada o ya reintegrada por completo no es reintegrable.
+ */
+export const ESTADOS_ORDEN_REINTEGRABLES = Object.freeze([
+  ESTADO_ORDEN_CAPTURADA,
+  ESTADO_ORDEN_REINTEGRADA_PARCIAL,
+]);
 
 /**
  * Un rechazo NO es terminal: la orden sigue `pendiente` con `motivoEstado = PAGO_RECHAZADO`
@@ -191,6 +206,11 @@ export class MetodoPago {
  * Orden de cobro de un pagador (tabla `tarifas.ordenes`). Guarda el importe en centavos y
  * expone `importe`, `comision`, `neto` y `reintegrado` con dos decimales.
  *
+ * `tipo` distingue el cargo de la tarifa final (`viaje`) del cargo de cancelación
+ * (`cancelacion`). `reintegradoCentavos` acumula los reintegros totales o parciales de RF-7.5;
+ * una orden `capturada` o `reintegrada_parcial` conserva saldo reintegrable
+ * (`importeCentavos - reintegradoCentavos`).
+ *
  * `detalle` es auditoría interna (versión de parámetros, desglose y regla de reparto) y no
  * sale por `aPublico()`: la respuesta pública no repite precios internos ni datos de la
  * pasarela. Tampoco expone tokens ni el dueño del método de pago.
@@ -238,8 +258,9 @@ export class OrdenCobro {
 
 /**
  * Evento inmutable del historial financiero (tabla `tarifas.operaciones`). `datos` guarda
- * metadatos internos (por ejemplo el motivo de un rechazo) y no se publica; `referencia` es
- * el identificador idempotente que devuelve la pasarela, nunca un token ni un PAN.
+ * metadatos internos (por ejemplo el motivo de un rechazo o de un reintegro) y no se publica;
+ * `referencia` es el identificador idempotente que devuelve la pasarela, o `sim-ref-<uuid>`
+ * para un reintegro, nunca un token ni un PAN.
  */
 export class OperacionPago {
   constructor(datos) {

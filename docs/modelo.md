@@ -430,11 +430,11 @@ principal y a los acompañantes, y el estado por omisión agrupa los tres estado
 
 ## Tarifas (M7)
 
-Esquema `tarifas`. Los cortes 1a, 1b, 2, 3a y 3b implementan **parámetros versionados,
-cotizaciones, medios de pago simulados y órdenes de cobro con autorización/captura
-simuladas** (RF-7.1, RF-7.2, RF-7.3 y RF-7.6). No hay pasarela real ni llamada de red. Los
-reintegros (RF-7.5), el historial financiero completo y las liquidaciones al conductor
-(RF-7.8) siguen pendientes de los cortes 4 y 5.
+Esquema `tarifas`. Los cortes 1a, 1b, 2, 3a, 3b y 4a implementan **parámetros versionados,
+cotizaciones, medios de pago simulados, órdenes de cobro con autorización/captura simuladas,
+el cargo de cancelación como orden y los reintegros totales o parciales** (RF-7.1 a RF-7.7,
+este último todavía parcial). No hay pasarela real ni llamada de red. Las liquidaciones al
+conductor (RF-7.8) siguen pendientes del corte 5.
 
 Expuestos por HTTP (cortes 1b, 2 y 3b): `POST /tarifas/cotizaciones` (sólo `pasajero`, acepta
 `Idempotency-Key` con alcance por dueño) y `GET /tarifas/cotizaciones/{cotizacionId}` (sólo el
@@ -447,8 +447,14 @@ cursor-desplazamiento); `POST /tarifas/me/ordenes/{ordenId}/pago` (sólo el paga
 `Idempotency-Key` con alcance por pasajero y orden); `GET /admin/tarifas/parametros` y
 `PUT /admin/tarifas/parametros` (sólo `administrador`, el `PUT` acepta `Idempotency-Key` con
 alcance por administrador). El corte 3b no agrega entidades ni tablas: expone por HTTP las
-órdenes y operaciones ya persistidas en el 3a. Los endpoints no publican tokens, PAN, CVV,
-`detalle` ni `actorUsuarioId`.
+órdenes y operaciones ya persistidas en el 3a.
+
+El **corte 4a** agrega el registro del cargo de cancelación como orden `cancelacion` y el
+reintegro total o parcial. Sus endpoints HTTP —el alta del reintegro y la consulta del
+historial administrativo por tipo— son del **corte 4b** y todavía no existen. Mientras tanto,
+M6 registra el cargo al cancelar (`POST /viajes/{id}/cancelacion-*`) y publica `ordenId` y
+`estado` dentro de `cargoCancelacion`. Los endpoints no publican tokens, PAN, CVV, `detalle` ni
+`actorUsuarioId`.
 
 ### Parámetros tarifarios
 

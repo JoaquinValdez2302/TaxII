@@ -66,6 +66,26 @@ export function comisionValida(valor) {
   return Math.round(valor * 100) / 100;
 }
 
+/**
+ * Importe de un reintegro (RF-7.5): decimal positivo en unidades monetarias, convertido a
+ * centavos. Un valor que redondea a cero (por ejemplo `0,001`) no es un reintegro válido.
+ */
+export function importeReintegroCentavos(valor) {
+  const centavos = decimalPositivoACentavos(valor, 'importe');
+  if (centavos < 1) invalido('importe', 'Debe ser un importe de al menos 0,01.');
+  return centavos;
+}
+
+/** Motivo de un reintegro: 5 a 300 caracteres, el mismo rango que el motivo de M6. */
+export function motivoReintegro(valor, campo = 'motivo') {
+  if (typeof valor !== 'string') invalido(campo, 'Debe ser un texto.');
+  const limpio = valor.trim();
+  if (limpio.length < 5 || limpio.length > 300) {
+    invalido(campo, 'Debe tener entre 5 y 300 caracteres.');
+  }
+  return limpio;
+}
+
 export function puntoTarifa(valor, campo) {
   if (!valor || typeof valor !== 'object') {
     invalido(campo, 'Debe indicar latitud y longitud.');

@@ -88,6 +88,21 @@ function viajeDe(pagadores, {
   };
 }
 
+/** Viaje cancelable: el cargo de cancelación usa la estimación, no el recorrido real. */
+function viajeDeCancelacion({
+  clienteUsuarioId = PASAJERO.id,
+  id = randomUUID(),
+  distanciaMetros = 0,
+} = {}) {
+  return {
+    id,
+    clienteUsuarioId,
+    conductorUsuarioId: CHOFER.id,
+    estado: 'asignado',
+    estimacion: { distanciaMetros, duracionSegundos: 600 },
+  };
+}
+
 function ordenPendienteDePrueba({
   viajeId, usuarioId, conductorUsuarioId = CHOFER.id, importeCentavos = 1_000,
   creadoEn = new Date('2026-11-21T12:00:00.000Z'),
@@ -553,10 +568,180 @@ test('sin repositorio de órdenes o sin pasarela la operación responde 503', as
     () => sinOrdenes.registrarTarifaFinal({ viaje, pasajeros: [PASAJERO.id] }),
     codigoEsperado('TARIFA_NO_DISPONIBLE', 503),
   );
+  await assert.rejects(
+    () => sinOrdenes.registrarCargoCancelacion({
+      viaje: viajeDeCancelacion(),
+      motivo: 'Cancelación sin M7 completo',
+    }),
+    codigoEsperado('TARIFA_NO_DISPONIBLE', 503),
+  );
 
   const { servicio: sinPasarela } = armar({ conPasarela: false });
   await assert.rejects(
     () => sinPasarela.registrarTarifaFinal({ viaje, pasajeros: [PASAJERO.id] }),
     codigoEsperado('TARIFA_NO_DISPONIBLE', 503),
+  );
+  await assert.rejects(
+    () => sinPasarela.registrarCargoCancelacion({
+      viaje: viajeDeCancelacion(),
+      motivo: 'Cancelación sin pasarela',
+    }),
+    codigoEsperado('TARIFA_NO_DISPONIBLE', 503),
+  );
+});
+
+test('registrarCargoCancelacion crea una sola orden cancelacion sin conductor', async () => {
+  const { servicio, repositorioOrdenes, reloj } = armar({
+    parametrosIniciales: PARAMETROS_REPARTO,
+  });
+  const viaje = viajeDeCancelacion({ distanciaMetros: 2_100 });
+  const esperadoCentavos = 50_000 + Math.round(5_000 * 2.1);
+
+  const primera = await servicio.registrarCargoCancelacion({
+    viaje,
+    motivo: 'La cancelación ocurrió fuera de la ventana de gracia.',
+  });
+
+  assert.equal(primera.origen, 'tarifas');
+  assert.equal(primera.moneda, 'ARS');
+  assert.equal(primera.importe, esperadoCentavos / 100);
+  assert.equal(primera.estado, 'pendiente');
+  assert.equal(primera.detalle.versionParametros, 1);
+  assert.equal(primera.detalle.kilometrosEstimados, 2.1);
+  assert.equal(primera.detalle.motivo, 'La cancelación ocurrió fuera de la ventana de gracia.');
+
+  const guardadas = await repositorioOrdenes.listarPorViaje({ viajeId: viaje.id });
+  assert.equal(guardadas.length, 1);
+  const [orden] = guardadas;
+  assert.equal(orden.id, primera.ordenId);
+  assert.equal(orden.tipo, 'cancelacion');
+  assert.equal(orden.usuarioId, PASAJERO.id);
+  // Un cargo de cancelación no se liquida: no hay conductor asociado.
+  assert.equal(orden.conductorUsuarioId, null);
+  assert.equal(orden.importeCentavos, esperadoCentavos);
+  assert.equal(orden.reintegradoCentavos, 0);
+  // Sin método predeterminado la orden queda pendiente, no se inventa un cobro.
+  assert.equal(orden.motivoEstado, 'SIN_METODO_PAGO');
+  assert.equal(orden.detalle.versionParametros, 1);
+  assert.equal(orden.detalle.motivo, 'La cancelación ocurrió fuera de la ventana de gracia.');
+
+  // Reintentar el cierre devuelve la misma orden y no vuelve a intentar el cobro.
+  reloj.avanzar();
+  const repetida = await servicio.registrarCargoCancelacion({
+    viaje,
+    motivo: 'Reintento del cierre de la cancelación.',
+  });
+  assert.equal(repetida.ordenId, primera.ordenId);
+  assert.equal(repetida.importe, primera.importe);
+  assert.equal(repetida.estado, 'pendiente');
+  assert.equal((await repositorioOrdenes.listarPorViaje({ viajeId: viaje.id })).length, 1);
+  assert.deepEqual(await repositorioOrdenes.listarOperaciones(orden.id), []);
+});
+
+test('registrarCargoCancelacion respeta la base, el kilómetro y el tope vigentes', async () => {
+  const { servicio } = armar({
+    parametrosIniciales: {
+      cargoCancelacionBaseCentavos: 50_000,
+      cargoCancelacionPorKmCentavos: 5_000,
+      cargoCancelacionMaximoCentavos: 52_000,
+    },
+  });
+  const viaje = viajeDeCancelacion({ distanciaMetros: 10_000 });
+
+  const cargo = await servicio.registrarCargoCancelacion({
+    viaje,
+    motivo: 'Cancelación tardía con tope.',
+  });
+  assert.equal(cargo.importe, 520);
+  assert.equal(cargo.detalle.base, 500);
+  assert.equal(cargo.detalle.porKm, 50);
+  assert.equal(cargo.detalle.tope, 520);
+  assert.equal(cargo.detalle.kilometrosEstimados, 10);
+
+  // La cotización pura y el cargo cobrado comparten la misma fórmula.
+  const cotizado = await servicio.calcularCargoCancelacion({
+    viaje,
+    motivo: 'Cancelación tardía con tope.',
+  });
+  assert.equal(cotizado.importe, cargo.importe);
+  assert.deepEqual(
+    await servicio.listarOrdenesDeViaje({ actor: OPERADOR, viajeId: viaje.id })
+      .then((listado) => listado.ordenes.map((orden) => orden.tipo)),
+    ['cancelacion'],
+  );
+});
+
+test('registrarCargoCancelacion captura con el método predeterminado del pagador', async () => {
+  const { servicio, repositorioOrdenes, reloj } = armar({
+    parametrosIniciales: PARAMETROS_REPARTO,
+  });
+  const metodo = await crearMetodo(servicio, reloj);
+  const viaje = viajeDeCancelacion();
+
+  const cargo = await servicio.registrarCargoCancelacion({
+    viaje,
+    motivo: 'El conductor ya había arribado al punto de retiro.',
+  });
+  assert.equal(cargo.estado, 'capturada');
+  assert.equal(cargo.importe, 500);
+
+  const [orden] = await repositorioOrdenes.listarPorViaje({ viajeId: viaje.id });
+  assert.equal(orden.metodoPagoId, metodo.id);
+  assert.equal(orden.comisionCentavos + orden.netoCentavos, orden.importeCentavos);
+  const operaciones = await repositorioOrdenes.listarOperaciones(orden.id);
+  assert.deepEqual(
+    operaciones.map((operacion) => operacion.tipo).sort(),
+    ['autorizacion', 'captura'],
+  );
+});
+
+test('registrarCargoCancelacion deja pendiente un rechazo y no lo repite', async () => {
+  const { servicio, repositorioOrdenes, reloj } = armar({
+    parametrosIniciales: PARAMETROS_REPARTO,
+  });
+  await crearMetodo(servicio, reloj, { token: 'tok_rechazo_0000' });
+  const viaje = viajeDeCancelacion();
+
+  const cargo = await servicio.registrarCargoCancelacion({
+    viaje,
+    motivo: 'Cancelación fuera de la ventana de gracia.',
+  });
+  assert.equal(cargo.estado, 'pendiente');
+
+  const [orden] = await repositorioOrdenes.listarPorViaje({ viajeId: viaje.id });
+  assert.equal(orden.motivoEstado, 'PAGO_RECHAZADO');
+  let operaciones = await repositorioOrdenes.listarOperaciones(orden.id);
+  assert.equal(operaciones.length, 1);
+  assert.equal(operaciones[0].tipo, 'rechazo');
+  assert.equal(operaciones[0].referencia, `sim-rechazo-${orden.id}`);
+
+  // La reiteración del cierre no duplica el rechazo ni vuelve a llamar a la pasarela.
+  reloj.avanzar();
+  const repetida = await servicio.registrarCargoCancelacion({
+    viaje,
+    motivo: 'Cancelación fuera de la ventana de gracia.',
+  });
+  assert.equal(repetida.ordenId, orden.id);
+  assert.equal(repetida.estado, 'pendiente');
+  operaciones = await repositorioOrdenes.listarOperaciones(orden.id);
+  assert.equal(operaciones.length, 1);
+});
+
+test('registrarCargoCancelacion exige viaje y pagador', async () => {
+  const { servicio } = armar({ parametrosIniciales: PARAMETROS_REPARTO });
+
+  await assert.rejects(
+    () => servicio.registrarCargoCancelacion({
+      viaje: { clienteUsuarioId: PASAJERO.id },
+      motivo: 'Sin viaje',
+    }),
+    codigoEsperado('DATO_TARIFA_INVALIDO', 400),
+  );
+  await assert.rejects(
+    () => servicio.registrarCargoCancelacion({
+      viaje: { id: randomUUID() },
+      motivo: 'Sin pagador',
+    }),
+    codigoEsperado('DATO_TARIFA_INVALIDO', 400),
   );
 });

@@ -1,4 +1,9 @@
-import { OperacionPago, OrdenCobro } from '../../../dominio/tarifas/modelos.js';
+import { randomUUID } from 'node:crypto';
+import {
+  ESTADO_OPERACION_REINTEGRADA, ESTADO_ORDEN_REINTEGRADA_PARCIAL,
+  ESTADO_ORDEN_REINTEGRADA_TOTAL, ESTADOS_ORDEN_REINTEGRABLES, OperacionPago, OrdenCobro,
+  TIPO_OPERACION_REINTEGRO,
+} from '../../../dominio/tarifas/modelos.js';
 
 const ORDEN = `id, usuario_id, conductor_usuario_id, viaje_id, reserva_id, cotizacion_id,
   tipo, estado, importe_centavos, moneda, comision_centavos, neto_centavos,
@@ -64,12 +69,13 @@ async function transaccion(pool, ejecutar) {
 }
 
 async function insertarOperacion(cliente, operacion) {
-  await cliente.query(
+  const { rows } = await cliente.query(
     `INSERT INTO tarifas.operaciones
        (id, orden_id, tipo, estado, importe_centavos, moneda, referencia, datos,
         ocurrido_en, actor_usuario_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-     ON CONFLICT (orden_id, tipo, referencia) DO NOTHING`,
+     ON CONFLICT (orden_id, tipo, referencia) DO NOTHING
+     RETURNING ${OPERACION}`,
     [
       operacion.id,
       operacion.ordenId,
@@ -83,6 +89,16 @@ async function insertarOperacion(cliente, operacion) {
       operacion.actorUsuarioId ?? null,
     ],
   );
+  if (rows[0]) return mapearOperacion(rows[0]);
+
+  // La misma `(orden_id, tipo, referencia)` ya existía: se devuelve el evento guardado para
+  // que el llamador no lo cuente dos veces.
+  const { rows: existentes } = await cliente.query(
+    `SELECT ${OPERACION} FROM tarifas.operaciones
+      WHERE orden_id = $1 AND tipo = $2 AND referencia = $3`,
+    [operacion.ordenId, operacion.tipo, operacion.referencia],
+  );
+  return mapearOperacion(existentes[0]);
 }
 
 /**
@@ -93,7 +109,8 @@ async function insertarOperacion(cliente, operacion) {
  * únicos parciales se devuelve la fila existente en vez de propagar el `23505`. La
  * actualización es condicional (`UPDATE ... WHERE id = $1 AND estado = $n`) y las
  * operaciones se insertan en la misma transacción; así una captura concurrente sólo puede
- * ganar una vez y el historial no se duplica.
+ * ganar una vez y el historial no se duplica. Los reintegros (RF-7.5) bloquean la orden con
+ * `SELECT ... FOR UPDATE` y revalidan estado y saldo antes de escribir el acumulado.
  */
 export function crearRepositorioOrdenesPg(pool) {
   return {
@@ -251,6 +268,63 @@ export function crearRepositorioOrdenesPg(pool) {
           await insertarOperacion(cliente, operacion);
         }
         return mapearOrden(rows[0]);
+      });
+    },
+
+    /**
+     * Reintegro total o parcial (RF-7.5). La transacción bloquea la orden con `FOR UPDATE` y
+     * revalida estado y saldo antes de escribir, de modo que dos reintegros concurrentes con
+     * claves distintas no pueden superar el importe capturado. La operación `reintegro` se
+     * inserta en la misma transacción; la referencia la genera el dominio.
+     */
+    async reintegrar({
+      ordenId, importeCentavos, motivo, actorUsuarioId, referencia, ahora,
+    }) {
+      return transaccion(pool, async (cliente) => {
+        const { rows } = await cliente.query(
+          `SELECT ${ORDEN} FROM tarifas.ordenes WHERE id = $1 FOR UPDATE`,
+          [ordenId],
+        );
+        const orden = mapearOrden(rows[0]);
+        if (!orden || !ESTADOS_ORDEN_REINTEGRABLES.includes(orden.estado)) {
+          return null;
+        }
+        if (!Number.isInteger(importeCentavos) || importeCentavos <= 0) return null;
+
+        const reintegradoCentavos = (orden.reintegradoCentavos ?? 0) + importeCentavos;
+        if (reintegradoCentavos > orden.importeCentavos) return null;
+
+        const { rows: actualizadas } = await cliente.query(
+          `UPDATE tarifas.ordenes
+              SET reintegrado_centavos = $2,
+                  estado = $3,
+                  actualizado_en = $4
+            WHERE id = $1
+            RETURNING ${ORDEN}`,
+          [
+            orden.id,
+            reintegradoCentavos,
+            reintegradoCentavos === orden.importeCentavos
+              ? ESTADO_ORDEN_REINTEGRADA_TOTAL
+              : ESTADO_ORDEN_REINTEGRADA_PARCIAL,
+            ahora,
+          ],
+        );
+
+        const operacion = await insertarOperacion(cliente, new OperacionPago({
+          id: randomUUID(),
+          ordenId: orden.id,
+          tipo: TIPO_OPERACION_REINTEGRO,
+          estado: ESTADO_OPERACION_REINTEGRADA,
+          importeCentavos,
+          moneda: orden.moneda,
+          referencia,
+          datos: { motivo },
+          ocurridoEn: ahora,
+          actorUsuarioId,
+        }));
+
+        return { orden: mapearOrden(actualizadas[0]), operacion };
       });
     },
 

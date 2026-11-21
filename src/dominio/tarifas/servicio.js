@@ -8,22 +8,57 @@ import { desplazamientoDeCursor, limiteDePagina } from '../paginacion.js';
 import {
   Cotizacion, ESTADO_METODO_PAGO_ACTIVO, ESTADO_ORDEN_CAPTURADA, ESTADO_ORDEN_PENDIENTE,
   ESTADO_OPERACION_APROBADA, ESTADO_OPERACION_CAPTURADA, ESTADO_OPERACION_RECHAZADA,
-  MetodoPago, MOTIVO_CAPTURA_NO_DISPONIBLE, MOTIVO_PAGO_RECHAZADO, MOTIVO_SIN_METODO_PAGO,
-  OperacionPago, OrdenCobro, ORIGEN_TARIFAS, ParametrosTarifa,
+  ESTADOS_ORDEN_REINTEGRABLES, MetodoPago, MOTIVO_CAPTURA_NO_DISPONIBLE, MOTIVO_PAGO_RECHAZADO,
+  MOTIVO_SIN_METODO_PAGO, OperacionPago, OrdenCobro, ORIGEN_TARIFAS, ParametrosTarifa,
   REGLA_REPARTO_PARTES_IGUALES, TIPO_METODO_PAGO_SIMULADO, TIPO_OPERACION_AUTORIZACION,
-  TIPO_OPERACION_CAPTURA, TIPO_OPERACION_RECHAZO, TIPO_ORDEN_VIAJE,
+  TIPO_OPERACION_CAPTURA, TIPO_OPERACION_RECHAZO, TIPO_ORDEN_CANCELACION, TIPO_ORDEN_VIAJE,
 } from './modelos.js';
 import {
   accesibleTarifa, aliasMetodoPago, cantidadPasajerosTarifa, centavosADecimal,
-  comisionYNeto, datosTokenizado, desglosePublico, parametrosDesdeDatos, pasajerosTarifa,
-  plazasTarifa, predeterminadoMetodoPago, puntoTarifa, recorridoValido,
-  repartirEnCentavos, rutaTarifa, tipoVehiculoTarifa, ttlValido,
+  comisionYNeto, datosTokenizado, desglosePublico, importeReintegroCentavos, motivoReintegro,
+  parametrosDesdeDatos, pasajerosTarifa, plazasTarifa, predeterminadoMetodoPago, puntoTarifa,
+  recorridoValido, repartirEnCentavos, rutaTarifa, tipoVehiculoTarifa, ttlValido,
 } from './valores.js';
 
 /**
- * M7 — Tarifas, cortes 1a, 1b, 2 y 3a: parámetros persistidos, cotizaciones, precios que
- * consume M6, medios de pago simulados (RF-7.2) y órdenes de cobro con autorización y
- * captura simuladas (RF-7.3 y RF-7.6).
+ * Saldo reintegrable de una orden: lo capturado menos lo ya reintegrado. Nunca es negativo,
+ * aunque una fila inconsistente llegue con `reintegradoCentavos` mayor al importe.
+ */
+function reintegrableCentavos(orden) {
+  return Math.max(0, orden.importeCentavos - (orden.reintegradoCentavos ?? 0));
+}
+
+/**
+ * Fórmula única del cargo de cancelación (RF-7.4): base más el costo del kilómetro estimado,
+ * acotado por el tope de la versión vigente. La comparten la cotización pura y el registro
+ * como orden, de modo que el importe que ve M6 y el que se cobra no pueden divergir.
+ */
+function cargoCancelacionCalculado(parametros, viaje, motivo) {
+  const distancia = Number(viaje?.estimacion?.distanciaMetros);
+  const kilometros = Number.isFinite(distancia) && distancia > 0 ? distancia / 1_000 : 0;
+  const brutoCentavos =
+    parametros.cargoCancelacionBaseCentavos +
+    Math.round(parametros.cargoCancelacionPorKmCentavos * kilometros);
+  const totalCentavos = Math.min(brutoCentavos, parametros.cargoCancelacionMaximoCentavos);
+
+  return {
+    totalCentavos,
+    detalle: {
+      versionParametros: parametros.version,
+      base: centavosADecimal(parametros.cargoCancelacionBaseCentavos),
+      porKm: centavosADecimal(parametros.cargoCancelacionPorKmCentavos),
+      kilometrosEstimados: Math.round(kilometros * 100) / 100,
+      tope: centavosADecimal(parametros.cargoCancelacionMaximoCentavos),
+      motivo,
+    },
+  };
+}
+
+/**
+ * M7 — Tarifas, cortes 1a, 1b, 2, 3a, 3b y 4a: parámetros persistidos, cotizaciones, precios que
+ * consume M6, medios de pago simulados (RF-7.2), órdenes de cobro con autorización y captura
+ * simuladas (RF-7.3 y RF-7.6), cargo de cancelación como orden (RF-7.4) y reintegros totales o
+ * parciales (RF-7.5).
  *
  * No hay pasarela real ni red. La pasarela simulada es determinista e idempotente por orden,
  * y el tokenizador convierte los tokens opacos en una referencia no sensible: ni el token ni
@@ -33,7 +68,8 @@ import {
  * La finalización del viaje (M6) no depende de este servicio: M6 llama a
  * `registrarTarifaFinal` y absorbe cualquier error, de modo que el viaje queda finalizado
  * aunque M7 o la pasarela no estén disponibles. La orden se puede reintentar con
- * `pagarOrden`.
+ * `pagarOrden`. Lo mismo vale para la cancelación: M6 llama a `registrarCargoCancelacion` y,
+ * si falla, cancela igual con `origen: 'no-disponible'`.
  *
  * `servicioMapas` es el puerto compartido de M4, no el servicio de ubicación: M7 sólo necesita
  * `estimarRuta` y usarlo directo evita agregar la arista M7 → M4 al ciclo de composición.
@@ -790,31 +826,197 @@ export function crearServicioTarifas({
     /**
      * Precio del cargo de cancelación (RF-7.4, sólo el cálculo). M6 ya decidió si corresponde;
      * acá se aplican la base, el costo por kilómetro estimado y el tope de la versión vigente.
+     * Se conserva para la cotización pura y por compatibilidad: no persiste ni cobra nada.
      */
     async calcularCargoCancelacion({ viaje, motivo }) {
       const parametros = await parametrosVigentes();
-      const distancia = Number(viaje?.estimacion?.distanciaMetros);
-      const kilometros = Number.isFinite(distancia) && distancia > 0 ? distancia / 1_000 : 0;
-      const brutoCentavos =
-        parametros.cargoCancelacionBaseCentavos +
-        Math.round(parametros.cargoCancelacionPorKmCentavos * kilometros);
-      const totalCentavos = Math.min(
-        brutoCentavos,
-        parametros.cargoCancelacionMaximoCentavos,
-      );
+      const { totalCentavos, detalle } = cargoCancelacionCalculado(parametros, viaje, motivo);
 
       return {
         importe: centavosADecimal(totalCentavos),
         moneda: parametros.moneda,
         origen: ORIGEN_TARIFAS,
+        detalle,
+      };
+    },
+
+    /**
+     * RF-7.4 — registra el cargo de cancelación como una orden de cobro.
+     *
+     * M6 decide si corresponde (ADR 8); acá se calcula el importe con la misma fórmula y el
+     * mismo tope que `calcularCargoCancelacion` y se crea **una orden por viaje, pagador y
+     * tipo** de forma idempotente (`viajeId + clienteUsuarioId + 'cancelacion'`). La orden no
+     * tiene conductor (`conductorUsuarioId` nulo): un cargo de cancelación no se liquida.
+     *
+     * Si el pagador tiene un método predeterminado activo se autoriza y captura en la pasarela
+     * simulada, igual que la tarifa final; si no lo tiene, la orden queda `pendiente` con
+     * `SIN_METODO_PAGO`, y un rechazo la deja `pendiente` con `PAGO_RECHAZADO`. Repetir la
+     * llamada devuelve la orden existente sin volver a cobrar. Sólo un error de infraestructura
+     * o de parámetros lanza (`503 TARIFA_NO_DISPONIBLE`); M6 lo absorbe para no impedir la
+     * cancelación del viaje.
+     */
+    async registrarCargoCancelacion({ viaje, motivo }) {
+      const ordenes = repositorioDeOrdenes();
+      // Falla temprano si la pasarela no está configurada, igual que `registrarTarifaFinal`:
+      // una orden de cancelación que nunca podría capturarse es un error de composición.
+      pasarelaDePagos();
+
+      if (typeof viaje?.id !== 'string' || viaje.id.trim().length === 0) {
+        throw new ErrorDeValidacion(
+          'DATO_TARIFA_INVALIDO',
+          'Los datos de la tarifa no son válidos.',
+          [{ campo: 'viaje.id', mensaje: 'Debe indicar el viaje cancelado.' }],
+        );
+      }
+      if (typeof viaje?.clienteUsuarioId !== 'string' ||
+        viaje.clienteUsuarioId.trim().length === 0) {
+        throw new ErrorDeValidacion(
+          'DATO_TARIFA_INVALIDO',
+          'Los datos de la tarifa no son válidos.',
+          [{ campo: 'viaje.clienteUsuarioId', mensaje: 'Debe indicar el pagador del cargo.' }],
+        );
+      }
+
+      const parametros = await parametrosVigentes();
+      const { totalCentavos, detalle } = cargoCancelacionCalculado(parametros, viaje, motivo);
+      const instante = ahora();
+      const nueva = new OrdenCobro({
+        id: randomUUID(),
+        usuarioId: viaje.clienteUsuarioId,
+        // Sin conductor no hay liquidación: no hubo servicio que repartir.
+        conductorUsuarioId: null,
+        viajeId: viaje.id,
+        reservaId: viaje.reservaId ?? null,
+        cotizacionId: viaje.cotizacionId ?? null,
+        tipo: TIPO_ORDEN_CANCELACION,
+        estado: ESTADO_ORDEN_PENDIENTE,
+        importeCentavos: totalCentavos,
+        moneda: parametros.moneda,
+        comisionCentavos: null,
+        netoCentavos: null,
+        reintegradoCentavos: 0,
+        metodoPagoId: null,
+        reglaReparto: REGLA_REPARTO_PARTES_IGUALES,
         detalle: {
-          versionParametros: parametros.version,
-          base: centavosADecimal(parametros.cargoCancelacionBaseCentavos),
-          porKm: centavosADecimal(parametros.cargoCancelacionPorKmCentavos),
-          kilometrosEstimados: Math.round(kilometros * 100) / 100,
-          tope: centavosADecimal(parametros.cargoCancelacionMaximoCentavos),
-          motivo,
+          parametrosId: parametros.id,
+          reglaReparto: REGLA_REPARTO_PARTES_IGUALES,
+          ...detalle,
         },
+        motivoEstado: null,
+        creadoEn: instante,
+        actualizadoEn: instante,
+        capturadoEn: null,
+      });
+
+      const creada = await ordenes.crearSiFalta(nueva);
+      if (!creada) {
+        noDisponible('No se pudo registrar el cargo de cancelación.');
+      }
+
+      // Replay: la orden ya existía, se devuelve tal cual y no se vuelve a cobrar. Sólo se
+      // intenta el cobro cuando la fila es la recién creada.
+      let orden = creada;
+      if (creada.id === nueva.id && creada.estado === ESTADO_ORDEN_PENDIENTE) {
+        orden = await intentarCobroAutomatico(creada);
+      }
+
+      return {
+        importe: centavosADecimal(orden.importeCentavos),
+        moneda: orden.moneda,
+        origen: ORIGEN_TARIFAS,
+        ordenId: orden.id,
+        estado: orden.estado,
+        detalle,
+      };
+    },
+
+    /**
+     * RF-7.5 — reintegro total o parcial de una orden capturada.
+     *
+     * Sólo operadores y administradores; el rol se verifica acá, no sólo en la ruta del corte
+     * 4b. Una orden inexistente responde `404 ORDEN_NO_ENCONTRADA`; una pendiente, autorizada,
+     * cancelada o ya reintegrada por completo, `409 ORDEN_NO_REINTEGRABLE`. El importe debe ser
+     * positivo y no superar el saldo reintegrable (`importeCentavos - reintegradoCentavos`):
+     * pasarse responde `409 REINTEGRO_INVALIDO`.
+     *
+     * La referencia `sim-ref-<uuid>` la genera el dominio: la pasarela simulada sólo modela
+     * autorización y captura, así que un reintegro es un evento contable con referencia
+     * propia. No hay llamada de red ni reintegro real. La sección crítica (bloqueo de la fila
+     * más revalidación del saldo) vive en `RepositorioOrdenes.reintegrar`, de modo que dos
+     * reintegros concurrentes con claves distintas no pueden superar lo capturado.
+     */
+    async reintegrarOrden({ actor, ordenId, importe, motivo }) {
+      if (!esPersonal(actor)) {
+        throw new ErrorDeAutorizacion(
+          'ROL_INSUFICIENTE',
+          'Se requiere un operador o un administrador para reintegrar una orden.',
+        );
+      }
+      if (typeof ordenId !== 'string' || ordenId.trim().length === 0) {
+        throw new ErrorDeValidacion(
+          'DATO_TARIFA_INVALIDO',
+          'Los datos de la tarifa no son válidos.',
+          [{ campo: 'ordenId', mensaje: 'Debe indicar la orden que se va a reintegrar.' }],
+        );
+      }
+
+      const ordenes = repositorioDeOrdenes();
+      const orden = await ordenes.buscar(ordenId);
+      if (!orden) {
+        throw new ErrorNoEncontrado('ORDEN_NO_ENCONTRADA', 'La orden de cobro no existe.');
+      }
+      if (!ESTADOS_ORDEN_REINTEGRABLES.includes(orden.estado)) {
+        throw new ErrorDeConflicto(
+          'ORDEN_NO_REINTEGRABLE',
+          `Una orden en estado ${orden.estado} no admite un reintegro.`,
+        );
+      }
+
+      const importeCentavos = importeReintegroCentavos(importe);
+      const razon = motivoReintegro(motivo);
+      const reintegrable = reintegrableCentavos(orden);
+      if (importeCentavos > reintegrable) {
+        throw new ErrorDeConflicto(
+          'REINTEGRO_INVALIDO',
+          `El importe supera el saldo reintegrable de ${
+            centavosADecimal(reintegrable)
+          } ${orden.moneda}.`,
+        );
+      }
+
+      const resultado = await ordenes.reintegrar({
+        ordenId: orden.id,
+        importeCentavos,
+        motivo: razon,
+        actorUsuarioId: actor.id,
+        referencia: `sim-ref-${randomUUID()}`,
+        ahora: ahora(),
+      });
+
+      if (!resultado) {
+        // Otra operación cambió la orden entre la lectura y el bloqueo: se responde con el
+        // estado vigente en vez de inventar un reintegro que no se registró.
+        const actual = await ordenes.buscar(orden.id);
+        if (!actual) {
+          throw new ErrorNoEncontrado('ORDEN_NO_ENCONTRADA', 'La orden de cobro no existe.');
+        }
+        if (!ESTADOS_ORDEN_REINTEGRABLES.includes(actual.estado)) {
+          throw new ErrorDeConflicto(
+            'ORDEN_NO_REINTEGRABLE',
+            `Una orden en estado ${actual.estado} no admite un reintegro.`,
+          );
+        }
+        throw new ErrorDeConflicto(
+          'REINTEGRO_INVALIDO',
+          `El importe supera el saldo reintegrable de ${
+            centavosADecimal(reintegrableCentavos(actual))
+          } ${actual.moneda}.`,
+        );
+      }
+
+      return {
+        orden: resultado.orden.aPublico(),
+        operacion: resultado.operacion.aPublico(),
       };
     },
 

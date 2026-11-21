@@ -11,8 +11,8 @@
  * - `RepositorioOrdenes` y `PasarelaPagos` para el cobro simulado de los cortes 3a en
  *   adelante. La pasarela no tiene red: es determinista e idempotente por orden.
  *
- * Los reintegros, el historial financiero completo y las liquidaciones siguen pendientes de
- * los cortes 4 y 5; las órdenes y operaciones de este corte ya dejan el rumbo preparado.
+ * Los reintegros (RF-7.5) y el cargo de cancelación como orden (RF-7.4) se agregaron en el
+ * corte 4a. El historial financiero completo y las liquidaciones siguen pendientes del corte 5.
  *
  * @typedef {Object} RepositorioTarifas
  * @property {() => Promise<import('./modelos.js').ParametrosTarifa|null>} obtenerVigentes
@@ -58,6 +58,15 @@
  *   Sólo las órdenes del usuario, orden `creadoEn DESC, id DESC`; `total` cuenta todas las
  *   filas, no sólo la página.
  * @property {(id: string) => Promise<import('./modelos.js').OrdenCobro|null>} buscar
+ * @property {(datos: {ordenId: string, importeCentavos: number, motivo: string, actorUsuarioId: string, referencia: string, ahora: Date}) => Promise<{orden: import('./modelos.js').OrdenCobro, operacion: import('./modelos.js').OperacionPago}|null>} reintegrar
+ *   RF-7.5. Reintegro total o parcial en una sola sección crítica: bloquea la orden con
+ *   `SELECT ... FOR UPDATE` (PostgreSQL) o verifica y escribe sin `await` (memoria), revalida
+ *   que el estado sea reintegrable y que `importeCentavos` no supere
+ *   `importeCentavos - reintegradoCentavos`, inserta la operación `reintegro` con
+ *   `referencia` y `datos = { motivo }`, y actualiza `reintegradoCentavos`, el estado
+ *   (`reintegrada_parcial` o `reintegrada_total`) y `actualizadoEn`. Devuelve `null` sin
+ *   escribir cuando la orden no existe, su estado no admite reintegro o el importe excede el
+ *   saldo. La unicidad de `(orden_id, tipo, referencia)` evita duplicar el evento.
  * @property {(orden: import('./modelos.js').OrdenCobro, opciones?: {desdeEstado?: string|null, operaciones?: Array<import('./modelos.js').OperacionPago>}) => Promise<import('./modelos.js').OrdenCobro|null>} actualizar
  *   Actualización condicional por `id` y, si se indica `desdeEstado`, por el estado actual
  *   (`UPDATE ... WHERE estado = $n`). Devuelve `null` si la fila cambió de estado. Las
@@ -104,7 +113,21 @@
  *   el total. No persiste: el registro del cobro pertenece a un corte posterior.
  * @property {(datos: {viaje: object, motivo: string}) => Promise<{importe: number, moneda: string, origen: string, detalle: object}>} calcularCargoCancelacion
  *   M6 decide si corresponde cargo (ADR 8); M7 sólo pone el precio con la versión vigente y
- *   el tope configurado. `origen` vale `tarifas`.
+ *   el tope configurado. `origen` vale `tarifas`. Es cálculo puro y no persiste nada.
+ * @property {(datos: {viaje: object, motivo: string}) => Promise<{importe: number, moneda: string, origen: string, ordenId: string, estado: string, detalle: object}>} registrarCargoCancelacion
+ *   RF-7.4. Calcula el mismo importe que `calcularCargoCancelacion` y registra una orden
+ *   `cancelacion` idempotente por `(viajeId, clienteUsuarioId, tipo)`, sin conductor. Si el
+ *   pagador tiene método predeterminado activo, autoriza y captura; si no, queda `pendiente`
+ *   con `SIN_METODO_PAGO`, y un rechazo la deja `pendiente` con `PAGO_RECHAZADO`. Repetir la
+ *   llamada devuelve la orden existente sin cobrar dos veces. Sólo lanza por infraestructura
+ *   o parámetros (`503 TARIFA_NO_DISPONIBLE`); M6 lo absorbe para no impedir la cancelación.
+ * @property {(datos: {actor: {id: string, rol: string}, ordenId: string, importe: number, motivo: string}) => Promise<{orden: object, operacion: object}>} reintegrarOrden
+ *   RF-7.5. Sólo `operador` o `administrador` (`403 ROL_INSUFICIENTE`). Una orden inexistente
+ *   responde `404 ORDEN_NO_ENCONTRADA`; un estado que no admite reintegro (pendiente,
+ *   autorizada, cancelada o ya reintegrada por completo), `409 ORDEN_NO_REINTEGRABLE`; un
+ *   importe mayor al saldo reintegrable, `409 REINTEGRO_INVALIDO`. `importe` es un decimal
+ *   positivo y `motivo` de 5 a 300 caracteres. La referencia `sim-ref-<uuid>` la genera el
+ *   dominio: la pasarela simulada no hace un reintegro real.
  * @property {(datos: {ruta: {distanciaMetros: number, duracionSegundos: number}, cantidadPasajeros: number}) => Promise<{importe: number, moneda: string, origen: string, reglaReparto: string, detalle: object}>} estimarViajeCompartido
  *   Estimación por pasajero de la variante C. La cotización muestra un importe redondeado al
  *   centavo; `calcularTarifaFinal` es la que garantiza el reparto exacto (ADR 9, adenda M7).

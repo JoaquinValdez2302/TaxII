@@ -181,16 +181,45 @@ export function crearCasosViajes({
       graciaMs: configuracion.graciaCancelacionMs,
     });
 
+    /**
+     * RF-6.6 y RF-7.4 (ADR 11, adenda de reintegros). M6 decide si corresponde cargo; M7
+     * calcula el importe y lo registra como orden `cancelacion`. El registro es best-effort a
+     * propósito: si M7 o su pasarela no están disponibles, la cancelación igual se completa y
+     * el snapshot queda con `origen: 'no-disponible'` para conciliar. La conciliación es
+     * reintentar `registrarCargoCancelacion` (idempotente por viaje, pagador y tipo) o pagar la
+     * orden pendiente con `pagarOrden`.
+     */
     let cargoCancelacion = { aplica: false, motivo: cargo.motivo, importe: 0, moneda: null, origen: null };
     if (cargo.aplica) {
-      const calculo = await servicioTarifas.calcularCargoCancelacion({ viaje, motivo: cargo.motivo });
-      cargoCancelacion = {
-        aplica: true,
-        motivo: cargo.motivo,
-        importe: calculo.importe,
-        moneda: calculo.moneda,
-        origen: calculo.origen,
-      };
+      try {
+        const registro = await servicioTarifas.registrarCargoCancelacion({
+          viaje,
+          motivo: cargo.motivo,
+        });
+        cargoCancelacion = {
+          aplica: true,
+          motivo: cargo.motivo,
+          importe: registro.importe,
+          moneda: registro.moneda,
+          origen: registro.origen,
+          ordenId: registro.ordenId,
+          estado: registro.estado,
+        };
+      } catch (error) {
+        logger?.warn?.('no se pudo registrar el cargo de cancelación', {
+          viajeId: viaje.id,
+          error: error.message,
+        });
+        cargoCancelacion = {
+          aplica: true,
+          motivo: cargo.motivo,
+          importe: null,
+          moneda: null,
+          origen: 'no-disponible',
+          ordenId: null,
+          estado: null,
+        };
+      }
     }
 
     const estadoPrevio = viaje.estado;

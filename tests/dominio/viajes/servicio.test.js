@@ -4,8 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { crearCasosViajes } from '../../../src/dominio/viajes/servicio.js';
 import { crearRepositorioViajesMemoria } from '../../../src/infra/memoria/viajes/repositorioViajesMemoria.js';
 import { crearRepositorioTarifasMemoria } from '../../../src/infra/memoria/tarifas/repositorioTarifasMemoria.js';
+import { crearRepositorioOrdenesMemoria } from '../../../src/infra/memoria/tarifas/repositorioOrdenesMemoria.js';
 import { crearBusEventosMemoria } from '../../../src/infra/viajes/busEventosMemoria.js';
 import { crearServicioTarifas } from '../../../src/dominio/tarifas/servicio.js';
+import { crearPasarelaPagosSimulada } from '../../../src/infra/tarifas/pasarelaPagosSimulada.js';
 import { TRANSICIONES } from '../../../src/dominio/viajes/modelos.js';
 
 const ORIGEN = { latitud: -34.6037, longitud: -58.3816, direccion: 'Origen' };
@@ -22,7 +24,10 @@ function relojControlable(inicio = new Date('2026-11-08T12:00:00.000Z')) {
   };
 }
 
-function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5, sinMapas = false } = {}) {
+function armar({
+  graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5, sinMapas = false,
+  servicioTarifasReemplazo = null,
+} = {}) {
   const reloj = relojControlable();
   const repositorio = crearRepositorioViajesMemoria();
   const busEventos = crearBusEventosMemoria();
@@ -82,9 +87,14 @@ function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5, sinMa
     },
   };
 
-  // M7 real: M6 sólo usa los dos métodos del puerto. Para el cargo no hacen falta mapas.
-  const servicioTarifas = crearServicioTarifas({
+  // M7 real: M6 usa los métodos del puerto `ServicioTarifas`. El repositorio de órdenes y la
+  // pasarela simulada permiten registrar el cargo de cancelación como orden (corte 4a); como
+  // el fixture no carga medios de pago, la orden queda `pendiente` con `SIN_METODO_PAGO`.
+  const repositorioOrdenes = crearRepositorioOrdenesMemoria();
+  const servicioTarifas = servicioTarifasReemplazo ?? crearServicioTarifas({
     repositorio: crearRepositorioTarifasMemoria(),
+    repositorioOrdenes,
+    pasarelaPagos: crearPasarelaPagosSimulada(),
     servicioMapas,
     reloj,
     cotizacionTtlMs: 600_000,
@@ -107,7 +117,7 @@ function armar({ graciaCancelacionMs = 120_000, intentosCodigoMaximos = 5, sinMa
   });
 
   return {
-    casos, repositorio, busEventos, reloj, servicioDespacho,
+    casos, repositorio, busEventos, reloj, servicioDespacho, repositorioOrdenes,
     cliente, conductor, operador, solicitudId, liberados, reaperturas,
     completadas, cancelaciones,
   };
@@ -487,6 +497,48 @@ test('RF-6.6: fuera de la ventana de gracia se registra el cargo y su origen', a
   assert.ok(cancelado.cargoCancelacion.importe > 0);
   assert.equal(cancelado.cargoCancelacion.moneda, 'ARS');
   assert.equal(cancelado.cargoCancelacion.origen, 'tarifas');
+
+  // El cargo se registró como una orden de cancelación, sin conductor ni liquidación.
+  const [orden] = await contexto.repositorioOrdenes.listarPorViaje({ viajeId: viaje.id });
+  assert.equal(orden.id, cancelado.cargoCancelacion.ordenId);
+  assert.equal(orden.tipo, 'cancelacion');
+  assert.equal(orden.usuarioId, contexto.cliente.id);
+  assert.equal(orden.conductorUsuarioId, null);
+  assert.equal(cancelado.cargoCancelacion.estado, 'pendiente');
+  assert.equal(orden.motivoEstado, 'SIN_METODO_PAGO');
+});
+
+test('RF-6.6 y RF-7.4: la cancelación se completa aunque M7 no registre el cargo', async () => {
+  // M7 caído: el puerto lanza y M6 no puede impedir la cancelación del viaje. El snapshot
+  // queda marcado para conciliar (reintentar el cargo o pagar la orden) y no inventa importe.
+  const contexto = armar({
+    graciaCancelacionMs: 0,
+    servicioTarifasReemplazo: {
+      async registrarCargoCancelacion() {
+        throw new Error('M7 caído');
+      },
+    },
+  });
+  const viaje = await viajeCreado(contexto);
+  contexto.reloj.avanzar(1_000);
+
+  const { viaje: cancelado } = await contexto.casos.cancelarPorCliente({
+    actor: contexto.cliente, viajeId: viaje.id, datos: { motivo: 'Cancelo sin M7' },
+  });
+
+  assert.equal(cancelado.estado, 'cancelado');
+  assert.equal(cancelado.canceladoPor, 'cliente');
+  assert.deepEqual(cancelado.cargoCancelacion, {
+    aplica: true,
+    motivo: 'No hay ventana de gracia configurada.',
+    importe: null,
+    moneda: null,
+    origen: 'no-disponible',
+    ordenId: null,
+    estado: null,
+  });
+  assert.equal(contexto.cancelaciones.length, 1);
+  assert.deepEqual(contexto.liberados, [contexto.conductor.id]);
 });
 
 test('RF-6.6: una gracia de cero significa sin gracia, no una ventana de un instante', async () => {

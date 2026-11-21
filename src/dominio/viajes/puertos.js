@@ -10,9 +10,10 @@
  * - M3 (`ServicioConductores`): `liberar` al cerrar el viaje y `obtenerCapacidadVehiculo`
  *   para congelar la capacidad al abrirlo (ADR 9, decisión 2).
  * - M4 (`ServicioMapas`): `estimarRuta` para evaluar el desvío y la demora de un acompañante.
- * - M7 (`ServicioTarifas`): importe del cargo de cancelación y estimación de la tarifa
- *   compartida. El contrato canónico vive en `src/dominio/tarifas/puertos.js`; M6 sólo
- *   declara acá la forma que consume, y el adaptador real es M7 (`origen: 'tarifas'`).
+ * - M7 (`ServicioTarifas`): importe del cargo de cancelación, su registro como orden de cobro
+ *   y la estimación de la tarifa compartida. El contrato canónico vive en
+ *   `src/dominio/tarifas/puertos.js`; M6 sólo declara acá la forma que consume, y el adaptador
+ *   real es M7 (`origen: 'tarifas'`).
  *
  * M6 es además el proveedor del puerto `ServicioViajes` que M2 y M3 consumen. Ese contrato
  * está declarado en `src/dominio/clientes/puertos.js` y lo implementa
@@ -75,7 +76,14 @@
  * @typedef {Object} ServicioTarifas
  *   Contrato canónico en `src/dominio/tarifas/puertos.js`. M6 consume estos métodos.
  * @property {(datos: {viaje: object, motivo: string}) => Promise<{importe: number, moneda: string, origen: string, detalle: object}>} calcularCargoCancelacion
- *   M6 decide si corresponde cargo; M7 sólo pone el precio.
+ *   M6 decide si corresponde cargo; M7 sólo pone el precio. Es cálculo puro y se conserva por
+ *   compatibilidad con los consumidores que sólo cotizan.
+ * @property {(datos: {viaje: object, motivo: string}) => Promise<{importe: number, moneda: string, origen: string, ordenId: string, estado: string, detalle: object}>} registrarCargoCancelacion
+ *   RF-7.4. Calcula el mismo importe que `calcularCargoCancelacion` y lo registra como **una**
+ *   orden `cancelacion` por viaje, pagador y tipo, sin conductor ni liquidación. Si el pagador
+ *   tiene método predeterminado activo, autoriza y captura; si no, la orden queda `pendiente`.
+ *   Puede lanzar `503 TARIFA_NO_DISPONIBLE`: M6 absorbe el error, completa la cancelación y
+ *   deja `cargoCancelacion.origen = 'no-disponible'` para conciliar.
  * @property {(datos: {viaje: object, ruta: object, cantidadPasajeros: number}) => Promise<{importe: number, moneda: string, origen: string, reglaReparto: string, detalle: object}>} estimarViajeCompartido
  * @property {(datos: {viaje: object, pasajeros: Array<string|object>}) => Promise<{ordenes: Array<object>, total: number, moneda: string, versionParametros: number}>} registrarTarifaFinal
  *   RF-7.3/RF-7.6. Se llama al finalizar, después de completar la solicitud y liberar al

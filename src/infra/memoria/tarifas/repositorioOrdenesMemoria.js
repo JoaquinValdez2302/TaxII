@@ -1,4 +1,9 @@
-import { OperacionPago, OrdenCobro } from '../../../dominio/tarifas/modelos.js';
+import { randomUUID } from 'node:crypto';
+import {
+  ESTADO_OPERACION_REINTEGRADA, ESTADO_ORDEN_REINTEGRADA_PARCIAL,
+  ESTADO_ORDEN_REINTEGRADA_TOTAL, ESTADOS_ORDEN_REINTEGRABLES, OperacionPago, OrdenCobro,
+  TIPO_OPERACION_REINTEGRO,
+} from '../../../dominio/tarifas/modelos.js';
 
 /**
  * Adaptador en memoria de `RepositorioOrdenes`. Reproduce la semántica del adaptador
@@ -6,10 +11,11 @@ import { OperacionPago, OrdenCobro } from '../../../dominio/tarifas/modelos.js';
  * condicional por estado, historial append-only e idempotencia por
  * `(ordenId, tipo, referencia)`.
  *
- * La comprobación y la escritura no tienen `await` intermedio, así que en el modelo de
- * concurrencia de Node son atómicas, igual que el `UPDATE ... WHERE estado = $n` y los
- * índices únicos del motor. Las garantías reales del índice y de la transacción se prueban
- * en `tests/integracion/tarifas-ordenes-pg.test.js`.
+ * Los reintegros (RF-7.5) revalidan estado y saldo en la misma sección crítica que la
+ * escritura: en el modelo de concurrencia de Node dos llamadas no pueden intercalarse entre la
+ * comprobación y el `set`, igual que el `SELECT ... FOR UPDATE` del motor. Las garantías reales
+ * del índice y del bloqueo se prueban en `tests/integracion/tarifas-ordenes-pg.test.js` y
+ * `tests/integracion/tarifas-reintegros-pg.test.js`.
  */
 export function crearRepositorioOrdenesMemoria() {
   const ordenes = new Map();
@@ -113,6 +119,49 @@ export function crearRepositorioOrdenesMemoria() {
         registrarSinAwait(operacion);
       }
       return clonarOrden(actualizada);
+    },
+
+    /**
+     * Reintegro total o parcial (RF-7.5). Verifica estado y saldo y escribe el acumulado y la
+     * operación sin `await` intermedio: el saldo que vio la verificación es el que se actualiza.
+     */
+    async reintegrar({
+      ordenId, importeCentavos, motivo, actorUsuarioId, referencia, ahora,
+    }) {
+      const existente = ordenes.get(ordenId);
+      if (!existente || !ESTADOS_ORDEN_REINTEGRABLES.includes(existente.estado)) {
+        return null;
+      }
+      if (!Number.isInteger(importeCentavos) || importeCentavos <= 0) return null;
+
+      const reintegradoCentavos = (existente.reintegradoCentavos ?? 0) + importeCentavos;
+      if (reintegradoCentavos > existente.importeCentavos) return null;
+
+      const actualizada = new OrdenCobro({
+        ...existente,
+        reintegradoCentavos,
+        estado:
+          reintegradoCentavos === existente.importeCentavos
+            ? ESTADO_ORDEN_REINTEGRADA_TOTAL
+            : ESTADO_ORDEN_REINTEGRADA_PARCIAL,
+        actualizadoEn: ahora,
+      });
+      ordenes.set(actualizada.id, actualizada);
+
+      const operacion = registrarSinAwait(new OperacionPago({
+        id: randomUUID(),
+        ordenId: existente.id,
+        tipo: TIPO_OPERACION_REINTEGRO,
+        estado: ESTADO_OPERACION_REINTEGRADA,
+        importeCentavos,
+        moneda: existente.moneda,
+        referencia,
+        datos: { motivo },
+        ocurridoEn: ahora,
+        actorUsuarioId,
+      }));
+
+      return { orden: clonarOrden(actualizada), operacion };
     },
 
     async registrarOperacion(operacion) {

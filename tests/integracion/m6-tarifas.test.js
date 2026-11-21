@@ -34,10 +34,35 @@ test('M6: la cancelación del cliente usa el importe de M7 con los parámetros s
     assert.equal(cargo.origen, 'tarifas');
     assert.equal(cargo.moneda, 'ARS');
     assert.equal(cargo.importe, esperadoCentavos / 100);
+    // El cargo se registró como orden: el snapshot publica el identificador y su estado.
+    assert.match(cargo.ordenId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    assert.equal(cargo.estado, 'pendiente');
 
     // Se mantienen los importes históricos: 500 de base y 50 por kilómetro.
     assert.ok(cargo.importe >= 500);
     assert.ok(cargo.importe < 3_000);
+
+    const ordenes = await app.repositorios.ordenes.listarPorViaje({ viajeId: viaje.id });
+    assert.equal(ordenes.length, 1);
+    const [orden] = ordenes;
+    assert.equal(orden.id, cargo.ordenId);
+    assert.equal(orden.tipo, 'cancelacion');
+    assert.equal(orden.usuarioId, cliente.usuario.id);
+    // Un cargo de cancelación no se liquida: no hay conductor asociado.
+    assert.equal(orden.conductorUsuarioId, null);
+    assert.equal(orden.importeCentavos, esperadoCentavos);
+    assert.equal(orden.motivoEstado, 'SIN_METODO_PAGO');
+    assert.equal(orden.detalle.versionParametros, 1);
+    assert.equal(orden.detalle.motivo, cargo.motivo);
+
+    // Un reintento del cierre es idempotente: misma orden y sin un segundo cobro.
+    const repetido = await app.casosTarifas.registrarCargoCancelacion({
+      viaje,
+      motivo: cargo.motivo,
+    });
+    assert.equal(repetido.ordenId, cargo.ordenId);
+    assert.equal(repetido.estado, 'pendiente');
+    assert.equal((await app.repositorios.ordenes.listarPorViaje({ viajeId: viaje.id })).length, 1);
 
     const directo = await app.casosTarifas.calcularCargoCancelacion({
       viaje,
@@ -203,6 +228,47 @@ test('M6: un viaje compartido deja una orden capturada por pagador', async (t) =
     ordenes.map((orden) => Math.round(orden.importe * 100)).sort((a, b) => a - b),
     [101_825, 101_825],
   );
+});
+
+test('M6: la cancelación se completa si M7 no puede registrar el cargo', async (t) => {
+  // M7 caído en el registro del cargo: la cancelación no puede fallar por eso. El viaje queda
+  // cancelado y el snapshot señala el origen para conciliar (reintentar el cargo o pagarlo).
+  const app = await crearAppDePrueba({ VIAJES_GRACIA_CANCELACION_MS: '0' }, {
+    servicioTarifas: {
+      async calcularCargoCancelacion() {
+        throw new Error('M7 caído');
+      },
+      async registrarCargoCancelacion() {
+        throw new Error('M7 caído');
+      },
+      async estimarViajeCompartido() {
+        throw new Error('M7 caído');
+      },
+      async registrarTarifaFinal() {
+        throw new Error('M7 caído');
+      },
+    },
+  });
+  t.after(() => app.cerrar());
+
+  const { cliente, viaje } = await viajeAsignado(app);
+  const cancelacion = await peticion(app.baseUrl,
+    `/viajes/${viaje.id}/cancelacion-cliente`, {
+      method: 'POST', token: cliente.token, body: { motivo: 'Cancelo sin M7' },
+    });
+
+  assert.equal(cancelacion.estado, 200, JSON.stringify(cancelacion.cuerpo));
+  assert.equal(cancelacion.cuerpo.viaje.estado, 'cancelado');
+  assert.deepEqual(cancelacion.cuerpo.viaje.cargoCancelacion, {
+    aplica: true,
+    motivo: 'No hay ventana de gracia configurada.',
+    importe: null,
+    moneda: null,
+    origen: 'no-disponible',
+    ordenId: null,
+    estado: null,
+  });
+  assert.deepEqual(await app.repositorios.ordenes.listarPorViaje({ viajeId: viaje.id }), []);
 });
 
 test('M6: la finalización no falla si M7 o la pasarela no están disponibles', async (t) => {
