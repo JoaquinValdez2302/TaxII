@@ -86,9 +86,10 @@ test('M6: la cotización e incorporación compartidas usan el reparto de M7', as
   assert.equal(incorporacion.cuerpo.pasajero.precio.reglaReparto, 'partes_iguales');
   assert.ok(incorporacion.cuerpo.pasajero.precio.importe > 0);
 
-  // M7 todavía no expone cobros: no hay orden, pago ni liquidación entre los casos de uso.
+  // M7 todavía no expone cobros: no hay orden, cobro, liquidación ni reintegro entre los
+  // casos de uso. Los métodos de pago simulados (RF-7.2) sí existen desde el corte 2.
   const metodos = Object.keys(app.casosTarifas);
-  assert.ok(metodos.every((metodo) => !/pago|orden|cobro|liquidacion|reintegro/i.test(metodo)));
+  assert.ok(metodos.every((metodo) => !/orden|cobro|liquidacion|reintegro/i.test(metodo)));
   assert.equal(app.casosTarifas.crearOrdenPago, undefined);
   assert.equal(app.casosTarifas.registrarPago, undefined);
 });

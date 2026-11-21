@@ -278,3 +278,54 @@ export function ttlValido(valor) {
   }
   return valor;
 }
+
+/** Tope de métodos de pago activos por pasajero (RF-7.2). */
+export const MAXIMO_METODOS_PAGO = 10;
+
+function metodoPagoInvalido(campo, mensaje) {
+  throw new ErrorDeValidacion(
+    'METODO_PAGO_INVALIDO',
+    'Los datos del método de pago no son válidos.',
+    [{ campo, mensaje }],
+  );
+}
+
+/**
+ * Alias visible de un método de pago. En el alta es opcional y se guarda `null`; en una
+ * actualización, si el campo está presente, debe ser un texto no vacío de hasta 50 caracteres.
+ */
+export function aliasMetodoPago(valor, { opcional = false } = {}) {
+  if (valor === undefined || valor === null) {
+    if (opcional) return null;
+    metodoPagoInvalido('alias', 'Debe ser un texto de entre 1 y 50 caracteres.');
+  }
+  if (typeof valor !== 'string') metodoPagoInvalido('alias', 'Debe ser un texto.');
+  const limpio = valor.trim();
+  if (limpio.length === 0 || limpio.length > 50) {
+    metodoPagoInvalido('alias', 'Debe tener entre 1 y 50 caracteres.');
+  }
+  return limpio;
+}
+
+export function predeterminadoMetodoPago(valor) {
+  if (typeof valor !== 'boolean') {
+    metodoPagoInvalido('predeterminado', 'Debe ser verdadero o falso.');
+  }
+  return valor;
+}
+
+/**
+ * Valida el resultado del tokenizador. Lo único que se persiste es la `referencia`
+ * tokenizada: el token original no llega al repositorio ni a los logs.
+ */
+export function datosTokenizado(resultado) {
+  const marca = typeof resultado?.marca === 'string' ? resultado.marca.trim() : '';
+  const ultimos4 = typeof resultado?.ultimos4 === 'string' ? resultado.ultimos4.trim() : '';
+  const referencia =
+    typeof resultado?.referencia === 'string' ? resultado.referencia.trim() : '';
+
+  if (!marca || marca.length > 40 || !/^[0-9]{4}$/.test(ultimos4) || !referencia) {
+    throw new ErrorDeValidacion('METODO_PAGO_INVALIDO', 'El token de pago no es válido.');
+  }
+  return { marca, ultimos4, referencia };
+}

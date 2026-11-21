@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores, viajes y tarifas
-  version: 0.11.0
+  version: 0.12.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -18,8 +18,11 @@ info:
     dentro de `despacho`, con los conteos de ofertas resueltos en el mismo esquema.
     M7 (tarifas) expone la cotización de viajes y los parámetros versionados:
     `POST /tarifas/cotizaciones`, `GET /tarifas/cotizaciones/{cotizacionId}` y
-    `GET`/`PUT /admin/tarifas/parametros`. Ninguna operación captura pagos: no existen
-    órdenes de pago, reintegros ni liquidaciones en este contrato.
+    `GET`/`PUT /admin/tarifas/parametros`. También expone medios de pago **simulados** del
+    pasajero: `GET`/`POST /tarifas/me/metodos-pago` y
+    `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}`. Ninguna operación captura pagos: no
+    existen órdenes de pago, autorizaciones, capturas, reintegros ni liquidaciones en este
+    contrato. Los tokens de pago son opacos y no se devuelven; no se acepta PAN ni CVV.
   license:
     name: Uso académico
     url: https://example.org/licencia-academica
@@ -48,7 +51,9 @@ tags:
   - name: Operación
     description: Panel de operación de viajes (M6) y de solicitudes (M5) para operadores y administradores.
   - name: Tarifas
-    description: Cotizaciones y parámetros tarifarios versionados (M7). No captura pagos.
+    description: >-
+      Cotizaciones, parámetros tarifarios versionados y medios de pago simulados (M7). No
+      captura pagos ni llama a una pasarela real.
 components:
   securitySchemes:
     bearerAuth:
@@ -89,6 +94,13 @@ components:
         format: uuid
     CotizacionId:
       name: cotizacionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MetodoPagoId:
+      name: metodoId
       in: path
       required: true
       schema:
@@ -1766,6 +1778,81 @@ components:
       required: [parametros]
       properties:
         parametros: {$ref: '#/components/schemas/ParametrosTarifarios'}
+    MetodoPagoEntrada:
+      type: object
+      additionalProperties: false
+      required: [token]
+      description: >-
+        Alta de un medio de pago simulado. Sólo se acepta un token opaco de la pasarela
+        simulada (`tok_visa_4242`, `tok_mastercard_5555`, `tok_rechazo_0000`) y un alias
+        visible. No se acepta PAN, CVV, vencimiento ni titular: los campos desconocidos se
+        rechazan con `400 DATOS_INVALIDOS`.
+      properties:
+        token:
+          type: string
+          pattern: '^tok_[a-z0-9_]{4,64}$'
+          example: tok_visa_4242
+        alias:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: Personal
+          description: Nombre visible; se guarda recortado. Si se omite, queda `null`.
+    MetodoPagoActualizacion:
+      type: object
+      additionalProperties: false
+      description: >-
+        Al menos un campo. Marcar `predeterminado: true` desmarca el método anterior de forma
+        atómica; enviar `false` sobre el predeterminado actual deja al pasajero sin ninguno.
+      properties:
+        alias:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: Trabajo
+        predeterminado:
+          type: boolean
+      anyOf:
+        - required: [alias]
+        - required: [predeterminado]
+    MetodoPago:
+      type: object
+      description: >-
+        Medio de pago simulado (`tarifas.metodos_pago`). Nunca publica el token, el PAN, el
+        CVV ni el dueño. `ultimos4` es la única parte del número que se conserva.
+      required:
+        [id, tipo, marca, ultimos4, alias, predeterminado, estado, creadoEn, actualizadoEn]
+      properties:
+        id: {type: string, format: uuid}
+        tipo: {type: string, enum: [tarjeta_simulada]}
+        marca:
+          type: string
+          description: Marca derivada del token simulado.
+          example: visa
+        ultimos4: {type: string, pattern: '^[0-9]{4}$', example: '4242'}
+        alias:
+          type: [string, 'null']
+          maxLength: 50
+          example: Personal
+        predeterminado:
+          type: boolean
+          description: Sólo un método activo por pasajero puede ser predeterminado.
+        estado: {type: string, enum: [activo, eliminado]}
+        creadoEn: {type: string, format: date-time}
+        actualizadoEn: {type: string, format: date-time}
+    RespuestaMetodoPago:
+      type: object
+      required: [metodo]
+      properties:
+        metodo: {$ref: '#/components/schemas/MetodoPago'}
+    RespuestaMetodosPago:
+      type: object
+      required: [metodos]
+      properties:
+        metodos:
+          type: array
+          items: {$ref: '#/components/schemas/MetodoPago'}
+          description: Sólo métodos activos, orden `creadoEn DESC, id DESC`.
   responses:
     Conductor200:
       description: Perfil e identidad del conductor
@@ -1959,6 +2046,15 @@ components:
     ParametrosTarifarios200:
       description: Versión vigente de los parámetros tarifarios
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaParametrosTarifarios'}}}
+    MetodoPago201:
+      description: Medio de pago registrado; el primero activo queda predeterminado
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaMetodoPago'}}}
+    MetodoPago200:
+      description: Medio de pago actualizado
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaMetodoPago'}}}
+    MetodosPago200:
+      description: Métodos activos del pasajero autenticado
+      content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaMetodosPago'}}}
 paths:
   /health:
     get:
@@ -3839,6 +3935,93 @@ paths:
       parameters: [{$ref: '#/components/parameters/CotizacionId'}]
       responses:
         '200': {$ref: '#/components/responses/CotizacionTarifa200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+  /tarifas/me/metodos-pago:
+    get:
+      operationId: listarMetodosPago
+      tags: [Tarifas]
+      summary: Listar los medios de pago activos del pasajero
+      description: |
+        RF-7.2. Sólo rol `pasajero`. Devuelve únicamente los métodos con `estado: activo`,
+        ordenados por `creadoEn DESC, id DESC`. La respuesta nunca incluye el token, el PAN,
+        el CVV ni `usuarioId`: sólo marca, `ultimos4` y metadatos. Es una lectura y no usa
+        `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/MetodosPago200'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+    post:
+      operationId: registrarMetodoPago
+      tags: [Tarifas]
+      summary: Registrar un medio de pago simulado
+      description: |
+        RF-7.2. Sólo rol `pasajero`. El token es opaco y se canjea en un tokenizador local
+        simulado por una referencia no sensible, la marca y los últimos cuatro dígitos. El
+        token original no se persiste, no se registra en logs y no aparece en la respuesta.
+
+        El primer método activo del pasajero queda `predeterminado: true`; los siguientes,
+        `false`. El tope es de 10 métodos activos por pasajero. Acepta `Idempotency-Key` con
+        alcance por pasajero: un reintento idéntico devuelve el mismo método con
+        `idempotent-replayed: true` y no crea otro. Una clave reutilizada con otro cuerpo
+        responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`.
+
+        **No captura ningún pago**: no crea una orden, autorización, captura ni movimiento.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/MetodoPagoEntrada'}}}
+      responses:
+        '201': {$ref: '#/components/responses/MetodoPago201'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '409': {$ref: '#/components/responses/Error409'}
+  /tarifas/me/metodos-pago/{metodoId}:
+    patch:
+      operationId: actualizarMetodoPago
+      tags: [Tarifas]
+      summary: Cambiar el alias o el predeterminado de un medio de pago
+      description: |
+        Sólo el dueño del método y sólo rol `pasajero`. Exige al menos `alias` o
+        `predeterminado`. Marcar uno como predeterminado desmarca el anterior en la misma
+        transacción: nunca hay dos predeterminados activos. Enviar `predeterminado: false`
+        sobre el predeterminado actual es válido y deja al pasajero sin ninguno.
+
+        Es idempotente por el estado del recurso y no usa `Idempotency-Key`. Un método de otro
+        usuario responde `403 METODO_PAGO_AJENO`; uno inexistente o eliminado,
+        `404 METODO_PAGO_NO_ENCONTRADO`. No se acepta PAN, CVV, token ni `usuarioId`.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/MetodoPagoId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MetodoPagoActualizacion'}
+      responses:
+        '200': {$ref: '#/components/responses/MetodoPago200'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+    delete:
+      operationId: eliminarMetodoPago
+      tags: [Tarifas]
+      summary: Eliminar lógicamente un medio de pago
+      description: |
+        Sólo el dueño y sólo rol `pasajero`. El borrado es lógico: la fila queda con
+        `estado: eliminado` y sin ser predeterminada, de modo que una orden futura pueda
+        conservar la referencia por identificador. La operación no se puede reintentar con
+        éxito: un método ya eliminado o inexistente responde `404 METODO_PAGO_NO_ENCONTRADO`;
+        uno de otro usuario, `403 METODO_PAGO_AJENO`. No usa `Idempotency-Key`.
+      security: [{bearerAuth: []}]
+      parameters: [{$ref: '#/components/parameters/MetodoPagoId'}]
+      responses:
+        '204': {description: Medio de pago eliminado lógicamente}
         '400': {$ref: '#/components/responses/Error400'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}

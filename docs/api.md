@@ -1479,11 +1479,16 @@ dice y explica qué correr.
 
 ## Módulo M7: Tarifas
 
-M7 es propietario del esquema `tarifas`: parámetros versionados y cotizaciones con vencimiento.
-Estos endpoints **sólo cotizan**; **no capturan pagos**. No existen todavía medios de pago,
+M7 es propietario del esquema `tarifas`: parámetros versionados, cotizaciones con vencimiento y
+medios de pago **simulados** de los pasajeros. Estos endpoints **no capturan pagos**: no hay
 órdenes, autorizaciones/capturas, reintegros, historial financiero ni liquidaciones al conductor.
 El importe de `cargoCancelacion` que ya devuelve M6 se calcula con estos mismos parámetros, pero
 tampoco se cobra.
+
+Los medios de pago existen para RF-7.2: el pasajero registra un token opaco de una pasarela
+simulada, el sistema guarda sólo la marca y los últimos cuatro dígitos, y así queda listo el
+método que usarán las órdenes de un corte posterior. **No hay llamada a una pasarela real**, no
+se acepta PAN ni CVV y el token nunca se devuelve ni se registra en logs.
 
 Las decisiones de diseño están en el
 [ADR 11](<adr/ADR 11_ Tarifas, cobros y liquidaciones.md>).
@@ -1586,6 +1591,106 @@ identificadores internos de los parámetros.
 
 Es una lectura: no usa `Idempotency-Key`.
 
+### `GET /tarifas/me/metodos-pago`
+
+Sólo rol `pasajero`. Devuelve únicamente los métodos activos del actor, ordenados por
+`creadoEn DESC, id DESC`. La respuesta nunca incluye `token`, `usuarioId`, PAN ni CVV.
+
+```json
+{
+  "metodos": [
+    {
+      "id": "uuid",
+      "tipo": "tarjeta_simulada",
+      "marca": "visa",
+      "ultimos4": "4242",
+      "alias": "Personal",
+      "predeterminado": true,
+      "estado": "activo",
+      "creadoEn": "2026-11-21T12:00:00.000Z",
+      "actualizadoEn": "2026-11-21T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+### `POST /tarifas/me/metodos-pago`
+
+Sólo rol `pasajero`. Acepta `Idempotency-Key` con alcance por pasajero.
+
+```json
+{ "token": "tok_visa_4242", "alias": "Personal" }
+```
+
+- `token` es opaco y debe existir en el **tokenizador simulado**: `tok_visa_4242`,
+  `tok_mastercard_5555` o `tok_rechazo_0000`. Cualquier otro token responde
+  `400 METODO_PAGO_INVALIDO`. El token de rechazo es un método válido; los cobros con él se
+  rechazarán en un corte posterior.
+- `alias` es opcional, se recorta y admite hasta 50 caracteres. No se acepta PAN, CVV,
+  vencimiento ni titular: cualquier campo desconocido responde `400 DATOS_INVALIDOS`.
+- El primer método activo del pasajero queda `predeterminado: true` automáticamente; los
+  siguientes, `false`. El tope es de 10 métodos activos.
+- El token original no se guarda, no se devuelve y no se registra en logs. Lo único persistido
+  es una referencia tokenizada no sensible (`sim-visa-4242`) junto con la marca y `ultimos4`.
+
+Respuesta `201`:
+
+```json
+{
+  "metodo": {
+    "id": "uuid",
+    "tipo": "tarjeta_simulada",
+    "marca": "visa",
+    "ultimos4": "4242",
+    "alias": "Personal",
+    "predeterminado": true,
+    "estado": "activo",
+    "creadoEn": "2026-11-21T12:00:00.000Z",
+    "actualizadoEn": "2026-11-21T12:00:00.000Z"
+  }
+}
+```
+
+Con la misma `Idempotency-Key` y el mismo cuerpo se devuelve el método original con
+`idempotent-replayed: true` y no se crea otro. Otro cuerpo con la misma clave responde
+`409 CLAVE_IDEMPOTENCIA_REUTILIZADA`.
+
+| Código | Descripción |
+|---|---|
+| `201` | Método registrado |
+| `400` | `DATOS_INVALIDOS`, `METODO_PAGO_INVALIDO`, `CLAVE_IDEMPOTENCIA_INVALIDA` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `pasajero` |
+| `409` | `LIMITE_METODOS_ALCANZADO`, `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
+
+### `PATCH /tarifas/me/metodos-pago/:metodoId`
+
+Sólo el dueño y sólo rol `pasajero`. Exige al menos `alias` o `predeterminado`.
+
+```json
+{ "alias": "Trabajo", "predeterminado": true }
+```
+
+- Marcar `predeterminado: true` desmarca el anterior en la misma transacción: nunca quedan dos
+  predeterminados activos. Enviar `false` sobre el predeterminado actual es válido y deja al
+  pasajero sin predeterminado.
+- `alias` se recorta y admite entre 1 y 50 caracteres.
+- Un método de otro usuario responde `403 METODO_PAGO_AJENO`; uno inexistente o eliminado,
+  `404 METODO_PAGO_NO_ENCONTRADO`.
+- No usa `Idempotency-Key`: repetir el mismo cambio no duplica nada.
+
+Responde `200 { "metodo": { ... } }` con el método actualizado. No expone token ni `usuarioId`.
+
+### `DELETE /tarifas/me/metodos-pago/:metodoId`
+
+Sólo el dueño y sólo rol `pasajero`. Responde `204` sin cuerpo. El borrado es **lógico**: la
+fila queda con `estado: "eliminado"` y `predeterminado: false`, de modo que una orden futura
+pueda conservar la referencia por identificador. El método desaparece del listado.
+
+Un método de otro usuario responde `403 METODO_PAGO_AJENO`; uno inexistente o ya eliminado,
+`404 METODO_PAGO_NO_ENCONTRADO`. No usa `Idempotency-Key`; repetir el borrado no es exitoso
+porque el recurso ya no está activo.
+
 ### `GET /admin/tarifas/parametros`
 
 Sólo rol `administrador`. Devuelve la versión vigente (`vigenteHasta: null`), con los importes en
@@ -1651,11 +1756,16 @@ versión. Las cotizaciones posteriores usan la versión nueva; las ya creadas co
 |---|---:|---:|---:|---:|
 | `POST /tarifas/cotizaciones` | ✅ | ❌ | ❌ | ❌ |
 | `GET /tarifas/cotizaciones/{id}` | ✅ (propia) | ❌ | ❌ | ❌ |
+| `GET /tarifas/me/metodos-pago` | ✅ (propios) | ❌ | ❌ | ❌ |
+| `POST /tarifas/me/metodos-pago` | ✅ | ❌ | ❌ | ❌ |
+| `PATCH /tarifas/me/metodos-pago/{id}` | ✅ (propio) | ❌ | ❌ | ❌ |
+| `DELETE /tarifas/me/metodos-pago/{id}` | ✅ (propio) | ❌ | ❌ | ❌ |
 | `GET /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
 | `PUT /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
 
-El rol no alcanza por sí solo: la cotización se busca por su identificador y se compara el dueño
-contra el actor autenticado. Ningún endpoint acepta un `usuarioId` del cliente.
+El rol no alcanza por sí solo: la cotización y el método de pago se buscan por su identificador
+y se compara el dueño contra el actor autenticado. Ningún endpoint acepta un `usuarioId` del
+cliente. Los medios de pago son simulados: no hay cobro, orden ni pasarela real en este corte.
 
 ## Variables relevantes
 

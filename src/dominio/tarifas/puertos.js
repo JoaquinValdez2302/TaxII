@@ -9,7 +9,7 @@
  *   M3 → M6 → M7 → M4 → M3 al ciclo que ya se rompe en composición (ADR 6 y ADR 8).
  * - `Reloj` para la vigencia de las cotizaciones.
  *
- * Este corte implementa parámetros y cotizaciones. No hay medios de pago, órdenes,
+ * Este corte implementa parámetros, cotizaciones y medios de pago simulados. No hay órdenes,
  * autorizaciones, capturas, reintegros ni liquidaciones: los métodos que los necesiten se
  * agregarán en los cortes siguientes con sus propias claves de idempotencia.
  *
@@ -22,6 +22,34 @@
  *   `FOR UPDATE` del adaptador PostgreSQL lo impiden.
  * @property {(cotizacion: import('./modelos.js').Cotizacion) => Promise<import('./modelos.js').Cotizacion>} guardarCotizacion
  * @property {(id: string) => Promise<import('./modelos.js').Cotizacion|null>} buscarCotizacion
+ *
+ * @typedef {Object} RepositorioMetodosPago
+ * @property {(metodo: import('./modelos.js').MetodoPago) => Promise<import('./modelos.js').MetodoPago>} crear
+ *   Si es el primer método activo del usuario, lo guarda como predeterminado. Si ya hay
+ *   `MAXIMO_METODOS_PAGO` activos, lanza `LIMITE_METODOS_ALCANZADO` (409). El adaptador
+ *   PostgreSQL serializa las altas del mismo usuario para que dos concurrentes no violen el
+ *   tope ni creen dos predeterminados.
+ * @property {(usuarioId: string) => Promise<Array<import('./modelos.js').MetodoPago>>} listarActivosPorUsuario
+ *   Sólo `estado = 'activo'`, orden `creadoEn DESC, id DESC`.
+ * @property {(id: string) => Promise<import('./modelos.js').MetodoPago|null>} buscarPorId
+ *   Devuelve también los eliminados, para que el caso de uso decida el 404 sin revelar filas
+ *   ajenas.
+ * @property {(metodo: import('./modelos.js').MetodoPago) => Promise<import('./modelos.js').MetodoPago|null>} actualizar
+ *   Actualiza alias y `predeterminado` de una fila activa del mismo usuario. Para marcar un
+ *   método como predeterminado se usa `marcarPredeterminado`, que además desmarca el previo.
+ * @property {(datos: {usuarioId: string, metodoId: string, ahora: Date}) => Promise<import('./modelos.js').MetodoPago|null>} marcarPredeterminado
+ *   En una transacción bloquea los métodos activos del usuario con `SELECT ... FOR UPDATE`,
+ *   desmarca el predeterminado anterior y marca el nuevo. Devuelve `null` si el método no
+ *   existe, no es del usuario o está eliminado.
+ * @property {(datos: {id: string, ahora: Date}) => Promise<boolean>} eliminar
+ *   Borrado lógico: `estado = 'eliminado'` y `predeterminado = false`. Devuelve `false` si la
+ *   fila no existe o ya estaba eliminada.
+ *
+ * @typedef {Object} TokenizadorPagos
+ * @property {(datos: {token: string}) => Promise<{marca: string, ultimos4: string, referencia: string}>} tokenizar
+ *   El adaptador simulado mapea tokens opacos a una referencia no sensible. Un token
+ *   desconocido lanza `METODO_PAGO_INVALIDO` (400). El token original nunca se persiste, se
+ *   registra en logs ni se devuelve por HTTP.
  *
  * @typedef {Object} ServicioTarifas
  * @property {() => Promise<{parametros: object}>} obtenerParametros
@@ -47,6 +75,16 @@
  * @property {(datos: {ruta: {distanciaMetros: number, duracionSegundos: number}, cantidadPasajeros: number}) => Promise<{importe: number, moneda: string, origen: string, reglaReparto: string, detalle: object}>} estimarViajeCompartido
  *   Estimación por pasajero de la variante C. La cotización muestra un importe redondeado al
  *   centavo; `calcularTarifaFinal` es la que garantiza el reparto exacto (ADR 9, adenda M7).
+ * @property {(datos: {actor: {id: string, rol: string}, datos: {token: string, alias?: string}}) => Promise<{metodo: object}>} registrarMetodoPago
+ *   RF-7.2. Sólo `pasajero`. Tokeniza el token simulado, guarda la referencia y marca el
+ *   primer método activo como predeterminado. Tope `LIMITE_METODOS_ALCANZADO` (409).
+ * @property {(datos: {actor: {id: string, rol: string}}) => Promise<{metodos: Array<object>}>} listarMetodosPago
+ *   Sólo los métodos activos del actor; no expone token, PAN ni `usuarioId`.
+ * @property {(datos: {actor: {id: string, rol: string}, metodoId: string, datos: {alias?: string, predeterminado?: boolean}}) => Promise<{metodo: object}>} actualizarMetodoPago
+ *   Sólo el dueño (`403 METODO_PAGO_AJENO`). Exige al menos un campo. Marcar predeterminado
+ *   desmarca el anterior de forma atómica; desmarcarlo deja al usuario sin predeterminado.
+ * @property {(datos: {actor: {id: string, rol: string}, metodoId: string}) => Promise<void>} eliminarMetodoPago
+ *   Sólo el dueño. Borrado lógico: la fila queda para referencias históricas.
  *
  * @typedef {Object} Reloj
  * @property {() => Date} ahora

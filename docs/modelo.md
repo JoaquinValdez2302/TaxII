@@ -4,8 +4,8 @@ Este documento describe las entidades e invariantes implementadas. Se amplía en
 Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes**, **M3 — Conductores y
 vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho**, **M6 — Viajes y ciclo de
 vida**, incluida la **variante C de viajes compartidos** (ADR 9), y **M7 — Tarifas**, en sus
-cortes de parámetros, cotizaciones y sus endpoints HTTP (ADR 11). Los medios de pago, las
-órdenes, los reintegros y las liquidaciones de M7 todavía no están implementados.
+cortes de parámetros, cotizaciones y medios de pago simulados (ADR 11). Las órdenes de pago,
+los cobros, los reintegros y las liquidaciones de M7 todavía no están implementados.
 
 ## Principios
 
@@ -429,15 +429,18 @@ principal y a los acompañantes, y el estado por omisión agrupa los tres estado
 
 ## Tarifas (M7)
 
-Esquema `tarifas`. Estos cortes implementan **parámetros versionados y cotizaciones**. Los
-medios de pago, las órdenes, las autorizaciones/capturas, los reintegros y las liquidaciones
-son cortes posteriores: no existen tablas ni puertos para ellos todavía.
+Esquema `tarifas`. Estos cortes implementan **parámetros versionados, cotizaciones y medios de
+pago simulados**. Las órdenes, los cobros con una pasarela real, las
+autorizaciones/capturas, los reintegros y las liquidaciones son cortes posteriores: no existen
+tablas ni puertos para ellos todavía.
 
 Expuestos por HTTP: `POST /tarifas/cotizaciones` (sólo `pasajero`, acepta `Idempotency-Key`
 con alcance por dueño) y `GET /tarifas/cotizaciones/{cotizacionId}` (sólo el dueño, agrega
-`expirada`); `GET /admin/tarifas/parametros` y `PUT /admin/tarifas/parametros` (sólo
-`administrador`, el `PUT` acepta `Idempotency-Key` con alcance por administrador). Ningún
-endpoint captura un pago ni agrega entidades financieras.
+`expirada`); `GET`/`POST /tarifas/me/metodos-pago` y
+`PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}` (sólo `pasajero` y sólo el dueño; el
+`POST` acepta `Idempotency-Key` por pasajero); `GET /admin/tarifas/parametros` y
+`PUT /admin/tarifas/parametros` (sólo `administrador`, el `PUT` acepta `Idempotency-Key` con
+alcance por administrador). Ningún endpoint captura un pago ni agrega entidades financieras.
 
 ### Parámetros tarifarios
 
@@ -519,6 +522,40 @@ Invariantes:
   que se haya cobrado.
 - M7 usa el puerto `ServicioMapas` directamente y no el servicio de ubicación de M4, para no
   agregar el ciclo M3 → M6 → M7 → M4 → M3 (ADR 11, decisión 6).
+
+### Métodos de pago
+
+Tabla `tarifas.metodos_pago`. Son medios de pago **simulados**: no hay pasarela real, cobro ni
+orden asociada en este corte. El token que envía el pasajero es opaco y lo canjea un
+tokenizador local por una referencia no sensible; el token original no se persiste.
+
+| Campo | Tipo | Regla |
+|---|---|---|
+| `id` | UUID | Identidad estable para futuras órdenes |
+| `usuarioId` | UUID | Dueño; la pertenencia se valida en el dominio |
+| `tipo` | texto | Sólo `tarjeta_simulada` |
+| `marca` | texto | Derivada del token (`visa`, `mastercard`, `simulada`) |
+| `ultimos4` | char(4) | Sólo dígitos; única parte del número que se conserva |
+| `token` | texto | **Referencia tokenizada** (`sim-visa-4242`); nunca el token original |
+| `alias` | texto \| nulo | Nombre visible, 1 a 50 caracteres; opcional en el alta |
+| `predeterminado` | booleano | Como máximo uno activo por usuario |
+| `estado` | texto | `activo` o `eliminado`; el borrado es lógico |
+| `creadoEn` / `actualizadoEn` | timestamptz | Auditoría básica |
+
+Invariantes:
+
+- **Un solo predeterminado activo por usuario**, garantizado por un índice único parcial
+  `(usuario_id) WHERE predeterminado AND estado = 'activo'`.
+- El **primer método activo** es predeterminado automáticamente. Marcar otro desmarca el
+  anterior en una transacción con `SELECT ... FOR UPDATE` sobre los métodos activos del
+  usuario. Desmarcar el actual es válido y deja al usuario sin predeterminado.
+- Hay un tope de **10 métodos activos** por pasajero. El alta toma un advisory lock por
+  usuario para que dos altas concurrentes no superen el tope ni creen dos predeterminados.
+- El borrado es **lógico**: `estado = 'eliminado'` y `predeterminado = false`. La fila se
+  conserva para que una orden futura mantenga la referencia por identificador.
+- El token original, el PAN y el CVV no se guardan, no se devuelven por HTTP ni se registran
+  en logs. `aPublico()` publica únicamente `id`, `tipo`, `marca`, `ultimos4`, `alias`,
+  `predeterminado`, `estado` y las marcas de tiempo.
 
 ## Estados
 
@@ -637,8 +674,8 @@ cancelar. La cancelación del conductor antes del inicio devuelve la solicitud a
 ## Próximos módulos
 
 M8 (notificaciones) y M9 (reservas) se agregarán a este documento en sus respectivas fases,
-junto con sus invariantes y diagramas. M7 ya está implementado en su corte de parámetros y
-cotizaciones (ADR 11); los medios de pago, las órdenes, los reintegros y las liquidaciones se
-documentarán al implementarse. La variante C ya está implementada en M6: capacidad congelada,
-acompañantes, compatibilidad de ruta, precio calculado por M7 a través de `ServicioTarifas` y
-participantes compartidos en el historial y las calificaciones.
+junto con sus invariantes y diagramas. M7 ya está implementado en sus cortes de parámetros,
+cotizaciones y medios de pago simulados (ADR 11); las órdenes, los cobros, los reintegros y las
+liquidaciones se documentarán al implementarse. La variante C ya está implementada en M6:
+capacidad congelada, acompañantes, compatibilidad de ruta, precio calculado por M7 a través de
+`ServicioTarifas` y participantes compartidos en el historial y las calificaciones.

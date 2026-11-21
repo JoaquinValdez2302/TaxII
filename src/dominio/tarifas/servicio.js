@@ -4,26 +4,33 @@ import {
 } from '../errores.js';
 import { ROLES } from '../identidad/Usuario.js';
 import {
-  Cotizacion, ORIGEN_TARIFAS, ParametrosTarifa, REGLA_REPARTO_PARTES_IGUALES,
+  Cotizacion, ESTADO_METODO_PAGO_ACTIVO, MetodoPago, ORIGEN_TARIFAS, ParametrosTarifa,
+  REGLA_REPARTO_PARTES_IGUALES, TIPO_METODO_PAGO_SIMULADO,
 } from './modelos.js';
 import {
-  accesibleTarifa, cantidadPasajerosTarifa, centavosADecimal, desglosePublico,
-  parametrosDesdeDatos, pasajerosTarifa, plazasTarifa, puntoTarifa, recorridoValido,
-  repartirEnCentavos, rutaTarifa, tipoVehiculoTarifa, ttlValido,
+  accesibleTarifa, aliasMetodoPago, cantidadPasajerosTarifa, centavosADecimal,
+  datosTokenizado, desglosePublico, parametrosDesdeDatos, pasajerosTarifa, plazasTarifa,
+  predeterminadoMetodoPago, puntoTarifa, recorridoValido, repartirEnCentavos, rutaTarifa,
+  tipoVehiculoTarifa, ttlValido,
 } from './valores.js';
 
 /**
- * M7 — Tarifas, corte 1a: parámetros persistidos, cotizaciones y precios que consume M6.
+ * M7 — Tarifas, cortes 1a, 1b y 2: parámetros persistidos, cotizaciones, precios que consume
+ * M6 y medios de pago simulados de los pasajeros (RF-7.2).
  *
- * No hay pasarela, órdenes de pago, reintegros ni liquidaciones en este corte. Todos los
- * cálculos se hacen en centavos enteros para no acumular errores de punto flotante; la vista
- * pública los convierte a importes con dos decimales.
+ * No hay pasarela real, órdenes de pago, cobros, reintegros ni liquidaciones en este corte.
+ * Los tokens son opacos y el tokenizador los convierte en una referencia no sensible: ni el
+ * token ni un PAN/CVV se persisten, se devuelven o se registran. Todos los cálculos se hacen
+ * en centavos enteros para no acumular errores de punto flotante; la vista pública los
+ * convierte a importes con dos decimales.
  *
  * `servicioMapas` es el puerto compartido de M4, no el servicio de ubicación: M7 sólo necesita
  * `estimarRuta` y usarlo directo evita agregar la arista M7 → M4 al ciclo de composición.
  */
 export function crearServicioTarifas({
   repositorio,
+  repositorioMetodosPago,
+  tokenizador,
   servicioMapas,
   reloj,
   cotizacionTtlMs,
@@ -40,6 +47,52 @@ export function crearServicioTarifas({
       mensaje,
       estadoHttp: 503,
     });
+  }
+
+  /**
+   * Los medios de pago se agregaron en el corte 2. La inyección es opcional para no romper
+   * a los consumidores que sólo usan el puerto `ServicioTarifas` de precios; si falta, las
+   * operaciones de medios de pago responden `503` en vez de romper el arranque.
+   */
+  function repositorioDeMetodosPago() {
+    if (!repositorioMetodosPago) {
+      noDisponible('Los medios de pago no están disponibles.');
+    }
+    return repositorioMetodosPago;
+  }
+
+  function tokenizadorRequerido() {
+    if (!tokenizador || typeof tokenizador.tokenizar !== 'function') {
+      noDisponible('No hay tokenizador de pagos disponible.');
+    }
+    return tokenizador;
+  }
+
+  function exigirPasajero(actor, mensaje) {
+    if (actor?.rol !== ROLES.PASAJERO) {
+      throw new ErrorDeAutorizacion('ROL_INSUFICIENTE', mensaje);
+    }
+  }
+
+  /**
+   * Busca un método activo y verifica la pertenencia en el dominio. Un método inexistente o
+   * eliminado responde `404`; uno de otro usuario, `403`. El orden importa: no se revela la
+   * existencia de un método ajeno ya eliminado.
+   */
+  async function metodoPagoDelActor({ actor, metodoId }, mensajeRol) {
+    exigirPasajero(actor, mensajeRol);
+    const metodos = repositorioDeMetodosPago();
+    const metodo = await metodos.buscarPorId(metodoId);
+    if (!metodo || metodo.estado !== ESTADO_METODO_PAGO_ACTIVO) {
+      throw new ErrorNoEncontrado('METODO_PAGO_NO_ENCONTRADO', 'El método de pago no existe.');
+    }
+    if (metodo.usuarioId !== actor.id) {
+      throw new ErrorDeAutorizacion(
+        'METODO_PAGO_AJENO',
+        'El método de pago pertenece a otro usuario.',
+      );
+    }
+    return { metodos, metodo };
   }
 
   async function parametrosVigentes() {
@@ -308,6 +361,135 @@ export function crearServicioTarifas({
           minutosEstimados: desglose.minutos,
         },
       };
+    },
+
+    /**
+     * RF-7.2 — Alta de un medio de pago simulado. El token nunca se persiste ni se devuelve:
+     * el tokenizador produce una referencia opaca y la marca y los últimos cuatro dígitos.
+     * El repositorio decide si es el primero activo para marcarlo predeterminado y aplica
+     * el tope de `MAXIMO_METODOS_PAGO`.
+     */
+    async registrarMetodoPago({ actor, datos }) {
+      exigirPasajero(
+        actor,
+        'Se requiere el rol de pasajero para registrar un método de pago.',
+      );
+      const metodos = repositorioDeMetodosPago();
+      const token = datos?.token;
+      if (typeof token !== 'string' || token.trim().length === 0) {
+        throw new ErrorDeValidacion('METODO_PAGO_INVALIDO', 'El token de pago no es válido.');
+      }
+      const alias = aliasMetodoPago(datos?.alias, { opcional: true });
+      const tokenizado = datosTokenizado(
+        await tokenizadorRequerido().tokenizar({ token }),
+      );
+      const instante = ahora();
+
+      const metodo = new MetodoPago({
+        id: randomUUID(),
+        usuarioId: actor.id,
+        tipo: TIPO_METODO_PAGO_SIMULADO,
+        marca: tokenizado.marca,
+        ultimos4: tokenizado.ultimos4,
+        // Referencia tokenizada; el token original no entra al repositorio.
+        token: tokenizado.referencia,
+        alias,
+        predeterminado: false,
+        estado: ESTADO_METODO_PAGO_ACTIVO,
+        creadoEn: instante,
+        actualizadoEn: instante,
+      });
+
+      const guardado = await metodos.crear(metodo);
+      return { metodo: guardado.aPublico() };
+    },
+
+    /** Lista sólo los métodos activos del actor, del más nuevo al más viejo. */
+    async listarMetodosPago({ actor }) {
+      exigirPasajero(
+        actor,
+        'Se requiere el rol de pasajero para consultar los métodos de pago.',
+      );
+      const metodos = await repositorioDeMetodosPago().listarActivosPorUsuario(actor.id);
+      return { metodos: metodos.map((metodo) => metodo.aPublico()) };
+    },
+
+    /**
+     * Cambia el alias y/o el estado predeterminado. Marcar uno como predeterminado quita
+     * el anterior de forma atómica en el repositorio; desmarcarlo permite que el pasajero
+     * quede sin método predeterminado, pero nunca con dos.
+     */
+    async actualizarMetodoPago({ actor, metodoId, datos }) {
+      const { metodos, metodo } = await metodoPagoDelActor(
+        { actor, metodoId },
+        'Se requiere el rol de pasajero para actualizar un método de pago.',
+      );
+
+      const alias = datos?.alias === undefined
+        ? undefined
+        : aliasMetodoPago(datos.alias);
+      const predeterminado = datos?.predeterminado === undefined
+        ? undefined
+        : predeterminadoMetodoPago(datos.predeterminado);
+
+      if (alias === undefined && predeterminado === undefined) {
+        throw new ErrorDeValidacion(
+          'METODO_PAGO_INVALIDO',
+          'Debe indicar el alias o si es el método predeterminado.',
+          [{ campo: 'datos', mensaje: 'Enviar al menos un campo: alias o predeterminado.' }],
+        );
+      }
+
+      const instante = ahora();
+
+      if (predeterminado === true) {
+        if (alias !== undefined) {
+          await metodos.actualizar(new MetodoPago({
+            ...metodo,
+            alias,
+            actualizadoEn: instante,
+          }));
+        }
+        const marcado = await metodos.marcarPredeterminado({
+          usuarioId: actor.id,
+          metodoId: metodo.id,
+          ahora: instante,
+        });
+        if (!marcado) {
+          throw new ErrorNoEncontrado(
+            'METODO_PAGO_NO_ENCONTRADO',
+            'El método de pago no existe.',
+          );
+        }
+        return { metodo: marcado.aPublico() };
+      }
+
+      const guardado = await metodos.actualizar(new MetodoPago({
+        ...metodo,
+        alias: alias === undefined ? metodo.alias : alias,
+        predeterminado:
+          predeterminado === undefined ? metodo.predeterminado : predeterminado,
+        actualizadoEn: instante,
+      }));
+      if (!guardado) {
+        throw new ErrorNoEncontrado('METODO_PAGO_NO_ENCONTRADO', 'El método de pago no existe.');
+      }
+      return { metodo: guardado.aPublico() };
+    },
+
+    /**
+     * Borrado lógico: la fila queda con `estado = 'eliminado'` y sin ser predeterminada,
+     * para que una orden futura conserve la referencia por identificador.
+     */
+    async eliminarMetodoPago({ actor, metodoId }) {
+      const { metodos, metodo } = await metodoPagoDelActor(
+        { actor, metodoId },
+        'Se requiere el rol de pasajero para eliminar un método de pago.',
+      );
+      const eliminado = await metodos.eliminar({ id: metodo.id, ahora: ahora() });
+      if (!eliminado) {
+        throw new ErrorNoEncontrado('METODO_PAGO_NO_ENCONTRADO', 'El método de pago no existe.');
+      }
     },
   };
 }

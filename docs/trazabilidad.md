@@ -96,17 +96,20 @@ Prueba: `tests/integracion/viajes.test.js`, caso «M6 desbloquea M2 y M3».
 | Referencia diferida para romper el ciclo M3 → M6 → M3 | `composicion.js` | ADR 8, decisión 6 |
 | El viaje lo arrastra M6, no lo empuja M5 | `POST /viajes` | ADR 8, decisión 7 |
 
-## M7 — Tarifas (cortes 1a y 1b)
+## M7 — Tarifas (cortes 1a, 1b y 2)
 
 | Requisito | Operación | Regla / caso de uso | Pruebas |
 |---|---|---|---|
 | RF-7.1 | `cotizarViaje`, `obtenerCotizacionTarifa`, `obtenerParametrosTarifarios`, `reemplazarParametrosTarifarios` (`POST /tarifas/cotizaciones`, `GET /tarifas/cotizaciones/{cotizacionId}`, `GET` y `PUT /admin/tarifas/parametros`) | `crearServicioTarifas`: parámetros versionados en `tarifas.parametros`, cotización en `tarifas.cotizaciones` con `ServicioMapas.estimarRuta`, fórmula base + km + minuto, mínimo igual a la base, TTL `TARIFAS_COTIZACION_TTL_MS`, reemplazo sólo de administrador, `Idempotency-Key` por dueño/administrador y reparto exacto en centavos | `tests/dominio/tarifas/cotizaciones.test.js`; `tests/integracion/tarifas.test.js`; `tests/seguridad/tarifas.test.js`; `tests/integracion/tarifas-pg.test.js`; `tests/integracion/tarifas-http-pg.test.js`; `tests/integracion/m6-tarifas.test.js` |
+| RF-7.2 | `registrarMetodoPago`, `listarMetodosPago`, `actualizarMetodoPago`, `eliminarMetodoPago` (`POST`/`GET /tarifas/me/metodos-pago`, `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}`) | Medios de pago **simulados** en `tarifas.metodos_pago`: tokenizador local que sólo persiste una referencia opaca, primer método predeterminado, tope de 10 activos, un único predeterminado por índice parcial y `SELECT ... FOR UPDATE`, borrado lógico, pertenencia validada en el dominio y `Idempotency-Key` por pasajero en el alta. Sin pasarela real, órdenes ni cobros | `tests/dominio/tarifas/metodosPago.test.js`; `tests/integracion/tarifas-metodos-pago.test.js`; `tests/seguridad/tarifas-metodos-pago.test.js`; `tests/integracion/tarifas-metodos-pago-pg.test.js` |
 
-**Cobertura parcial deliberada.** Estos cortes implementan RF-7.1 (estimación y parámetros) y el
-cálculo del importe de RF-7.4, que M6 ya registraba; las cotizaciones y los parámetros están
-expuestos por HTTP desde el corte 1b. **RF-7.2 a RF-7.8 no están implementados**: no hay
-medios de pago, autorización/captura, reintegros, historial financiero ni liquidación al
-conductor. Cuando existan, se agregarán a esta matriz con sus propias pruebas e idempotencia.
+**Cobertura parcial deliberada.** Estos cortes implementan RF-7.1 (estimación y parámetros), el
+cálculo del importe de RF-7.4, que M6 ya registraba, y RF-7.2 **sólo al nivel de medios de pago
+simulados**: el pasajero registra, lista, actualiza y elimina métodos, pero no se autoriza ni se
+captura ningún importe. Las cotizaciones, los parámetros y los medios de pago están expuestos por
+HTTP desde los cortes 1b y 2. **Las órdenes, autorizaciones/capturas, reintegros, historial
+financiero y liquidaciones (RF-7.3 a RF-7.8) siguen pendientes** y se agregarán a esta matriz con
+sus propias pruebas e idempotencia.
 
 | Decisión | Dónde | Por qué |
 |---|---|---|
@@ -117,7 +120,9 @@ conductor. Cuando existan, se agregarán a esta matriz con sus propias pruebas e
 | M6 decide el cargo; M7 sólo lo cotiza | `evaluarCargoCancelacion` + `ServicioTarifas` | ADR 8, adenda M7 |
 | M7 usa `ServicioMapas` directo, sin M4 | `composicion.js` | ADR 11, decisión 6 |
 | Reparto exacto: residuo al último pasajero | `repartirEnCentavos` | ADR 9, adenda M7 |
-| Idempotencia con alcance por usuario, no global | `rutas/tarifas.js` y `rutas/adminTarifas.js` | `tarifas.cotizacion:{usuarioId}` y `tarifas.parametros:{administradorId}` evitan colisiones entre usuarios |
+| Medios de pago simulados con token opaco y referencia persistida | `repositorioMetodosPago*` y `tokenizadorSimulado` | RF-7.2: el token, el PAN y el CVV no se guardan, no se publican y no se registran |
+| Un predeterminado activo protegido por índice parcial y `FOR UPDATE` | `019_tarifas_metodos_pago.sql` | Evita dos predeterminados concurrentes y conserva la referencia histórica con borrado lógico |
+| Idempotencia con alcance por usuario, no global | `rutas/tarifas.js` y `rutas/adminTarifas.js` | `tarifas.cotizacion:{usuarioId}`, `tarifas.metodo:{usuarioId}` y `tarifas.parametros:{administradorId}` evitan colisiones entre usuarios |
 
 ## Límite de evidencia
 
@@ -143,8 +148,9 @@ conductor. Cuando existan, se agregarán a esta matriz con sus propias pruebas e
   decisión 7.
 - El importe del **cargo de cancelación lo calcula M7** (`origen: 'tarifas'`) con la versión
   vigente de `tarifas.parametros` y el tope configurado. Sigue **sin haber cobro real**: RF-7.2
-  a RF-7.8 (medios de pago, autorización/captura, reintegros, historial financiero y
-  liquidación) están pendientes y no se deben presentar como implementados.
+  está implementado sólo como medios de pago simulados (alta, listado, edición y borrado lógico),
+  sin órdenes ni capturas. RF-7.3 a RF-7.8 (autorización/captura, reintegros, historial
+  financiero y liquidación) están pendientes y no se deben presentar como implementados.
 - El **bus de eventos del SSE es en proceso**: con varias instancias, un suscriptor sólo
   recibe en vivo lo originado en la suya. La recuperación por `Last-Event-ID` lee el
   historial desde la base y lo compensa.

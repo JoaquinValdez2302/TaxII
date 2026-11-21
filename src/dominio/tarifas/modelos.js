@@ -4,6 +4,15 @@ import { centavosADecimal, desglosePublico } from './valores.js';
 export const ORIGEN_TARIFAS = 'tarifas';
 export const REGLA_REPARTO_PARTES_IGUALES = 'partes_iguales';
 
+/** Medio de pago simulado de M7: no hay pasarela real ni PAN/CVV en el sistema. */
+export const TIPO_METODO_PAGO_SIMULADO = 'tarjeta_simulada';
+export const ESTADO_METODO_PAGO_ACTIVO = 'activo';
+export const ESTADO_METODO_PAGO_ELIMINADO = 'eliminado';
+export const ESTADOS_METODO_PAGO = Object.freeze([
+  ESTADO_METODO_PAGO_ACTIVO,
+  ESTADO_METODO_PAGO_ELIMINADO,
+]);
+
 /**
  * Versión de parámetros tarifarios (esquema `tarifas`, tabla `parametros`). Los importes se
  * guardan en centavos enteros; `aPublico()` los expone con dos decimales, igual que la API de
@@ -84,6 +93,40 @@ export class Cotizacion {
       versionParametros,
       expiraEn,
       creadoEn,
+    };
+  }
+}
+
+/**
+ * Método de pago simulado de un pasajero (esquema `tarifas`, tabla `metodos_pago`).
+ *
+ * `token` guarda la **referencia tokenizada** que devuelve el tokenizador, nunca el token
+ * original ni un PAN. Ni el token ni el dueño salen por `aPublico()`: la respuesta sólo
+ * publica la marca, los últimos cuatro dígitos y los metadatos del método.
+ *
+ * El borrado es lógico (`estado = 'eliminado'`), de modo que una orden futura pueda seguir
+ * referenciando el método por su identificador sin que la fila desaparezca.
+ */
+export class MetodoPago {
+  constructor(datos) {
+    Object.assign(this, datos);
+  }
+
+  aPublico() {
+    const {
+      id, tipo, marca, ultimos4, alias, predeterminado, estado, creadoEn, actualizadoEn,
+    } = this;
+
+    return {
+      id,
+      tipo,
+      marca,
+      ultimos4,
+      alias,
+      predeterminado,
+      estado,
+      creadoEn,
+      actualizadoEn,
     };
   }
 }

@@ -28,6 +28,39 @@ export const parametroCotizacion = z.strictObject({
   cotizacionId: z.uuid('Identificador de cotización inválido'),
 });
 
+/**
+ * Medios de pago simulados (RF-7.2). El token es opaco y se valida por forma; si no existe
+ * en el tokenizador simulado, el dominio responde `400 METODO_PAGO_INVALIDO`. No se acepta
+ * ningún campo de PAN, CVV, vencimiento ni titular: `strictObject` rechaza los desconocidos.
+ */
+const TOKEN_METODO_PAGO = /^tok_[a-z0-9_]{4,64}$/;
+
+export const esquemaMetodoPagoCrear = z.strictObject({
+  token: z
+    .string()
+    .regex(TOKEN_METODO_PAGO, 'El token de pago no es válido.'),
+  alias: z.string().trim().min(1).max(50).optional(),
+});
+
+export const esquemaMetodoPagoActualizar = z
+  .strictObject({
+    alias: z.string().trim().min(1).max(50).optional(),
+    predeterminado: z.boolean().optional(),
+  })
+  .superRefine((valor, ctx) => {
+    if (valor.alias === undefined && valor.predeterminado === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [],
+        message: 'Debe indicar el alias o si es el método predeterminado.',
+      });
+    }
+  });
+
+export const parametroMetodoPago = z.strictObject({
+  metodoId: z.uuid('Identificador de método de pago inválido'),
+});
+
 const importeNoNegativo = z.number().nonnegative();
 const importePositivo = z.number().positive();
 
