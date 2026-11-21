@@ -8,10 +8,11 @@ import { desplazamientoDeCursor, limiteDePagina } from '../paginacion.js';
 import {
   Cotizacion, ESTADO_METODO_PAGO_ACTIVO, ESTADO_ORDEN_CAPTURADA, ESTADO_ORDEN_PENDIENTE,
   ESTADO_OPERACION_APROBADA, ESTADO_OPERACION_CAPTURADA, ESTADO_OPERACION_RECHAZADA,
-  ESTADOS_ORDEN_REINTEGRABLES, MetodoPago, MOTIVO_CAPTURA_NO_DISPONIBLE, MOTIVO_PAGO_RECHAZADO,
-  MOTIVO_SIN_METODO_PAGO, OperacionPago, OrdenCobro, ORIGEN_TARIFAS, ParametrosTarifa,
-  REGLA_REPARTO_PARTES_IGUALES, TIPO_METODO_PAGO_SIMULADO, TIPO_OPERACION_AUTORIZACION,
-  TIPO_OPERACION_CAPTURA, TIPO_OPERACION_RECHAZO, TIPO_ORDEN_CANCELACION, TIPO_ORDEN_VIAJE,
+  ESTADOS_ORDEN, ESTADOS_ORDEN_REINTEGRABLES, MetodoPago, MOTIVO_CAPTURA_NO_DISPONIBLE,
+  MOTIVO_PAGO_RECHAZADO, MOTIVO_SIN_METODO_PAGO, OperacionPago, OrdenCobro, ORIGEN_TARIFAS,
+  ParametrosTarifa, REGLA_REPARTO_PARTES_IGUALES, TIPO_METODO_PAGO_SIMULADO,
+  TIPO_OPERACION_AUTORIZACION, TIPO_OPERACION_CAPTURA, TIPO_OPERACION_RECHAZO,
+  TIPO_ORDEN_CANCELACION, TIPO_ORDEN_VIAJE, TIPOS_ORDEN,
 } from './modelos.js';
 import {
   accesibleTarifa, aliasMetodoPago, cantidadPasajerosTarifa, centavosADecimal,
@@ -26,6 +27,56 @@ import {
  */
 function reintegrableCentavos(orden) {
   return Math.max(0, orden.importeCentavos - (orden.reintegradoCentavos ?? 0));
+}
+
+const FECHA_ISO_DIA = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_FILTRO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function filtroInvalido(campo, mensaje) {
+  throw new ErrorDeValidacion('DATOS_INVALIDOS', 'Los filtros de órdenes no son válidos.', [
+    { campo, mensaje },
+  ]);
+}
+
+/**
+ * Los filtros del historial administrativo llegan por query string. Zod ya los valida en el
+ * borde HTTP; el dominio repite la regla para que un consumidor interno no pueda pedir un
+ * estado inexistente ni una fecha que no sea un día real en formato `AAAA-MM-DD`.
+ */
+function estadoFiltro(valor) {
+  if (valor === undefined || valor === null) return null;
+  if (!ESTADOS_ORDEN.includes(valor)) {
+    filtroInvalido('estado', `Valores permitidos: ${ESTADOS_ORDEN.join(', ')}.`);
+  }
+  return valor;
+}
+
+function tipoFiltro(valor) {
+  if (valor === undefined || valor === null) return null;
+  if (!TIPOS_ORDEN.includes(valor)) {
+    filtroInvalido('tipo', `Valores permitidos: ${TIPOS_ORDEN.join(', ')}.`);
+  }
+  return valor;
+}
+
+function uuidFiltro(valor, campo) {
+  if (valor === undefined || valor === null) return null;
+  if (typeof valor !== 'string' || !UUID_FILTRO.test(valor)) {
+    filtroInvalido(campo, 'Debe ser un UUID.');
+  }
+  return valor;
+}
+
+function diaFiltro(valor, campo) {
+  if (valor === undefined || valor === null) return null;
+  if (typeof valor !== 'string' || !FECHA_ISO_DIA.test(valor)) {
+    filtroInvalido(campo, 'Debe ser una fecha en formato AAAA-MM-DD.');
+  }
+  const instante = new Date(`${valor}T00:00:00.000Z`);
+  if (Number.isNaN(instante.getTime()) || instante.toISOString().slice(0, 10) !== valor) {
+    filtroInvalido(campo, 'Debe ser una fecha real en formato AAAA-MM-DD.');
+  }
+  return valor;
 }
 
 /**
@@ -760,6 +811,57 @@ export function crearServicioTarifas({
       const desplazamiento = desplazamientoDeCursor(cursor);
       const { ordenes, total } = await repositorioDeOrdenes().listarPorUsuario({
         usuarioId: actor.id,
+        limite: limiteNumerico,
+        desplazamiento,
+      });
+
+      return {
+        ordenes: ordenes.map((orden) => orden.aPublico()),
+        siguienteCursor:
+          desplazamiento + limiteNumerico < total
+            ? String(desplazamiento + limiteNumerico)
+            : null,
+        total,
+      };
+    },
+
+    /**
+     * Historial financiero administrativo (RF-7.7, corte 4b). Operadores y administradores
+     * pueden listar todas las órdenes, sin filtrar por dueño, con filtros opcionales por
+     * estado, tipo, pagador, viaje y ventana de fechas. El orden es `creadoEn DESC, id DESC`
+     * con cursor-desplazamiento y `total` de todas las coincidencias, no sólo de la página.
+     *
+     * `desde` y `hasta` son días ISO (`AAAA-MM-DD`) y la ventana es inclusiva en UTC: `desde`
+     * compara contra el inicio del día y `hasta` contra el inicio del día siguiente. Las
+     * fechas se validan acá además de en Zod para que un consumidor interno no pueda saltear
+     * la regla.
+     */
+    async listarOrdenesAdministracion({
+      actor, estado, tipo, usuarioId, viajeId, desde, hasta, limite, cursor,
+    }) {
+      if (!esPersonal(actor)) {
+        throw new ErrorDeAutorizacion(
+          'ROL_INSUFICIENTE',
+          'Se requiere un operador o un administrador para consultar las órdenes.',
+        );
+      }
+
+      const estadoValidado = estadoFiltro(estado);
+      const tipoValidado = tipoFiltro(tipo);
+      const usuarioValidado = uuidFiltro(usuarioId, 'usuarioId');
+      const viajeValidado = uuidFiltro(viajeId, 'viajeId');
+      const desdeValidado = diaFiltro(desde, 'desde');
+      const hastaValidado = diaFiltro(hasta, 'hasta');
+      const limiteNumerico = limiteDePagina(limite);
+      const desplazamiento = desplazamientoDeCursor(cursor);
+
+      const { ordenes, total } = await repositorioDeOrdenes().listarAdministracion({
+        estado: estadoValidado,
+        tipo: tipoValidado,
+        usuarioId: usuarioValidado,
+        viajeId: viajeValidado,
+        desde: desdeValidado,
+        hasta: hastaValidado,
         limite: limiteNumerico,
         desplazamiento,
       });

@@ -216,6 +216,68 @@ export function crearRepositorioOrdenesPg(pool) {
       };
     },
 
+    /**
+     * Historial financiero administrativo (corte 4b). Dos consultas parametrizadas —página y
+     * `count(*)`— para que un desplazamiento más allá del final siga informando el total real.
+     * Los filtros son opcionales y sólo agregan fragmentos fijos; cada valor viaja como
+     * parámetro. `desde` compara contra el inicio del día y `hasta` contra el inicio del día
+     * siguiente, de modo que la ventana es inclusiva en UTC.
+     */
+    async listarAdministracion({
+      estado = null,
+      tipo = null,
+      usuarioId = null,
+      viajeId = null,
+      desde = null,
+      hasta = null,
+      limite,
+      desplazamiento = 0,
+    }) {
+      const condiciones = [];
+      const valores = [];
+      const agregar = (fragmento, valor) => {
+        valores.push(valor);
+        condiciones.push(fragmento(valores.length));
+      };
+
+      if (estado !== null) agregar((posicion) => `estado = $${posicion}`, estado);
+      if (tipo !== null) agregar((posicion) => `tipo = $${posicion}`, tipo);
+      if (usuarioId !== null) {
+        agregar((posicion) => `usuario_id = $${posicion}`, usuarioId);
+      }
+      if (viajeId !== null) agregar((posicion) => `viaje_id = $${posicion}`, viajeId);
+      if (desde !== null) {
+        agregar((posicion) => `creado_en >= $${posicion}::date`, desde);
+      }
+      if (hasta !== null) {
+        agregar(
+          (posicion) => `creado_en < ($${posicion}::date + interval '1 day')`,
+          hasta,
+        );
+      }
+
+      const donde = condiciones.length > 0 ? `WHERE ${condiciones.join(' AND ')}` : '';
+      const filtros = [...valores];
+      const [pagina, conteo] = await Promise.all([
+        pool.query(
+          `SELECT ${ORDEN} FROM tarifas.ordenes
+            ${donde}
+            ORDER BY creado_en DESC, id DESC
+            LIMIT $${filtros.length + 1} OFFSET $${filtros.length + 2}`,
+          [...filtros, limite, desplazamiento],
+        ),
+        pool.query(
+          `SELECT count(*)::integer AS total FROM tarifas.ordenes ${donde}`,
+          filtros,
+        ),
+      ]);
+
+      return {
+        ordenes: pagina.rows.map(mapearOrden),
+        total: conteo.rows[0]?.total ?? 0,
+      };
+    },
+
     async buscar(id) {
       const { rows } = await pool.query(
         `SELECT ${ORDEN} FROM tarifas.ordenes WHERE id = $1`,

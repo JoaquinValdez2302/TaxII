@@ -1480,13 +1480,17 @@ dice y explica qué correr.
 ## Módulo M7: Tarifas
 
 M7 es propietario del esquema `tarifas`: parámetros versionados, cotizaciones con vencimiento,
-medios de pago **simulados**, órdenes de cobro de los viajes y su historial de operaciones. El
-pago es **simulado**: no hay pasarela real ni llamada de red, y una captura no mueve dinero de
-verdad. Sigue sin haber reintegros ni liquidaciones al conductor: esos cortes son posteriores.
+medios de pago **simulados**, órdenes de cobro de los viajes y las cancelaciones, reintegros y
+su historial de operaciones. El pago y el reintegro son **simulados**: no hay pasarela real ni
+llamada de red, y ni una captura ni un reintegro mueven dinero de verdad. Las **liquidaciones
+al conductor (RF-7.8) siguen pendientes**.
 
 El importe de `cargoCancelacion` que ya devuelve M6 se calcula con estos mismos parámetros, y
-la tarifa final de cada viaje genera **una orden por pagador**. El pago se puede reintentar
-desde `POST /tarifas/me/ordenes/{ordenId}/pago`; un rechazo no es terminal.
+la tarifa final de cada viaje genera **una orden por pagador**. Una cancelación fuera de la
+ventana de gracia genera una orden `tipo: cancelacion`, sin conductor. El pago se puede
+reintentar desde `POST /tarifas/me/ordenes/{ordenId}/pago`; un rechazo no es terminal. Los
+reintegros se registran desde `POST /admin/tarifas/ordenes/{ordenId}/reintegros` y el personal
+puede consultar el historial completo con `GET /admin/tarifas/ordenes`.
 
 Los medios de pago existen para RF-7.2: el pasajero registra un token opaco de una pasarela
 simulada, el sistema guarda sólo la marca y los últimos cuatro dígitos. **No hay llamada a una
@@ -1795,8 +1799,9 @@ Reglas:
 - `limite` va de **1 a 100** y por omisión es 20. `cursor` es el desplazamiento que devolvió
   `siguienteCursor` en la página anterior; `null` significa que no hay más páginas.
 - `total` cuenta todas las órdenes del pasajero, no sólo la página.
-- **RF-7.7 es parcial**: este historial lista órdenes y su estado, no reintegros ni
-  liquidaciones al conductor. Es una lectura: no usa `Idempotency-Key`.
+- **RF-7.7 es parcial**: este historial lista órdenes y su estado (incluido `reintegrado`),
+  pero no repite las operaciones de reintegro ni incluye liquidaciones al conductor. Es una
+  lectura: no usa `Idempotency-Key`.
 
 | Código | Descripción |
 |---|---|
@@ -1860,9 +1865,10 @@ operaciones. La leen el pagador, el conductor del viaje y el personal de operaci
 Reglas:
 
 - `operaciones` es el historial **inmutable** en orden `ocurridoEn ASC`. Los tipos son
-  `autorizacion`, `captura`, `rechazo` y, en un corte posterior, `reintegro`. La `referencia` es
-  el identificador determinista de la pasarela simulada (`sim-aut-…`, `sim-cap-…`,
-  `sim-rechazo-…`), nunca un token ni un PAN.
+  `autorizacion`, `captura`, `rechazo` y `reintegro`. La `referencia` es el identificador
+  determinista de la pasarela simulada (`sim-aut-…`, `sim-cap-…`, `sim-rechazo-…`) o
+  `sim-ref-<uuid>` para un reintegro, nunca un token ni un PAN. Un reintegro **no** implica una
+  devolución bancaria real.
 - No se publican `datos` ni `actorUsuarioId` de las operaciones, ni el `detalle` de la orden.
 - Una orden ajena responde `403 ORDEN_AJENA`; una inexistente, `404 ORDEN_NO_ENCONTRADA`. Es una
   lectura: no usa `Idempotency-Key`.
@@ -1997,6 +2003,142 @@ versión. Las cotizaciones posteriores usan la versión nueva; las ya creadas co
 | `403` | `ROL_INSUFICIENTE` si el rol no es `administrador` |
 | `409` | `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO`, `PARAMETROS_TARIFA_EN_CONFLICTO` |
 
+### `GET /admin/tarifas/ordenes`
+
+Roles `operador` y `administrador`. Devuelve el **historial financiero administrativo**: todas
+las órdenes del esquema `tarifas`, incluidas las de tipo `viaje` y `cancelacion`. Es una lectura
+y no usa `Idempotency-Key`.
+
+Parámetros de consulta, todos opcionales:
+
+| Parámetro | Regla |
+|---|---|
+| `estado` | `pendiente`, `autorizada`, `capturada`, `reintegrada_parcial`, `reintegrada_total` o `cancelada` |
+| `tipo` | `viaje` o `cancelacion` |
+| `usuarioId` | UUID del pagador |
+| `viajeId` | UUID del viaje |
+| `desde` / `hasta` | Días ISO `AAAA-MM-DD`; ventana inclusiva en UTC (`desde` desde el inicio del día, `hasta` hasta el inicio del día siguiente) |
+| `limite` | Entero de 1 a 100; por omisión 20 |
+| `cursor` | Desplazamiento devuelto como `siguienteCursor` |
+
+```json
+{
+  "ordenes": [
+    {
+      "id": "uuid-de-la-orden",
+      "viajeId": "uuid-del-viaje",
+      "reservaId": null,
+      "usuarioId": "uuid-del-pagador",
+      "conductorUsuarioId": null,
+      "tipo": "cancelacion",
+      "estado": "reintegrada_parcial",
+      "importe": 800,
+      "moneda": "ARS",
+      "comision": 160,
+      "neto": 640,
+      "metodoPagoId": "uuid-del-metodo",
+      "reglaReparto": "partes_iguales",
+      "motivoEstado": null,
+      "capturadoEn": "2026-11-21T12:10:00.000Z",
+      "reintegrado": 200,
+      "creadoEn": "2026-11-21T12:05:00.000Z",
+      "actualizadoEn": "2026-11-21T12:20:00.000Z"
+    }
+  ],
+  "siguienteCursor": null,
+  "total": 1
+}
+```
+
+Reglas:
+
+- Orden `creadoEn DESC, id DESC`; `total` cuenta todas las coincidencias, no sólo la página.
+- Una orden `cancelacion` no tiene conductor (`conductorUsuarioId: null`) y no genera
+  liquidación. `reintegrado` es el acumulado devuelto.
+- No se publican `detalle`, tokens, PAN, CVV ni `actorUsuarioId`. **RF-7.7 sigue parcial**: no
+  incluye liquidaciones al conductor (RF-7.8).
+
+| Código | Descripción |
+|---|---|
+| `200` | Página del historial administrativo |
+| `400` | `DATOS_INVALIDOS`, `LIMITE_INVALIDO`, `CURSOR_INVALIDO` o filtros mal formados |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `operador` ni `administrador` |
+
+### `POST /admin/tarifas/ordenes/:ordenId/reintegros`
+
+Roles `operador` y `administrador`. Registra un **reintegro total o parcial** de una orden
+capturada. Acepta `Idempotency-Key` con alcance `tarifas.reintegro:{actorId}:{ordenId}`.
+
+```json
+{
+  "importe": 10,
+  "motivo": "Devolución parcial por demora."
+}
+```
+
+- El importe debe ser positivo y no superar el saldo reintegrable
+  (`importe - reintegrado`). Un exceso responde `409 REINTEGRO_INVALIDO`.
+- Sólo una orden `capturada` o `reintegrada_parcial` admite reintegro. Una orden `pendiente`,
+  `autorizada`, `cancelada` o `reintegrada_total` responde `409 ORDEN_NO_REINTEGRABLE`.
+- Un reintegro parcial deja `reintegrada_parcial`; el que agota el saldo, `reintegrada_total`.
+  El acumulado se publica en `reintegrado`.
+- El dominio genera la referencia `sim-ref-<uuid>` y registra una operación `reintegro` en el
+  historial. **No hay pasarela real ni devolución bancaria**; el motivo queda en los metadatos
+  internos y no se publica.
+- Con la misma `Idempotency-Key` y el mismo cuerpo se devuelve la respuesta guardada con
+  `idempotent-replayed: true` y no se registra un segundo reintegro. Un cuerpo distinto con la
+  misma clave responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`; un error libera la clave.
+- No se aceptan `actorUsuarioId`, `ordenId`, `usuarioId`, PAN, CVV ni token en el cuerpo. La
+  orden sale de la URL y el actor del token. La respuesta no incluye `datos` ni
+  `actorUsuarioId`.
+
+Respuesta `201`:
+
+```json
+{
+  "orden": {
+    "id": "uuid-de-la-orden",
+    "viajeId": "uuid-del-viaje",
+    "reservaId": null,
+    "usuarioId": "uuid-del-pagador",
+    "conductorUsuarioId": "uuid-del-chofer",
+    "tipo": "viaje",
+    "estado": "reintegrada_parcial",
+    "importe": 2035,
+    "moneda": "ARS",
+    "comision": 407,
+    "neto": 1628,
+    "metodoPagoId": "uuid-del-metodo",
+    "reglaReparto": "partes_iguales",
+    "motivoEstado": null,
+    "capturadoEn": "2026-11-21T12:10:00.000Z",
+    "reintegrado": 10,
+    "creadoEn": "2026-11-21T12:05:00.000Z",
+    "actualizadoEn": "2026-11-21T12:20:00.000Z"
+  },
+  "operacion": {
+    "id": "uuid-de-la-operacion",
+    "ordenId": "uuid-de-la-orden",
+    "tipo": "reintegro",
+    "estado": "reintegrada",
+    "importe": 10,
+    "moneda": "ARS",
+    "referencia": "sim-ref-uuid-de-la-operacion",
+    "ocurridoEn": "2026-11-21T12:20:00.000Z"
+  }
+}
+```
+
+| Código | Descripción |
+|---|---|
+| `201` | Reintegro registrado y orden actualizada |
+| `400` | `DATOS_INVALIDOS`, `DATO_TARIFA_INVALIDO`, `CLAVE_IDEMPOTENCIA_INVALIDA` |
+| `401` | Token ausente, inválido o sesión revocada |
+| `403` | `ROL_INSUFICIENTE` si el rol no es `operador` ni `administrador` |
+| `404` | `ORDEN_NO_ENCONTRADA` |
+| `409` | `ORDEN_NO_REINTEGRABLE`, `REINTEGRO_INVALIDO`, `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
+
 ### Roles y permisos de M7
 
 | Operación | Pasajero | Chofer | Operador | Administrador |
@@ -2011,13 +2153,16 @@ versión. Las cotizaciones posteriores usan la versión nueva; las ya creadas co
 | `GET /tarifas/me/pagos` | ✅ (propios) | ❌ | ❌ | ❌ |
 | `GET /tarifas/ordenes/{ordenId}` | ✅ (pagador) | ✅ (conductor del viaje) | ✅ (personal) | ✅ (personal) |
 | `POST /tarifas/me/ordenes/{ordenId}/pago` | ✅ (pagador) | ❌ | ❌ | ❌ |
+| `GET /admin/tarifas/ordenes` | ❌ | ❌ | ✅ | ✅ |
+| `POST /admin/tarifas/ordenes/{ordenId}/reintegros` | ❌ | ❌ | ✅ | ✅ |
 | `GET /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
 | `PUT /admin/tarifas/parametros` | ❌ | ❌ | ❌ | ✅ |
 
 El rol no alcanza por sí solo: la cotización, el método de pago y la orden se buscan por su
 identificador y se compara el dueño (o la participación en el viaje) contra el actor
-autenticado. Ningún endpoint acepta un `usuarioId` del cliente. Los cobros son simulados: no
-hay pasarela real ni red, y no hay reintegros ni liquidaciones al conductor en este corte.
+autenticado. Ningún endpoint acepta un `usuarioId` del cliente. Los cobros y los reintegros son
+simulados: no hay pasarela real ni red. **RF-7.7 sigue parcial**: el historial administrativo no
+incluye liquidaciones al conductor (RF-7.8).
 
 ## Variables relevantes
 

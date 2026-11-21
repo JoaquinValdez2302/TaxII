@@ -91,6 +91,51 @@ export function crearRepositorioOrdenesMemoria() {
       };
     },
 
+    /**
+     * Historial financiero administrativo (corte 4b). Misma semántica que el adaptador
+     * PostgreSQL: filtros opcionales, ventana de fechas inclusiva en UTC, orden
+     * `creadoEn DESC, id DESC` y `total` de todas las coincidencias. En memoria la ventana se
+     * resuelve con `Date` y el desempate por `id` es explícito para que la paginación sea
+     * estable; el motor usa `creado_en < ($hasta::date + interval '1 day')`.
+     */
+    async listarAdministracion({
+      estado = null,
+      tipo = null,
+      usuarioId = null,
+      viajeId = null,
+      desde = null,
+      hasta = null,
+      limite,
+      desplazamiento = 0,
+    }) {
+      const desdeMs = desde === null ? null : Date.parse(`${desde}T00:00:00.000Z`);
+      const hastaMs = hasta === null
+        ? null
+        : Date.parse(`${hasta}T00:00:00.000Z`) + 86_400_000;
+      const porFecha = (a, b) => new Date(b.creadoEn).getTime() - new Date(a.creadoEn).getTime();
+      const porIdDescendente = (a, b) => (a.id < b.id ? 1 : (a.id > b.id ? -1 : 0));
+
+      const filtradas = [...ordenes.values()]
+        .filter((orden) => {
+          if (estado !== null && orden.estado !== estado) return false;
+          if (tipo !== null && orden.tipo !== tipo) return false;
+          if (usuarioId !== null && orden.usuarioId !== usuarioId) return false;
+          if (viajeId !== null && orden.viajeId !== viajeId) return false;
+          const creadoEn = new Date(orden.creadoEn).getTime();
+          if (desdeMs !== null && creadoEn < desdeMs) return false;
+          if (hastaMs !== null && creadoEn >= hastaMs) return false;
+          return true;
+        })
+        .sort((a, b) => porFecha(a, b) || porIdDescendente(a, b));
+
+      return {
+        ordenes: filtradas
+          .slice(desplazamiento, desplazamiento + limite)
+          .map(clonarOrden),
+        total: filtradas.length,
+      };
+    },
+
     async buscar(id) {
       return clonarOrden(ordenes.get(id));
     },

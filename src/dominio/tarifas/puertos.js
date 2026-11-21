@@ -12,7 +12,8 @@
  *   adelante. La pasarela no tiene red: es determinista e idempotente por orden.
  *
  * Los reintegros (RF-7.5) y el cargo de cancelación como orden (RF-7.4) se agregaron en el
- * corte 4a. El historial financiero completo y las liquidaciones siguen pendientes del corte 5.
+ * corte 4a; el corte 4b expone el alta del reintegro y el historial administrativo de órdenes
+ * por HTTP. Las liquidaciones del corte 5 siguen pendientes.
  *
  * @typedef {Object} RepositorioTarifas
  * @property {() => Promise<import('./modelos.js').ParametrosTarifa|null>} obtenerVigentes
@@ -57,6 +58,13 @@
  * @property {(datos: {usuarioId: string, limite: number, desplazamiento: number}) => Promise<{ordenes: Array<import('./modelos.js').OrdenCobro>, total: number}>} listarPorUsuario
  *   Sólo las órdenes del usuario, orden `creadoEn DESC, id DESC`; `total` cuenta todas las
  *   filas, no sólo la página.
+ * @property {(datos: {estado: string|null, tipo: string|null, usuarioId: string|null, viajeId: string|null, desde: string|null, hasta: string|null, limite: number, desplazamiento: number}) => Promise<{ordenes: Array<import('./modelos.js').OrdenCobro>, total: number}>} listarAdministracion
+ *   RF-7.7. Historial administrativo de todas las órdenes con filtros opcionales por estado,
+ *   tipo, pagador, viaje y ventana de días `AAAA-MM-DD` inclusiva en UTC (`desde` compara
+ *   contra el inicio del día y `hasta` contra el inicio del día siguiente). Orden
+ *   `creadoEn DESC, id DESC`; `total` cuenta todas las coincidencias, no sólo la página.
+ *   PostgreSQL usa dos consultas parametrizadas (página y `count(*)`) y memoria reproduce la
+ *   misma semántica con comparaciones de `Date` y desempate estable por `id`.
  * @property {(id: string) => Promise<import('./modelos.js').OrdenCobro|null>} buscar
  * @property {(datos: {ordenId: string, importeCentavos: number, motivo: string, actorUsuarioId: string, referencia: string, ahora: Date}) => Promise<{orden: import('./modelos.js').OrdenCobro, operacion: import('./modelos.js').OperacionPago}|null>} reintegrar
  *   RF-7.5. Reintegro total o parcial en una sola sección crítica: bloquea la orden con
@@ -157,6 +165,12 @@
  * @property {(datos: {actor: {id: string, rol: string}, limite?: number, cursor?: string}) => Promise<{ordenes: Array<object>, siguienteCursor: string|null, total: number}>} listarPagosDeUsuario
  *   Historial del pasajero: sólo sus órdenes, orden `creadoEn DESC, id DESC`, cursor-
  *   desplazamiento y total. El historial financiero completo es de cortes posteriores.
+ * @property {(datos: {actor: {id: string, rol: string}, estado?: string|null, tipo?: string|null, usuarioId?: string|null, viajeId?: string|null, desde?: string|null, hasta?: string|null, limite?: number, cursor?: string}) => Promise<{ordenes: Array<object>, siguienteCursor: string|null, total: number}>} listarOrdenesAdministracion
+ *   RF-7.7 (corte 4b). Sólo `operador` o `administrador` (`403 ROL_INSUFICIENTE`). Lista
+ *   todas las órdenes con filtros opcionales por estado, tipo (`viaje`/`cancelacion`),
+ *   pagador, viaje y ventana de días `AAAA-MM-DD` inclusiva en UTC. Orden
+ *   `creadoEn DESC, id DESC`, cursor-desplazamiento y total de coincidencias. Revalida los
+ *   filtros en el dominio (`400 DATOS_INVALIDOS`) además de Zod.
  * @property {(datos: {actor: {id: string, rol: string}, viajeId: string}) => Promise<{viajeId: string, tarifa?: {importe: number, moneda: string, reglaReparto: string, versionParametros: number|null, cantidadPasajeros: number}, ordenes: Array<object>}>} listarOrdenesDeViaje
  *   Pagador, conductor del viaje o personal. Con órdenes, agrega el resumen `tarifa` (suma de
  *   las partes, moneda, regla, versión de parámetros y cantidad de pagadores). Si el viaje no

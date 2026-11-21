@@ -96,23 +96,27 @@ Prueba: `tests/integracion/viajes.test.js`, caso «M6 desbloquea M2 y M3».
 | Referencia diferida para romper el ciclo M3 → M6 → M3 | `composicion.js` | ADR 8, decisión 6 |
 | El viaje lo arrastra M6, no lo empuja M5 | `POST /viajes` | ADR 8, decisión 7 |
 
-## M7 — Tarifas (cortes 1a, 1b, 2, 3a y 3b)
+## M7 — Tarifas (cortes 1a, 1b, 2, 3a, 3b, 4a y 4b)
 
 | Requisito | Operación | Regla / caso de uso | Pruebas |
 |---|---|---|---|
 | RF-7.1 | `cotizarViaje`, `obtenerCotizacionTarifa`, `obtenerParametrosTarifarios`, `reemplazarParametrosTarifarios` (`POST /tarifas/cotizaciones`, `GET /tarifas/cotizaciones/{cotizacionId}`, `GET` y `PUT /admin/tarifas/parametros`) | `crearServicioTarifas`: parámetros versionados en `tarifas.parametros`, cotización en `tarifas.cotizaciones` con `ServicioMapas.estimarRuta`, fórmula base + km + minuto, mínimo igual a la base, TTL `TARIFAS_COTIZACION_TTL_MS`, reemplazo sólo de administrador, `Idempotency-Key` por dueño/administrador y reparto exacto en centavos | `tests/dominio/tarifas/cotizaciones.test.js`; `tests/integracion/tarifas.test.js`; `tests/seguridad/tarifas.test.js`; `tests/integracion/tarifas-pg.test.js`; `tests/integracion/tarifas-http-pg.test.js`; `tests/integracion/m6-tarifas.test.js` |
 | RF-7.2 | `registrarMetodoPago`, `listarMetodosPago`, `actualizarMetodoPago`, `eliminarMetodoPago` (`POST`/`GET /tarifas/me/metodos-pago`, `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}`) | Medios de pago **simulados** en `tarifas.metodos_pago`: tokenizador local que sólo persiste una referencia opaca, primer método predeterminado, tope de 10 activos, un único predeterminado por índice parcial y `SELECT ... FOR UPDATE`, borrado lógico, pertenencia validada en el dominio y `Idempotency-Key` por pasajero en el alta | `tests/dominio/tarifas/metodosPago.test.js`; `tests/integracion/tarifas-metodos-pago.test.js`; `tests/seguridad/tarifas-metodos-pago.test.js`; `tests/integracion/tarifas-metodos-pago-pg.test.js` |
 | RF-7.3 (parcial) | `registrarTarifaFinal` (puerto interno de M6), `pagarOrden`, `obtenerOrden`, `listarPagosDeUsuario`, `listarOrdenesDeViaje` y sus rutas `POST /tarifas/me/ordenes/{ordenId}/pago` (`pagarOrdenCobro`), `GET /tarifas/ordenes/{ordenId}` (`obtenerOrdenCobro`) y `GET /tarifas/viajes/{viajeId}` (`obtenerTarifaDeViaje`) | Autorización y captura **simuladas** con `PasarelaPagos`: una orden por pagador en `tarifas.ordenes`, autorización/captura deterministas por orden, comisión y neto calculados al capturar, rechazo recuperable que deja la orden `pendiente`, captura condicional `WHERE estado = 'pendiente'` y operaciones en `tarifas.operaciones` dentro de la misma transacción. El pago por HTTP exige al pagador y rol `pasajero`, usa `Idempotency-Key` con alcance por pasajero y orden y mapea rechazo `402 PAGO_RECHAZADO`, captura fallida `502 PAGO_NO_CAPTURADO` y falta de método `409 SIN_METODO_PAGO` | `tests/dominio/tarifas/ordenes.test.js`; `tests/integracion/m6-tarifas.test.js`; `tests/integracion/tarifas-ordenes.test.js`; `tests/seguridad/tarifas-ordenes.test.js`; `tests/integracion/tarifas-ordenes-pg.test.js`; `tests/integracion/tarifas-ordenes-http-pg.test.js` |
+| RF-7.4 | `registrarCargoCancelacion` (puerto interno de M6), `calcularCargoCancelacion` y la orden `tipo = cancelacion` | M6 decide si corresponde cargo (ADR 8); M7 aplica base, costo por kilómetro estimado y tope de la versión vigente y registra **una sola orden** por `(viajeId, clienteUsuarioId, 'cancelacion')`, sin conductor. Si el pagador tiene método predeterminado se autoriza y captura; si no, queda `pendiente` con `SIN_METODO_PAGO`. Repetir la llamada devuelve la orden existente y no vuelve a cobrar. La migración 021 amplía el `CHECK` de `tipo` y conserva la unicidad por viaje y tipo | `tests/dominio/tarifas/ordenes.test.js`; `tests/integracion/m6-tarifas.test.js`; `tests/integracion/tarifas-reintegros-pg.test.js` |
+| RF-7.5 | `reintegrarOrden` y `POST /admin/tarifas/ordenes/{ordenId}/reintegros` (`reintegrarOrdenCobro`) | Reintegro total o parcial de una orden `capturada` o `reintegrada_parcial`, sólo `operador`/`administrador`. Valida importe positivo y saldo `importeCentavos - reintegradoCentavos`; un exceso responde `409 REINTEGRO_INVALIDO` y un estado no reintegrable `409 ORDEN_NO_REINTEGRABLE`. El adaptador PostgreSQL bloquea la fila con `SELECT ... FOR UPDATE` y revalida estado y saldo; el acumulado pasa a `reintegrada_parcial` o `reintegrada_total`. La operación `reintegro` guarda `referencia = sim-ref-<uuid>` y `datos = { motivo }`; no hay pasarela real. El alta HTTP usa `Idempotency-Key` con alcance `tarifas.reintegro:{actorId}:{ordenId}` y responde `201` | `tests/dominio/tarifas/reintegros.test.js`; `tests/integracion/tarifas-reintegros.test.js`; `tests/seguridad/tarifas-reintegros.test.js`; `tests/integracion/tarifas-reintegros-pg.test.js` |
 | RF-7.6 (parcial) | `registrarTarifaFinal`, `pagarOrden`, `pagarOrdenCobro` y sus claves de negocio | Idempotencia de pago: índice único parcial `(viaje_id, usuario_id, tipo)` para no duplicar órdenes, condición `estado = 'pendiente'` para capturar una sola vez y clave `(orden_id, tipo, referencia)` en `tarifas.operaciones` para no duplicar autorizaciones, capturas ni rechazos. La pasarela simulada devuelve referencias deterministas por orden. En HTTP, la `Idempotency-Key` del pago usa el alcance `tarifas.pago:{pasajeroId}:{ordenId}`: un reintento idéntico devuelve `idempotent-replayed: true` sin una segunda captura, un cuerpo distinto responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA` y un error libera la clave para permitir el reintento | `tests/dominio/tarifas/ordenes.test.js`; `tests/integracion/tarifas-ordenes.test.js`; `tests/integracion/tarifas-ordenes-http-pg.test.js`; `tests/integracion/tarifas-ordenes-pg.test.js` |
-| RF-7.7 (parcial) | `listarPagosDeUsuario`, `obtenerOrden` y sus rutas `GET /tarifas/me/pagos` (`listarPagosPasajero`), `GET /tarifas/ordenes/{ordenId}` (`obtenerOrdenCobro`) y `GET /tarifas/viajes/{viajeId}` (`obtenerTarifaDeViaje`) | Historial financiero **parcial**: órdenes por pagador, su estado y las operaciones inmutables de `tarifas.operaciones` (`autorizacion`, `captura`, `rechazo`). El pasajero lista sólo sus órdenes con cursor-desplazamiento y `total`; el detalle devuelve `{ orden, operaciones }` sin `datos` ni `actorUsuarioId`; el resumen del viaje deriva `tarifa` de las órdenes. **No hay reintegros ni liquidaciones**: esos eventos y el historial completo son de los cortes 4 y 5 | `tests/dominio/tarifas/ordenes.test.js`; `tests/integracion/tarifas-ordenes.test.js`; `tests/seguridad/tarifas-ordenes.test.js`; `tests/integracion/tarifas-ordenes-http-pg.test.js` |
+| RF-7.7 (parcial) | `listarPagosDeUsuario`, `obtenerOrden`, `listarOrdenesAdministracion` y sus rutas `GET /tarifas/me/pagos` (`listarPagosPasajero`), `GET /tarifas/ordenes/{ordenId}` (`obtenerOrdenCobro`), `GET /tarifas/viajes/{viajeId}` (`obtenerTarifaDeViaje`) y `GET /admin/tarifas/ordenes` (`listarOrdenesAdministracion`) | Historial financiero **parcial**: órdenes por pagador, su estado y las operaciones inmutables de `tarifas.operaciones` (`autorizacion`, `captura`, `rechazo`, `reintegro`). El pasajero lista sólo sus órdenes con cursor-desplazamiento y `total`; el detalle devuelve `{ orden, operaciones }` sin `datos` ni `actorUsuarioId`; el personal lista todas las órdenes con filtros por estado, tipo, pagador, viaje y días `desde`/`hasta` inclusivos en UTC. **No hay liquidaciones al conductor**: RF-7.8 sigue pendiente del corte 5 | `tests/dominio/tarifas/ordenes.test.js`; `tests/dominio/tarifas/administracion.test.js`; `tests/integracion/tarifas-ordenes.test.js`; `tests/seguridad/tarifas-ordenes.test.js`; `tests/integracion/tarifas-admin-ordenes.test.js`; `tests/integracion/tarifas-admin-ordenes-pg.test.js`; `tests/integracion/tarifas-ordenes-http-pg.test.js` |
 
 **Cobertura parcial deliberada.** Los cortes 1a/1b/2 implementan RF-7.1 (estimación y parámetros),
 el cálculo del importe de RF-7.4, que M6 ya registraba, y RF-7.2 **sólo al nivel de medios de pago
 simulados**. El corte 3a agrega RF-7.3 (autorización y captura **simuladas**) y RF-7.6
 (idempotencia de negocio) en el dominio y en la persistencia; el corte 3b expone por HTTP las
-órdenes, el pago, el detalle con operaciones y el historial del pasajero, y deja RF-7.7
-**parcial** (sin reintegros ni liquidaciones). Los reintegros (RF-7.5), el historial financiero
-completo (RF-7.7) y las liquidaciones (RF-7.8) siguen pendientes de los cortes 4 y 5.
+órdenes, el pago, el detalle con operaciones y el historial del pasajero. El corte 4a agrega el
+cargo de cancelación como orden y los reintegros; el corte 4b expone el alta del reintegro y el
+historial administrativo de órdenes, con lo que **RF-7.4 y RF-7.5 quedan implementados** y
+RF-7.7 sigue **parcial** (sin liquidaciones). RF-7.8 (liquidaciones al conductor) sigue
+pendiente del corte 5.
 
 | Decisión | Dónde | Por qué |
 |---|---|---|
@@ -131,6 +135,10 @@ completo (RF-7.7) y las liquidaciones (RF-7.8) siguen pendientes de los cortes 4
 | Captura condicional y operaciones en la misma transacción | `RepositorioOrdenes.actualizar` | `UPDATE ... WHERE estado = 'pendiente'` + inserción idempotente del historial evita doble captura y doble operación |
 | Pasarela simulada determinista e idempotente por orden | `pasarelaPagosSimulada` | Sin red ni PAN; referencias `sim-aut-…` y `sim-cap-…` repetibles |
 | M6 finaliza aunque M7 falle | `finalizarViaje` | La tarifa final es best-effort; la orden se reconcilia con `registrarTarifaFinal` o `pagarOrden` |
+| Cargo de cancelación como orden sin conductor | `registrarCargoCancelacion` | RF-7.4: una orden por viaje y pagador, idempotente por `(viajeId, usuarioId, 'cancelacion')`; no genera liquidación |
+| Reintegro con referencia propia y sin pasarela real | `reintegrarOrden` | RF-7.5: `sim-ref-<uuid>` es un evento contable; no hay red ni devolución bancaria |
+| Saldo reintegrable bajo `SELECT ... FOR UPDATE` | `RepositorioOrdenes.reintegrar` | Dos reintegros concurrentes con claves distintas no pueden superar lo capturado |
+| Historial administrativo con dos consultas SQL | `RepositorioOrdenes.listarAdministracion` | Página y `count(*)` separados, sin `OVER ()`; filtros parametrizados e índices de 020/021 |
 
 ## Límite de evidencia
 
@@ -159,9 +167,13 @@ completo (RF-7.7) y las liquidaciones (RF-7.8) siguen pendientes de los cortes 4
   **órdenes de cobro con autorización y captura simuladas** en `tarifas.ordenes` y
   `tarifas.operaciones`; el corte 3b las expone por HTTP (`GET /tarifas/viajes/{viajeId}`,
   `GET /tarifas/ordenes/{ordenId}`, `GET /tarifas/me/pagos` y
-  `POST /tarifas/me/ordenes/{ordenId}/pago`). El historial de RF-7.7 es **parcial**: no hay
-  reintegros (RF-7.5) ni liquidaciones (RF-7.8), que siguen pendientes y no se deben presentar
-  como implementados.
+  `POST /tarifas/me/ordenes/{ordenId}/pago`). El corte 4a agrega el cargo de cancelación como
+  orden `tipo = cancelacion` y los reintegros totales o parciales; el corte 4b expone
+  `POST /admin/tarifas/ordenes/{ordenId}/reintegros` y el historial administrativo
+  `GET /admin/tarifas/ordenes`. **RF-7.5 queda implementado**; el historial de RF-7.7 sigue
+  **parcial**: cubre órdenes y operaciones (incluido `reintegro`) pero **no hay liquidaciones
+  al conductor (RF-7.8)**, que siguen pendientes del corte 5 y no se deben presentar como
+  implementadas.
 - El **bus de eventos del SSE es en proceso**: con varias instancias, un suscriptor sólo
   recibe en vivo lo originado en la suya. La recuperación por `Last-Event-ID` lee el
   historial desde la base y lo compensa.

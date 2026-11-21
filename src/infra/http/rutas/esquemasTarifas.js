@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TIPOS_VEHICULO } from '../../../dominio/conductores/modelos.js';
+import { ESTADOS_ORDEN, TIPOS_ORDEN } from '../../../dominio/tarifas/modelos.js';
 
 /**
  * M7 — Tarifas. Estos esquemas replican en el borde HTTP las reglas que el dominio vuelve a
@@ -92,6 +93,34 @@ export const esquemaPagoOrden = z.strictObject({
 export const esquemaListarPagos = z.strictObject({
   limite: z.coerce.number().int().optional(),
   cursor: z.string().optional(),
+});
+
+/**
+ * Historial administrativo de órdenes (corte 4b). `strictObject` rechaza campos desconocidos;
+ * el rango del límite y el formato del cursor se resuelven en el dominio, igual que en los
+ * demás listados. `desde` y `hasta` son días ISO y la ventana es inclusiva en UTC. Los
+ * identificadores se validan como UUID antes de llegar al adaptador.
+ */
+export const esquemaListarOrdenesAdministracion = z.strictObject({
+  estado: z.enum(ESTADOS_ORDEN, 'Estado de orden inválido').optional(),
+  tipo: z.enum(TIPOS_ORDEN, 'Tipo de orden inválido').optional(),
+  usuarioId: z.uuid('Identificador de usuario inválido').optional(),
+  viajeId: z.uuid('Identificador de viaje inválido').optional(),
+  desde: z.iso.date().optional(),
+  hasta: z.iso.date().optional(),
+  limite: z.coerce.number().int().optional(),
+  cursor: z.string().optional(),
+});
+
+/**
+ * Reintegro total o parcial de una orden capturada (RF-7.5). El importe llega en unidades
+ * monetarias positivas y se convierte a centavos en el dominio; el motivo va de 5 a 300
+ * caracteres. No se acepta `actorUsuarioId`, `ordenId` ni ningún identificador en el cuerpo:
+ * la orden sale de la URL y el actor del token.
+ */
+export const esquemaReintegroOrden = z.strictObject({
+  importe: z.number().positive(),
+  motivo: z.string().trim().min(5).max(300),
 });
 
 const importeNoNegativo = z.number().nonnegative();

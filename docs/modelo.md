@@ -4,9 +4,10 @@ Este documento describe las entidades e invariantes implementadas. Se amplía en
 Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes**, **M3 — Conductores y
 vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho**, **M6 — Viajes y ciclo de
 vida**, incluida la **variante C de viajes compartidos** (ADR 9), y **M7 — Tarifas**, en sus
-cortes de parámetros, cotizaciones, medios de pago simulados y órdenes con
-autorización/captura simuladas (ADR 11). Las órdenes y su historial ya se consultan y se pagan
-por HTTP (corte 3b). Los reintegros y las liquidaciones de M7 todavía no están implementados.
+cortes de parámetros, cotizaciones, medios de pago simulados, órdenes con
+autorización/captura simuladas, cargos de cancelación y reintegros (ADR 11). El historial
+financiero administrativo y el alta de reintegros ya se consultan por HTTP (corte 4b). Las
+liquidaciones al conductor (RF-7.8) siguen pendientes.
 
 ## Principios
 
@@ -430,31 +431,33 @@ principal y a los acompañantes, y el estado por omisión agrupa los tres estado
 
 ## Tarifas (M7)
 
-Esquema `tarifas`. Los cortes 1a, 1b, 2, 3a, 3b y 4a implementan **parámetros versionados,
+Esquema `tarifas`. Los cortes 1a, 1b, 2, 3a, 3b, 4a y 4b implementan **parámetros versionados,
 cotizaciones, medios de pago simulados, órdenes de cobro con autorización/captura simuladas,
-el cargo de cancelación como orden y los reintegros totales o parciales** (RF-7.1 a RF-7.7,
-este último todavía parcial). No hay pasarela real ni llamada de red. Las liquidaciones al
-conductor (RF-7.8) siguen pendientes del corte 5.
+el cargo de cancelación como orden, los reintegros totales o parciales y el historial
+financiero administrativo** (RF-7.1 a RF-7.7, este último todavía parcial). No hay pasarela
+real ni llamada de red. Las liquidaciones al conductor (RF-7.8) siguen pendientes del corte 5.
 
-Expuestos por HTTP (cortes 1b, 2 y 3b): `POST /tarifas/cotizaciones` (sólo `pasajero`, acepta
-`Idempotency-Key` con alcance por dueño) y `GET /tarifas/cotizaciones/{cotizacionId}` (sólo el
-dueño, agrega `expirada`); `GET`/`POST /tarifas/me/metodos-pago` y
+Expuestos por HTTP (cortes 1b, 2, 3b y 4b): `POST /tarifas/cotizaciones` (sólo `pasajero`,
+acepta `Idempotency-Key` con alcance por dueño) y `GET /tarifas/cotizaciones/{cotizacionId}`
+(sólo el dueño, agrega `expirada`); `GET`/`POST /tarifas/me/metodos-pago` y
 `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}` (sólo `pasajero` y sólo el dueño; el
 `POST` acepta `Idempotency-Key` por pasajero); `GET /tarifas/viajes/{viajeId}` y
 `GET /tarifas/ordenes/{ordenId}` (pagador, conductor del viaje y personal de operación, con
 autorización por recurso en el dominio); `GET /tarifas/me/pagos` (historial del pasajero, con
 cursor-desplazamiento); `POST /tarifas/me/ordenes/{ordenId}/pago` (sólo el pagador, acepta
-`Idempotency-Key` con alcance por pasajero y orden); `GET /admin/tarifas/parametros` y
-`PUT /admin/tarifas/parametros` (sólo `administrador`, el `PUT` acepta `Idempotency-Key` con
-alcance por administrador). El corte 3b no agrega entidades ni tablas: expone por HTTP las
-órdenes y operaciones ya persistidas en el 3a.
+`Idempotency-Key` con alcance por pasajero y orden); `GET`/`PUT /admin/tarifas/parametros`
+(sólo `administrador`, el `PUT` acepta `Idempotency-Key` con alcance por administrador);
+`GET /admin/tarifas/ordenes` (operadores y administradores, filtros por estado, tipo, pagador,
+viaje y días, con cursor-desplazamiento) y
+`POST /admin/tarifas/ordenes/{ordenId}/reintegros` (operadores y administradores, acepta
+`Idempotency-Key` con alcance por actor y orden). El corte 3b no agrega entidades ni tablas:
+expone por HTTP las órdenes y operaciones ya persistidas en el 3a.
 
 El **corte 4a** agrega el registro del cargo de cancelación como orden `cancelacion` y el
-reintegro total o parcial. Sus endpoints HTTP —el alta del reintegro y la consulta del
-historial administrativo por tipo— son del **corte 4b** y todavía no existen. Mientras tanto,
-M6 registra el cargo al cancelar (`POST /viajes/{id}/cancelacion-*`) y publica `ordenId` y
-`estado` dentro de `cargoCancelacion`. Los endpoints no publican tokens, PAN, CVV, `detalle` ni
-`actorUsuarioId`.
+reintegro total o parcial en dominio y persistencia. El **corte 4b** expone el alta del
+reintegro y el historial administrativo de órdenes. M6 registra el cargo al cancelar
+(`POST /viajes/{id}/cancelacion-*`) y publica `ordenId` y `estado` dentro de `cargoCancelacion`.
+Ningún endpoint publica tokens, PAN, CVV, `detalle` ni `actorUsuarioId`.
 
 ### Parámetros tarifarios
 
@@ -574,25 +577,26 @@ Invariantes:
 ### Órdenes de cobro
 
 Tabla `tarifas.ordenes`. Una orden representa la deuda de **un pagador** por un viaje (o por
-una reserva, en M9). En este corte sólo se emiten para viajes; el importe vive en centavos y
-la vista pública lo expone con dos decimales.
+una reserva, en M9). Se emiten al finalizar un viaje (`viaje`) y al cobrar una cancelación
+fuera de la ventana de gracia (`cancelacion`); el importe vive en centavos y la vista pública
+lo expone con dos decimales.
 
 | Campo | Tipo | Regla |
 |---|---|---|
 | `id` | UUID | Identidad de la orden |
 | `usuarioId` | UUID | Pagador; sólo él puede pagar la orden |
-| `conductorUsuarioId` | UUID \| nulo | Conductor del viaje, para que pueda leerla |
+| `conductorUsuarioId` | UUID \| nulo | Conductor del viaje, para que pueda leerla; **nulo** en una orden `cancelacion`, que no genera liquidación |
 | `viajeId` / `reservaId` | UUID \| nulo | Origen de la deuda; al menos uno no nulo |
 | `cotizacionId` | UUID \| nulo | Cotización que originó el viaje, si existe |
-| `tipo` | texto | Hoy sólo `viaje`; M9 agregará `reserva` con una migración |
+| `tipo` | texto | `viaje` (tarifa final) o `cancelacion` (cargo de RF-7.4); `reserva` queda para M9 |
 | `estado` | texto | `pendiente`, `autorizada`, `capturada`, `reintegrada_parcial`, `reintegrada_total` o `cancelada` |
 | `importeCentavos` | entero | Parte del pagador; la suma de las órdenes es el total del viaje |
 | `moneda` | char(3) | Moneda de la versión de parámetros |
 | `comisionCentavos` / `netoCentavos` | entero \| nulo | Se completan en la captura y suman exactamente el importe |
-| `reintegradoCentavos` | entero | 0 en este corte; los reintegros son del corte 5 |
+| `reintegradoCentavos` | entero | Acumulado de reintegros (RF-7.5); `0 <= reintegradoCentavos <= importeCentavos` |
 | `metodoPagoId` | UUID \| nulo | Método usado o último intentado; no expone el token |
 | `reglaReparto` | texto | Hoy sólo `partes_iguales` |
-| `detalle` | jsonb | Auditoría interna: versión de parámetros, desglose y cantidad de pagadores |
+| `detalle` | jsonb | Auditoría interna: versión de parámetros, desglose, cantidad de pagadores o base y tope del cargo de cancelación |
 | `motivoEstado` | texto \| nulo | `SIN_METODO_PAGO`, `PAGO_RECHAZADO` o `CAPTURA_NO_DISPONIBLE` |
 | `creadoEn` / `actualizadoEn` / `capturadoEn` | timestamptz | Auditoría de la orden |
 
@@ -613,12 +617,33 @@ Invariantes:
 - **M6 no depende de M7 para finalizar**: si M7 o la pasarela fallan, el viaje queda
   finalizado y la orden se reconcilia reintentando `registrarTarifaFinal` (idempotente) o
   `pagarOrden`.
+- **Cargo de cancelación (RF-7.4):** una orden por viaje, pagador y tipo `cancelacion`, sin
+  conductor. El importe se calcula con la misma base, costo por kilómetro estimado y tope que
+  `calcularCargoCancelacion`; si el pagador tiene método predeterminado se captura, y si no
+  queda `pendiente` con `SIN_METODO_PAGO`. Repetir la llamada devuelve la orden existente y no
+  vuelve a cobrar.
+- **Reintegro (RF-7.5):** sólo una orden `capturada` o `reintegrada_parcial` es reintegrable.
+  El importe debe ser positivo y no superar `importeCentavos - reintegradoCentavos`; un intento
+  mayor responde `REINTEGRO_INVALIDO` y uno sobre un estado no reintegrable,
+  `ORDEN_NO_REINTEGRABLE`. El acumulado nunca supera el importe: el PostgreSQL adaptador
+  bloquea la fila con `SELECT ... FOR UPDATE` y revalida estado y saldo antes de escribir, de
+  modo que dos reintegros concurrentes con claves distintas no pueden pasarse. Un reintegro
+  parcial deja `reintegrada_parcial` y el que agota el saldo, `reintegrada_total`.
+- **Referencia del reintegro:** el dominio genera `sim-ref-<uuid>` y la guarda como operación
+  `reintegro` con `datos = { motivo }`. No hay llamada de red ni reintegro real en una pasarela;
+  la operación es un evento contable. La unicidad `(orden_id, tipo, referencia)` evita
+  duplicarla.
+- **Historial administrativo (RF-7.7 parcial):** `GET /admin/tarifas/ordenes` lista todas las
+  órdenes para operadores y administradores, con filtros opcionales por `estado`, `tipo`,
+  `usuarioId`, `viajeId` y días `desde`/`hasta` inclusivos en UTC (`creado_en >= $desde::date`
+  y `creado_en < ($hasta::date + interval '1 day')`). Orden `creadoEn DESC, id DESC` y `total`
+  de todas las coincidencias. No reemplaza las liquidaciones de RF-7.8.
 
 ### Operaciones e historial financiero
 
 Tabla `tarifas.operaciones`. Es un historial **append-only** de autorizaciones, capturas,
-rechazos y, en cortes posteriores, reintegros. Cada fila referencia la orden y la versión de
-parámetros usada indirectamente por el importe.
+rechazos y reintegros. Cada fila referencia la orden y la versión de parámetros usada
+indirectamente por el importe.
 
 | Campo | Tipo | Regla |
 |---|---|---|
@@ -626,20 +651,22 @@ parámetros usada indirectamente por el importe.
 | `ordenId` | UUID | Orden a la que pertenece; FK dentro del esquema `tarifas` |
 | `tipo` | texto | `autorizacion`, `captura`, `rechazo` o `reintegro` |
 | `estado` | texto | `aprobada`, `rechazada`, `capturada` o `reintegrada` |
-| `importeCentavos` / `moneda` | entero / char(3) | Importe de la operación |
-| `referencia` | texto | Referencia determinista de la pasarela (`sim-aut-…`, `sim-cap-…`, `sim-rechazo-…`); nunca un token ni PAN |
-| `datos` | jsonb | Metadatos internos, por ejemplo el motivo del rechazo; no se publica |
+| `importeCentavos` / `moneda` | entero / char(3) | Importe de la operación; en un reintegro, el importe devuelto |
+| `referencia` | texto | Referencia determinista de la pasarela (`sim-aut-…`, `sim-cap-…`, `sim-rechazo-…`) o `sim-ref-<uuid>` para un reintegro; nunca un token ni PAN |
+| `datos` | jsonb | Metadatos internos, por ejemplo el motivo del rechazo o del reintegro; no se publica |
 | `ocurridoEn` | timestamptz | Instante del evento |
-| `actorUsuarioId` | UUID \| nulo | Quién disparó el pago, si fue una acción humana |
+| `actorUsuarioId` | UUID \| nulo | Quién disparó el pago o el reintegro, si fue una acción humana |
 
 Invariantes:
 
-- La clave `(orden_id, tipo, referencia)` es **única**: repetir una autorización, captura o
-  rechazo no duplica el historial (RF-7.6).
+- La clave `(orden_id, tipo, referencia)` es **única**: repetir una autorización, captura,
+  rechazo o reintegro no duplica el historial (RF-7.6).
 - Las filas no se actualizan ni se borran; los cambios de estado se expresan como eventos
   nuevos. La lectura pública (`OperacionPago.aPublico()`) no expone `datos` ni el actor.
 - La operación de captura y la actualización de la orden se escriben en la misma transacción
-  del adaptador PostgreSQL; la llamada a la pasarela queda fuera de esa transacción.
+  del adaptador PostgreSQL; la llamada a la pasarela queda fuera de esa transacción. El
+  reintegro también escribe el acumulado y la operación en una sola transacción con
+  `SELECT ... FOR UPDATE` sobre la orden.
 
 ## Estados
 
@@ -681,13 +708,15 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pendiente: tarifa final del viaje
+    [*] --> pendiente: tarifa final del viaje o cargo de cancelación
     pendiente --> pendiente: rechazo recuperable (PAGO_RECHAZADO)
     pendiente --> capturada: autorización + captura
     pendiente --> autorizada: autorización sin captura (conciliación)
     autorizada --> capturada: captura posterior
-    capturada --> reintegrada_parcial: reintegro (corte 5)
-    capturada --> reintegrada_total: reintegro total (corte 5)
+    capturada --> reintegrada_parcial: reintegro parcial (RF-7.5)
+    capturada --> reintegrada_total: reintegro total (RF-7.5)
+    reintegrada_parcial --> reintegrada_parcial: nuevo reintegro parcial
+    reintegrada_parcial --> reintegrada_total: reintegro del saldo
     pendiente --> cancelada: anulación (corte posterior)
     reintegrada_parcial --> [*]
     reintegrada_total --> [*]
@@ -696,7 +725,10 @@ stateDiagram-v2
 
 El rechazo de la pasarela no es terminal: la orden vuelve a quedar `pendiente` con
 `motivoEstado = PAGO_RECHAZADO` y el pagador puede reintentar con otro método. La captura sólo
-ocurre una vez por orden, garantizada por el `UPDATE ... WHERE estado = 'pendiente'`.
+ocurre una vez por orden, garantizada por el `UPDATE ... WHERE estado = 'pendiente'`. Una orden
+`reintegrada_parcial` conserva saldo y admite nuevos reintegros; `reintegrada_total` ya no.
+El bloqueo de la fila y la revalidación del saldo impiden que dos reintegros concurrentes
+superen el importe capturado.
 
 ## Relaciones
 
@@ -779,9 +811,9 @@ cancelar. La cancelación del conductor antes del inicio devuelve la solicitud a
 ## Próximos módulos
 
 M8 (notificaciones) y M9 (reservas) se agregarán a este documento en sus respectivas fases,
-junto con sus invariantes y diagramas. M7 está implementado en sus cortes de parámetros,
-cotizaciones, medios de pago simulados y órdenes con autorización/captura simuladas (ADR 11),
-incluidos sus endpoints HTTP de consulta y pago (corte 3b). Los reintegros y las liquidaciones
-se documentarán al implementarse en los cortes 4 y 5. La variante C ya está implementada en M6:
+junto con sus invariantes y diagramas. M7 está implementado hasta el corte 4b: parámetros,
+cotizaciones, medios de pago simulados, órdenes con autorización/captura simuladas, cargos de
+cancelación, reintegros y su historial administrativo (ADR 11). Las **liquidaciones al
+conductor (RF-7.8) siguen pendientes del corte 5**. La variante C ya está implementada en M6:
 capacidad congelada, acompañantes, compatibilidad de ruta, precio calculado por M7 a través de
 `ServicioTarifas` y participantes compartidos en el historial y las calificaciones.

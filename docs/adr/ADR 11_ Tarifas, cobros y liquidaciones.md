@@ -4,8 +4,9 @@
 - **Fecha:** 21 de noviembre de 2026.
 - **Módulos afectados:** M7 (tarifas), M6 (viajes), M4 (ubicación/mapas), M9 (reservas).
 - **Requisitos:** RF-7.1 implementado en el corte 1a; RF-7.2 en el corte 2 (medios simulados);
-  RF-7.3 y RF-7.6 parcialmente en el corte 3a (dominio y persistencia, sin HTTP todavía); RF-7.4
-  sólo cálculo; RF-7.5, RF-7.7 completo y RF-7.8 pendientes de los cortes 4 y 5.
+  RF-7.3 y RF-7.6 en los cortes 3a (dominio y persistencia) y 3b (HTTP); RF-7.4 y RF-7.5
+  implementados en los cortes 4a (dominio y persistencia) y 4b (HTTP); RF-7.7 **parcial**
+  (historial de órdenes y operaciones, sin liquidaciones); RF-7.8 pendiente del corte 5.
 
 ## Contexto
 
@@ -260,6 +261,92 @@ de que el pagador tenga método: la orden queda pendiente con su motivo.
   pero su atomicidad depende del hilo único de Node. `tests/integracion/tarifas-ordenes-pg.test.js`
   prueba las garantías reales.
 
+## Adenda (cortes 4a y 4b): cargos de cancelación, reintegros e historial administrativo
+
+Esta adenda documenta lo implementado en los cortes 4a y 4b. **RF-7.4 y RF-7.5 quedan
+implementados**: el cargo de cancelación se registra como una orden más y el reintegro total o
+parcial se ejecuta sin pasarela real. RF-7.7 sigue **parcial** (órdenes y operaciones, sin
+liquidaciones) y RF-7.8 sigue pendiente del corte 5.
+
+### Decisión 14: el cargo de cancelación es una orden `cancelacion`
+
+M6 sigue decidiendo **si** corresponde el cargo (ADR 8, decisión 3); M7 sólo pone el precio y lo
+persiste. `registrarCargoCancelacion` calcula el importe con la misma función que
+`calcularCargoCancelacion` (base + costo por kilómetro estimado, acotado por el tope de la
+versión vigente) y crea una orden con:
+
+- `tipo = 'cancelacion'`;
+- `conductorUsuarioId = null`, porque no hubo servicio que liquidar;
+- idempotencia de negocio por `(viaje_id, usuario_id, tipo)`, la misma clave que usa la tarifa
+  final: repetir la cancelación devuelve la orden existente y no vuelve a cobrar;
+- captura simulada si el pagador tiene método predeterminado activo; si no, queda `pendiente`
+  con `SIN_METODO_PAGO`, y un rechazo la deja `pendiente` con `PAGO_RECHAZADO`.
+
+La migración `021_tarifas_cancelacion_reintegros.sql` amplía el `CHECK` de `tipo` para admitir
+`'cancelacion'` y agrega el índice `(tipo, creado_en DESC, id)` que usa el historial
+administrativo. **No se agregan columnas**: `reintegrado_centavos` y `tarifas.operaciones` ya
+existían desde la migración 020.
+
+### Decisión 15: reintegro y saldo reintegrable
+
+Un reintegro de RF-7.5 sólo se admite desde `capturada` o `reintegrada_parcial`. El saldo es:
+
+```text
+reintegrableCentavos = max(0, importeCentavos - reintegradoCentavos)
+```
+
+El importe pedido debe ser positivo y no superar ese saldo. Un exceso responde
+`409 REINTEGRO_INVALIDO`; un estado que no admite reintegro (pendiente, autorizada, cancelada o
+ya reintegrada por completo) responde `409 ORDEN_NO_REINTEGRABLE`.
+
+`reintegradoCentavos` es un **acumulado**: cada reintegro suma y el estado pasa a
+`reintegrada_parcial` mientras quede saldo, o a `reintegrada_total` cuando el acumulado alcanza
+el importe capturado. El dominio genera la referencia `sim-ref-<uuid>` y el adaptador inserta
+una operación `reintegro` en `tarifas.operaciones` con `estado = 'reintegrada'` y
+`datos = { motivo }`. **No hay llamada de red ni reintegro real**: la operación es un evento
+contable, igual que la captura simulada. La unicidad `(orden_id, tipo, referencia)` impide
+duplicar el evento.
+
+### Decisión 16: atomicidad del reintegro
+
+El adaptador PostgreSQL ejecuta el reintegro en una transacción que primero bloquea la orden
+con `SELECT ... FOR UPDATE` y luego revalida estado, importe y saldo antes de escribir el
+acumulado y la operación. Dos reintegros concurrentes con claves de idempotencia distintas no
+pueden superar el importe capturado: el segundo ve el acumulado actualizado. El adaptador en
+memoria reproduce la misma sección crítica sin `await` entre la verificación y la escritura,
+pero su garantía depende del hilo único de Node; `tests/integracion/tarifas-reintegros-pg.test.js`
+prueba el bloqueo real y el estado final en la base.
+
+### Decisión 17: endpoints HTTP e idempotencia
+
+El corte 4b expone:
+
+- `GET /admin/tarifas/ordenes` — roles `operador` y `administrador`. Lista **todas** las
+  órdenes con filtros opcionales `estado`, `tipo` (`viaje`/`cancelacion`), `usuarioId`,
+  `viajeId` y días `desde`/`hasta` inclusivos en UTC. Orden `creadoEn DESC, id DESC` con
+  cursor-desplazamiento y `total` de todas las coincidencias. Es una lectura: no usa
+  `Idempotency-Key`.
+- `POST /admin/tarifas/ordenes/{ordenId}/reintegros` — roles `operador` y `administrador`.
+  Cuerpo estricto `{ importe, motivo }`; responde `201 { orden, operacion }`. Usa
+  `Idempotency-Key` con alcance `tarifas.reintegro:{actorId}:{ordenId}`: repetir la misma clave
+  con el mismo cuerpo devuelve el resultado guardado con `idempotent-replayed: true` y no
+  registra un segundo reintegro; otro cuerpo con la misma clave responde
+  `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`. Un error libera la clave para permitir el reintento.
+
+Ninguno de los dos publica tokens, PAN, CVV, `detalle` ni `actorUsuarioId`; la orden se toma de
+la URL y el actor del token, nunca del cuerpo.
+
+### Consecuencias de la adenda
+
+- El historial financiero de RF-7.7 incluye ahora órdenes `viaje` y `cancelacion`, sus
+  estados y las operaciones `autorizacion`, `captura`, `rechazo` y `reintegro`.
+- El cobro y el reintegro siguen siendo **simulados**: no hay pasarela real, red,
+  conciliación bancaria ni devolución de dinero.
+- Las **liquidaciones al conductor (RF-7.8) siguen pendientes**; `comision_centavos` y
+  `neto_centavos` ya se calculan al capturar, pero no hay liquidación ni asiento de pago.
+- La API crece con dos endpoints administrativos y sus esquemas Zod; `openapi.yaml` pasa a la
+  versión 0.14.0 y `docs/api.md` documenta el contrato.
+
 ## Alternativas consideradas
 
 - **Guardar importes como `numeric` y operar en SQL.** Es correcto, pero reparte la aritmética
@@ -292,8 +379,9 @@ de que el pagador tenga método: la orden queda pendiente con su motivo.
 - Una tabla y una migración nuevas, más un adaptador en memoria y otro PostgreSQL.
 - La cotización compartida puede diferir en un centavo de la tarifa final.
 - El tipo de vehículo todavía no cambia el precio.
-- El cobro, el historial financiero y la liquidación siguen pendientes: un importe con
-  `origen: "tarifas"` no es un pago.
+- El cobro y el reintegro son simulados y la **liquidación al conductor (RF-7.8) sigue
+  pendiente**: un importe con `origen: "tarifas"`, una captura o un reintegro no mueven dinero
+  real.
 
 ## Criterios de revisión
 
@@ -312,12 +400,27 @@ de que el pagador tenga método: la orden queda pendiente con su motivo.
 
 - **RF-7.1:** cotización con parámetros configurables, distancia, tiempo y versión;
   `crearServicioTarifas` y `tests/dominio/tarifas/cotizaciones.test.js`.
-- **RF-6.6 / RF-7.4 (sólo cálculo):** M6 decide el cargo y M7 lo cotiza;
-  `calcularCargoCancelacion` y los tests de M6.
+- **RF-7.2:** medios de pago simulados con token opaco y referencia persistida;
+  `registrarMetodoPago` y `tests/dominio/tarifas/metodosPago.test.js`.
+- **RF-7.3 / RF-7.6:** autorización, captura simulada e idempotencia de negocio;
+  `registrarTarifaFinal`, `pagarOrden`, `tests/dominio/tarifas/ordenes.test.js` y
+  `tests/integracion/tarifas-ordenes.test.js`.
+- **RF-6.6 / RF-7.4:** M6 decide el cargo; M7 lo cotiza y lo registra como orden `cancelacion`
+  sin conductor. `calcularCargoCancelacion`, `registrarCargoCancelacion`,
+  `tests/dominio/tarifas/ordenes.test.js` e `tests/integracion/tarifas-reintegros-pg.test.js`.
+- **RF-7.5:** reintegro total o parcial con saldo reintegrable bajo `SELECT ... FOR UPDATE`,
+  estado `reintegrada_parcial`/`reintegrada_total`, operación `reintegro` con referencia
+  `sim-ref-<uuid>` y endpoints administrativos. `reintegrarOrden`,
+  `tests/dominio/tarifas/reintegros.test.js`, `tests/integracion/tarifas-reintegros.test.js`,
+  `tests/seguridad/tarifas-reintegros.test.js` y
+  `tests/integracion/tarifas-reintegros-pg.test.js`.
+- **RF-7.7 (parcial):** historial de órdenes y operaciones para pasajero y personal; incluye
+  `GET /admin/tarifas/ordenes` y las operaciones `reintegro`. **Sin liquidaciones.**
 - **VC-4 / ADR 9:** estimación por pasajero y reparto exacto en la tarifa final.
 - **RNF-08:** una sola versión activa protegida por índice único; reparto sin pérdida de
   centavos.
-- **RF-7.2 a RF-7.8:** pendientes de los cortes de pagos, historial financiero y liquidaciones.
+- **RF-7.8:** pendiente del corte 5. `comision_centavos` y `neto_centavos` se calculan al
+  capturar, pero no existe liquidación al conductor.
 
 ## Referencias
 
@@ -327,5 +430,9 @@ de que el pagador tenga método: la orden queda pendiente con su motivo.
 - ADR 8: ciclo de vida del viaje y política de cargo.
 - ADR 9: viajes compartidos, capacidad y reparto.
 - `src/dominio/tarifas/`, `src/infra/db/migraciones/018_tarifas_parametros_cotizaciones.sql`,
-  `tests/dominio/tarifas/`, `tests/integracion/tarifas-pg.test.js` y
+  `src/infra/db/migraciones/020_tarifas_ordenes_operaciones.sql`,
+  `src/infra/db/migraciones/021_tarifas_cancelacion_reintegros.sql`,
+  `tests/dominio/tarifas/`, `tests/integracion/tarifas-pg.test.js`,
+  `tests/integracion/tarifas-reintegros.test.js`,
+  `tests/integracion/tarifas-admin-ordenes.test.js` y
   `tests/integracion/m6-tarifas.test.js`.
