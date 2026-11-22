@@ -31,8 +31,7 @@ function crearSolicitud(estado: SolicitudDespacho['estado']): SolicitudDespacho 
     estimacion: { distanciaMetros: 2100, duracionSegundos: 420 },
     buscaHasta: '2026-01-01T10:05:00.000Z',
     asignadaEn: estado === 'asignada' ? '2026-01-01T10:01:00.000Z' : null,
-    cerradaEn:
-      estado === 'cancelada' || estado === 'sin_conductores' ? '2026-01-01T10:02:00.000Z' : null,
+    cerradaEn: estado === 'buscando' || estado === 'asignada' ? null : '2026-01-01T10:02:00.000Z',
     motivoCierre: estado === 'cancelada' ? 'Cambié de planes' : null,
     creadoEn: '2026-01-01T10:00:00.000Z',
     actualizadoEn: '2026-01-01T10:00:00.000Z'
@@ -127,6 +126,32 @@ describe('espera de asignación', () => {
     });
 
     expect(await screen.findByText('No encontramos conductores disponibles.')).toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: 'Pedir otro viaje' }));
+    expect(reiniciar).toHaveBeenCalled();
+  });
+
+  it('muestra el viaje finalizado y permite reiniciar', async () => {
+    // `completada` la fija M6 al cerrar el viaje. Estaba fuera de las etiquetas y de la
+    // condición de estado terminal, así que el pasajero terminaba su viaje y se quedaba sin
+    // el botón para pedir otro.
+    const reiniciar = vi.fn();
+    servidor.use(
+      http.get(`*/api/despacho/solicitudes/${SOLICITUD_ID}`, () =>
+        HttpResponse.json({ solicitud: crearSolicitud('completada') })
+      )
+    );
+
+    const usuario = userEvent.setup();
+    render(EsperaAsignacionHarness, {
+      props: {
+        cliente: crearCliente(),
+        solicitudId: SOLICITUD_ID,
+        onReiniciar: reiniciar
+      }
+    });
+
+    expect(await screen.findByText('El viaje terminó.')).toBeInTheDocument();
+    expect(screen.getByText('Viaje finalizado')).toBeInTheDocument();
     await usuario.click(screen.getByRole('button', { name: 'Pedir otro viaje' }));
     expect(reiniciar).toHaveBeenCalled();
   });

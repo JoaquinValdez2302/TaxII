@@ -55,14 +55,16 @@
     buscando: 'Buscando conductor',
     asignada: 'Conductor asignado',
     cancelada: 'Cancelada',
-    sin_conductores: 'Sin conductores'
+    sin_conductores: 'Sin conductores',
+    completada: 'Viaje finalizado'
   };
 
   const CLASES_ESTADO: Record<EstadoSolicitud, string> = {
     buscando: 'border-sky-200 bg-sky-50 text-sky-800',
     asignada: 'border-emerald-200 bg-emerald-50 text-emerald-800',
     cancelada: 'border-muted bg-muted text-muted-foreground',
-    sin_conductores: 'border-amber-200 bg-amber-50 text-amber-900'
+    sin_conductores: 'border-amber-200 bg-amber-50 text-amber-900',
+    completada: 'border-indigo-200 bg-indigo-50 text-indigo-800'
   };
 
   const erroresServidor = $derived(cancelar.isError ? erroresCampoDe(cancelar.error) : {});
@@ -116,8 +118,13 @@
     );
   }
 
+  // Terminal es el complemento de los estados activos (`buscando` y `asignada`), igual que
+  // `ESTADOS_SOLICITUD_ACTIVOS` en el dominio. Enumerar los terminales uno por uno dejó afuera
+  // a `completada` cuando M6 empezó a cerrar las solicitudes al terminar el viaje, y el
+  // pasajero se quedaba sin el botón para pedir otro. Con el complemento, un estado terminal
+  // nuevo queda cubierto solo.
   function estadoTerminal(solicitud: SolicitudDespacho): boolean {
-    return solicitud.estado === 'cancelada' || solicitud.estado === 'sin_conductores';
+    return solicitud.estado !== 'buscando' && solicitud.estado !== 'asignada';
   }
 </script>
 
@@ -331,6 +338,11 @@
           {:else}
             <p class="text-muted-foreground">Ya no se está buscando un conductor.</p>
           {/if}
+        </div>
+      {:else if solicitud.estado === 'completada'}
+        <div class="space-y-3 rounded-lg border bg-muted/30 p-4 text-sm">
+          <p class="font-medium">El viaje terminó.</p>
+          <p class="text-muted-foreground">Podés ver el detalle en tu historial de viajes.</p>
         </div>
       {/if}
 
