@@ -359,7 +359,7 @@ Al confirmar se revocan todas las sesiones del usuario.
 | `POST /admin/usuarios` | — | ❌ | ❌ | ❌ | ✅ |
 | Revocar sesiones ajenas | — | ❌ | ❌ | ❌ | ✅ |
 
-El rol `operador` no tiene permisos adicionales en M1; en M2 puede consultar perfiles de clientes.
+El rol `operador` no tiene permisos adicionales en M1. Desde M2 consulta perfiles de clientes, y en M4 a M7 suma monitoreo, cancelación con motivo, reintegros y liquidaciones: el detalle está en la sección «Qué puede hacer el operador» del README.
 
 ## Módulo M2: Clientes
 
@@ -1530,8 +1530,8 @@ incluida la asignación única, el rechazo de un código incorrecto y el flujo S
 
 ```bash
 npm run demo
-npm run demo -- --carrera 10          # diez conductores compiten por la misma solicitud
-npm run demo -- --url http://127.0.0.1:3000
+node scripts/demo.mjs --carrera 10    # diez conductores compiten por la misma solicitud
+node scripts/demo.mjs --url http://127.0.0.1:3000
 ```
 
 Necesita los usuarios de la semilla (`npm run seed`); si falta el administrador, el script lo

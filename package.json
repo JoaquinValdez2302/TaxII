@@ -17,6 +17,7 @@
     "seed": "node src/seed.js",
     "crear-usuario": "node src/crear-usuario.js",
     "demo": "node scripts/demo.mjs",
+    "carga": "node scripts/carga.mjs",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "test:watch": "node --test --watch \"tests/**/*.test.js\"",
     "lint": "eslint ."

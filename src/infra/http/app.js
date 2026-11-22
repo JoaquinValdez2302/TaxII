@@ -75,6 +75,7 @@ export function crearApp({
   app.use(
     crearRutasSalud({
       verificarListo,
+      autenticar,
     }),
   );
 

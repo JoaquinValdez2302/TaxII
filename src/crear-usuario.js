@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import { exigirBanderasCompletas } from './infra/cli/argumentos.js';
 import { cargarEntorno } from './config/entorno.js';
 import { altaDeCuenta } from './dominio/identidad/casos-uso/comun.js';
 import { ROLES_VALIDOS } from './dominio/identidad/Usuario.js';
@@ -25,7 +26,7 @@ import { crearHasherBcrypt } from './infra/seguridad/hasherBcrypt.js';
  */
 
 const USO = `Uso:
-  npm run crear-usuario -- --email <email> --nombre "<nombre>" --rol <rol>
+  node src/crear-usuario.js --email <email> --nombre "<nombre>" --rol <rol>
 
 Roles: ${ROLES_VALIDOS.join(', ')}
 
@@ -84,20 +85,31 @@ try {
   process.exit(1);
 }
 
+const OPCIONES = {
+  email: { type: 'string' },
+  nombre: { type: 'string' },
+  rol: { type: 'string' },
+  ayuda: { type: 'boolean', short: 'h' },
+};
+
 let opciones;
+let posicionales;
 try {
-  ({ values: opciones } = parseArgs({
-    options: {
-      email: { type: 'string' },
-      nombre: { type: 'string' },
-      rol: { type: 'string' },
-      ayuda: { type: 'boolean', short: 'h' },
-    },
+  ({ values: opciones, positionals: posicionales } = parseArgs({
+    options: OPCIONES,
+    allowPositionals: true,
   }));
 } catch (error) {
   console.error(`${error.message}\n\n${USO}`);
   process.exit(1);
 }
+
+exigirBanderasCompletas({
+  opciones: Object.keys(OPCIONES),
+  posicionales,
+  invocacionDirecta:
+    'node src/crear-usuario.js --email admin2@taxii.test --nombre "Admin Dos" --rol administrador',
+});
 
 if (opciones.ayuda) {
   console.info(USO);

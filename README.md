@@ -213,6 +213,7 @@ La documentación del cliente, sus decisiones de F0 y la estructura están en
 | `npm run seed` | Recarga los datos de prueba sin reinstalar dependencias. |
 | `npm run crear-usuario` | Crea una cuenta con cualquier rol desde la terminal. Resuelve el arranque en frío. |
 | `npm run demo` | Recorre el flujo completo contra un servidor en ejecución y narra cada paso. |
+| `npm run carga` | Mide latencias p50/p95/p99 con 500 choferes reportando posición. |
 | `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |
 | `npm run test:watch` | Ejecuta los tests en modo vigilancia. |
 | `npm run lint` | Ejecuta el linter. |
@@ -337,7 +338,7 @@ Con el servidor levantado y la semilla cargada:
 
 ```bash
 npm run demo
-npm run demo -- --carrera 10
+node scripts/demo.mjs --carrera 10
 ```
 
 El script crea sus propios usuarios, recorre todo el flujo narrando cada paso, muestra la
@@ -348,6 +349,64 @@ Funciona igual en los dos modos de ejecución. En memoria los usuarios de la sem
 el propio arranque; contra PostgreSQL los carga `npm run seed`. La demo abre una sesión por
 participante, así que `RATE_LIMIT_LOGIN_MAX` tiene que ser mayor que la cantidad de
 conductores más dos; si no lo es, el script lo dice y explica qué corregir.
+
+### Medir la tarea pesada
+
+La tarea pesada del sistema es una ráfaga de viajes: 500 choferes reportando su posición
+mientras 500 pasajeros piden un viaje **todos en el mismo instante**, y el despacho busca
+candidatos para las 500 solicitudes a la vez. `scripts/carga.mjs` la reproduce y mide qué pasa.
+
+> `npm run` pierde el separador `--` en PowerShell, así que los comandos con banderas van
+> directo con `node`. Sin banderas, `npm run` anda igual.
+
+```bash
+node scripts/carga.mjs --propio --choferes 500 --pasajeros 500
+```
+
+Las 500 solicitudes salen en paralelo, sin espaciado entre ellas y sin reintentos. Eso es
+deliberado: cualquier espera que el script meta entre viajes le regala al sistema un respiro
+que en la aplicación real no existe, y entonces lo medido sería el espaciado del script en
+lugar de cómo el sistema aguanta la sobrecarga con sus propios mecanismos.
+
+Cada pasajero pide desde su propio punto, dispersos alrededor del origen igual que los
+choferes. Si todos pidieran desde el mismo lugar, las 500 solicitudes ofertarían a los mismos
+pocos choferes más cercanos y lo medido sería esa contención, inventada por el script; además
+la búsqueda espacial, que es la tarea pesada, no se pondría a prueba.
+
+Informa los percentiles p50/p95/p99 y el máximo de `POST /despacho/solicitudes`, cuántas de
+las 500 terminan asignadas y cuánto tarda la ráfaga entera en resolverse, la latencia de
+`/health` durante la ráfaga, y el lag del event loop y la memoria leídos de `GET /metricas`.
+El total se reconcilia: si alguna solicitud no aparece en ninguna fila, el informe lo avisa.
+
+Los dos sondeos —el del chofer por sus ofertas y el del pasajero por su solicitud— son del
+instrumento, no del sistema: un cliente real recibiría la oferta por push. Le suman un piso al
+tiempo hasta la asignación, así que el informe los declara y los cuenta aparte.
+
+Con `--propio` el script levanta la aplicación en su propio proceso, en memoria, con
+`BCRYPT_COSTO=4` y arrancando las tareas periódicas de despacho: una sola terminal y nada que
+instalar. El costo bajo de bcrypt es a propósito, porque la preparación crea 1000 cuentas
+reales por HTTP y con el costo de producción lo que se mediría es bcrypt y no el sistema.
+
+Para números absolutos hay que medir un servidor aparte, porque con `--propio` el generador
+corre unos 1500 actores concurrentes en el mismo event loop que el servidor y se cobra parte
+de la latencia:
+
+```bash
+# Terminal 1
+BCRYPT_COSTO=4 RATE_LIMIT_LOGIN_MAX=100000 npm run dev:memoria
+# Terminal 2
+node scripts/carga.mjs --url http://localhost:3000 --choferes 500 --pasajeros 500
+```
+
+Tres parámetros del despacho gobiernan el resultado y conviene nombrarlos al informarlo:
+`DESPACHO_OFERTAS_SIMULTANEAS` (cuántos choferes reciben oferta por solicitud),
+`DESPACHO_OFERTA_TTL_MS` (cuánto vive una oferta) y `DESPACHO_VENCIMIENTOS_INTERVALO_MS`
+(cada cuánto corre el job que vence ofertas y reoferta). Con los valores por omisión la
+latencia sale bimodal: la mayoría se asigna en cientos de milisegundos, y la cola espera a que
+venzan las ofertas de los choferes que otra solicitud se llevó.
+
+`node scripts/carga.mjs --ayuda` lista el resto de las opciones. Las mediciones y la hipótesis
+previa van en [`docs/mediciones.md`](docs/mediciones.md).
 
 El guion completo, las pruebas manuales y la evidencia en base están en
 [`docs/demostracion.md`](docs/demostracion.md).
@@ -364,7 +423,7 @@ Los siguientes usuarios son datos de desarrollo y no son credenciales reales:
 | Rol | Usuario | Contraseña | Alcance principal |
 |---|---|---|---|
 | Administrador | `admin@taxii.test` | `Admin123!` | Configura tarifas, zonas, parámetros y habilita choferes. |
-| Operador | `operator@taxii.test` | `Operator123!` | Consulta viajes en curso y cancela con motivo. |
+| Operador | `operator@taxii.test` | `Operator123!` | Mesa de ayuda y back office: monitorea, cancela con motivo, reintegra y liquida. |
 | Pasajero 1 | `passenger1@taxii.test` | `Passenger123!` | Solicita, cancela, sigue y consulta sus viajes. |
 | Pasajero 2 | `passenger2@taxii.test` | `Passenger456!` | Prueba viajes compartidos con otro pasajero. |
 | Chofer 1 | `driver1@taxii.test` | `Driver123!` | Se habilita, se conecta, recibe ofertas y conduce viajes. |
@@ -372,6 +431,45 @@ Los siguientes usuarios son datos de desarrollo y no son credenciales reales:
 
 El campo `role` nunca reemplaza la verificación de pertenencia: cambiar un identificador en la
 URL o en el cuerpo de una petición no permite consultar ni modificar el recurso de otra persona.
+
+### Qué puede hacer el operador
+
+El enunciado lo define como soporte. En la implementación es el rol de mesa de ayuda y back
+office, y alcanza bastante más que ver viajes:
+
+**Monitoreo, sin modificar nada**
+
+| Ruta | Para qué |
+|---|---|
+| `GET /operador/viajes` | Panel de viajes, con filtros por estado, chofer y cliente. |
+| `GET /operador/solicitudes` | Panel de solicitudes en despacho. |
+| `GET /ubicacion/conductores/:usuarioId`, `GET /ubicacion/cercanos` | Dónde está cualquier chofer. |
+| `GET /conductores/:usuarioId` y sus vehículos, documentos y revisiones | Legajo del chofer. |
+| `GET /clientes/:usuarioId`, `GET /clientes/:usuarioId/estado-cuenta` | Ficha del pasajero. |
+| `GET /despacho/clientes/:usuarioId/solicitudes` | Historial de pedidos de un cliente. |
+
+**Intervención sobre viajes y despacho**
+
+| Ruta | Para qué |
+|---|---|
+| `POST /viajes/:viajeId/cancelacion-operador` | Cancelar con motivo, **incluso en curso**, que es lo que el pasajero no puede. |
+| `POST /despacho/solicitudes/:solicitudId/ofertas` | Forzar una nueva ronda de ofertas. |
+| `POST /despacho/solicitudes/desde-reserva` | Activar una solicitud reservada. |
+
+**Cobros y liquidaciones (M7)**
+
+| Ruta | Para qué |
+|---|---|
+| `GET /admin/tarifas/ordenes` | Historial completo de cobros. |
+| `POST /admin/tarifas/ordenes/:ordenId/reintegros` | Devolver dinero, total o parcial. |
+| `GET` y `POST /admin/tarifas/liquidaciones` | Liquidar períodos de un chofer. |
+| `POST /admin/tarifas/liquidaciones/:liquidacionId/pago` | Pagar la liquidación (simulado). |
+
+**Lo que no puede**, y es lo que lo separa del administrador: no lista ni crea cuentas
+(`/admin/usuarios`), no bloquea usuarios (`PATCH /auth/usuarios/:id/estado`), no habilita
+choferes ni vehículos (`PATCH /conductores/:usuarioId/habilitacion`) y no ve ni cambia los
+parámetros de tarifa (`GET` y `PUT /admin/tarifas/parametros`). Puede devolver dinero, pero no
+puede cambiar cuánto cobra el sistema.
 
 ### Crear cuentas
 
@@ -401,7 +499,7 @@ Authorization: Bearer <token-de-administrador>
 endpoint exige uno previo. Para ese arranque en frío está el comando:
 
 ```bash
-npm run crear-usuario -- --email admin2@taxii.test --nombre "Administrador Dos" --rol administrador
+node src/crear-usuario.js --email admin2@taxii.test --nombre "Administrador Dos" --rol administrador
 ```
 
 La contraseña se pide por teclado, sin eco, y se confirma. No se toma por argumento a

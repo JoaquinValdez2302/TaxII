@@ -149,7 +149,7 @@ Qué mirar durante la salida:
 Si configuraste `DESPACHO_OFERTAS_SIMULTANEAS=10` y reiniciaste la API:
 
 ```bash
-npm run demo -- --carrera 10
+node scripts/demo.mjs --carrera 10
 ```
 
 La demo crea diez conductores y muestra que exactamente uno gana. Sin cambiar

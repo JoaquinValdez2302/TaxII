@@ -9,7 +9,8 @@
  * viaje y muestra los eventos a medida que llegan.
  *
  * Uso:
- *   npm run demo
+ *   npm run demo                      (sin banderas)
+ *   node scripts/demo.mjs --carrera 10
  *   node scripts/demo.mjs --url http://127.0.0.1:3000
  *   node scripts/demo.mjs --carrera 10    # 10 conductores compiten por la misma solicitud
  *
@@ -19,6 +20,8 @@
  * Requiere `RATE_LIMIT_LOGIN_MAX` holgado en `.env`: la demo abre una sesión por
  * participante y el valor de ejemplo (5) alcanza sólo para el recorrido mínimo.
  */
+
+import { exigirBanderasCompletas } from '../src/infra/cli/argumentos.js';
 
 const ORIGEN = { latitud: -34.6037, longitud: -58.3816, direccion: 'Av. de Mayo 1370, CABA' };
 const DESTINO = { latitud: -34.5889, longitud: -58.3930, direccion: 'Av. Córdoba 1200, CABA' };
@@ -30,6 +33,13 @@ function argumento(nombre, porDefecto) {
   const indice = argumentos.indexOf(`--${nombre}`);
   return indice === -1 ? porDefecto : argumentos[indice + 1];
 }
+
+// Este parseo cae en silencio al valor por defecto si la bandera no está, así que sin este
+// aviso `npm run demo -- --carrera 10` en PowerShell correría con un conductor sin decirlo.
+exigirBanderasCompletas({
+  opciones: ['url', 'admin-email', 'admin-pass', 'carrera'],
+  invocacionDirecta: 'node scripts/demo.mjs --carrera 10',
+});
 
 const BASE = (argumento('url', process.env.DEMO_URL ?? 'http://127.0.0.1:3000')).replace(/\/$/, '');
 // Valores por defecto tomados de `src/infra/db/semilla.js`.
