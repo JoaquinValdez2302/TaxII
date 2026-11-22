@@ -48,12 +48,35 @@ export function crearCasosViajes({
   servicioConductores,
   servicioTarifas,
   servicioMapas,
+  servicioUbicacion,
   busEventos,
   reloj,
   configuracion,
   logger = { warn: () => {} },
 }) {
   const ahora = () => reloj.ahora();
+
+  /**
+   * Posición del conductor para el snapshot del SSE. Sólo mientras el viaje esté activo: de
+   * un viaje cerrado no se informa dónde está el conductor, porque ya no es asunto de ese
+   * pasajero. Un fallo del puerto devuelve `null` y no voltea la suscripción: el estado del
+   * viaje es lo que no puede faltar, la posición es un extra.
+   */
+  async function posicionDelConductor(viaje) {
+    if (!servicioUbicacion || !ESTADOS_VIAJE_ACTIVOS.includes(viaje.estado)) {
+      return null;
+    }
+    try {
+      return await servicioUbicacion.obtenerPosicionDeConductor({
+        conductorUsuarioId: viaje.conductorUsuarioId,
+      });
+    } catch (error) {
+      logger.warn('no se pudo leer la posición del conductor para el snapshot', {
+        viajeId: viaje.id, error: error.message,
+      });
+      return null;
+    }
+  }
 
   function esPersonal(actor) {
     return [ROLES.OPERADOR, ROLES.ADMINISTRADOR].includes(actor.rol);
@@ -764,6 +787,10 @@ export function crearCasosViajes({
 
       return {
         viaje: viaje.aPublico(),
+        // La posición va en el snapshot y nunca en el replay. Es acá donde un cliente que
+        // reconecta recupera dónde está el conductor, en lugar de recibir un historial de
+        // posiciones viejas que ya no dicen nada (ADR 8, decisión 5).
+        posicionConductor: await posicionDelConductor(viaje),
         perdidos: perdidos.map((transicion) => transicion.aEvento()),
         cancelar: busEventos.suscribir(viajeId, escucha),
       };

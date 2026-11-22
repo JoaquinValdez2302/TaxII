@@ -29,8 +29,42 @@ function aVistaDeViaje(viaje) {
   };
 }
 
-export function crearServicioViajes({ repositorio }) {
+export function crearServicioViajes({ repositorio, busEventos, logger }) {
   return {
+    /**
+     * Seguimiento en vivo. M4 avisa que un conductor reportó posición y acá se decide si eso
+     * le interesa a alguien: sin viaje activo no hay a quién avisarle y la llamada no hace
+     * nada. Los suscriptores del viaje ya pasaron por `exigirAcceso` al suscribirse, así que
+     * publicar en el bus de ese viaje no puede filtrarle la posición a un tercero.
+     *
+     * El evento se publica SIN `id`, y eso es la decisión central. Los eventos del SSE llevan
+     * como `id` el número de secuencia del historial de transiciones, que es lo que alimenta
+     * `Last-Event-ID`. Una posición no es una transición: no se persiste, no consume secuencia
+     * y no debe reproducirse al reconectar, porque una posición vieja no sirve para nada. El
+     * cliente que vuelve recibe la posición actual en el `snapshot`. Ver ADR 8, decisión 5.
+     */
+    async publicarPosicionDeConductor({ conductorUsuarioId, posicion }) {
+      if (!busEventos) {
+        return { publicado: false };
+      }
+      try {
+        const viaje = await repositorio.buscarActivoDeConductor(conductorUsuarioId);
+        if (!viaje) {
+          return { publicado: false };
+        }
+        busEventos.publicar(viaje.id, {
+          tipo: 'conductor_posicion',
+          datos: { viajeId: viaje.id, conductorUsuarioId, posicion },
+        });
+        return { publicado: true, viajeId: viaje.id };
+      } catch (error) {
+        logger?.warn('no se pudo publicar la posición del conductor', {
+          conductorUsuarioId, error: error.message,
+        });
+        return { publicado: false };
+      }
+    },
+
     async listarHistorialCliente({ usuarioId, limite = 20, cursor }) {
       const inicio = Number.parseInt(cursor ?? '0', 10);
       const desplazamiento = Number.isInteger(inicio) && inicio >= 0 ? inicio : 0;
@@ -105,5 +139,12 @@ export function crearServicioViajesDiferido(destinoInicial) {
     listarHistorialConductor: (datos) => destino.listarHistorialConductor(datos),
     obtenerViajeParaCalificar: (datos) => destino.obtenerViajeParaCalificar(datos),
     obtenerParticipantesViaje: (datos) => destino.obtenerParticipantesViaje(datos),
+    // Opcional a propósito: los tests de M2 y M3 inyectan su propio `servicioViajes`, que no
+    // tiene por qué conocer el seguimiento en vivo. Sin destino, no se publica y listo.
+    publicarPosicionDeConductor: (datos) => (
+      destino.publicarPosicionDeConductor
+        ? destino.publicarPosicionDeConductor(datos)
+        : { publicado: false }
+    ),
   };
 }

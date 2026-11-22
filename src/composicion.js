@@ -374,6 +374,10 @@ export async function crearAplicacion({
     repositorio: repositorios.ubicacion,
     servicioConductores: casosConductores,
     servicioMapas,
+    // Seguimiento en vivo: M4 avisa cada posición por el mismo puerto diferido que ya rompe
+    // el ciclo con M6. Acá todavía apunta al adaptador «no disponible», que no publica nada;
+    // el destino real se establece abajo, cuando M6 ya existe.
+    servicioViajes,
     reloj: relojSistema,
     configuracion: configuracionUbicacion,
   }));
@@ -423,6 +427,8 @@ export async function crearAplicacion({
     servicioConductores: casosConductores,
     servicioTarifas,
     servicioMapas,
+    // M6 → M4 no necesita diferirse: `casosUbicacion` ya está construido en este punto.
+    servicioUbicacion: casosUbicacion,
     busEventos: busEventosViajes,
     reloj: relojSistema,
     configuracion: Object.freeze({
@@ -443,7 +449,11 @@ export async function crearAplicacion({
   // responder 503 y pasan a leer los viajes reales de M6.
   if (!servicioViajesExterno) {
     servicioViajesDiferido.establecerDestino(
-      crearServicioViajes({ repositorio: repositorios.viajes }),
+      crearServicioViajes({
+        repositorio: repositorios.viajes,
+        busEventos: busEventosViajes,
+        logger,
+      }),
     );
   }
 

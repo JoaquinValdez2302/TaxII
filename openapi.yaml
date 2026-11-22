@@ -2382,11 +2382,27 @@ components:
       content: {application/json: {schema: {$ref: '#/components/schemas/ListaTransicionesViaje'}}}
     EventosViaje200:
       description: >-
-        Flujo Server-Sent Events del viaje. El primer evento es `snapshot` con el estado
-        actual; después llegan las transiciones. El `id` de cada evento es su número de
-        secuencia, que el cliente devuelve en `Last-Event-ID` al reconectar para recibir lo
-        que se perdió. Exige `Authorization: Bearer`, así que `EventSource` del navegador no
-        sirve tal cual: hay que usar `fetch` con streaming.
+        Flujo Server-Sent Events del viaje. El primer evento es `snapshot`, con el estado
+        actual del viaje y, en `posicionConductor`, la posición vigente del conductor
+        (`null` si no reportó ninguna o si el viaje ya está cerrado). Después llegan las
+        transiciones y, mientras el viaje esté activo, los eventos `conductor_posicion`.
+
+
+        Hay dos clases de evento y se comportan distinto al reconectar. Las **transiciones**
+        llevan como `id` su número de secuencia, que el cliente devuelve en `Last-Event-ID`
+        para recibir desde el historial lo que se perdió. Los eventos **`conductor_posicion`
+        no llevan `id`**: no son transiciones, no se persisten, no consumen secuencia y no se
+        reproducen, porque una posición vieja no sirve para nada. El cliente que reconecta
+        recupera la posición actual en el `snapshot`, que es el único punto donde se informa.
+
+
+        La posición sólo llega a quien puede ver el viaje (pasajero, acompañantes, conductor
+        y personal), y sólo mientras el viaje esté activo. No existe ninguna operación que le
+        permita a un pasajero consultar la posición de un conductor arbitrario.
+
+
+        Exige `Authorization: Bearer`, así que `EventSource` del navegador no sirve tal cual:
+        hay que usar `fetch` con streaming.
       headers:
         Content-Type:
           schema: {type: string, example: 'text/event-stream; charset=utf-8'}
@@ -2395,11 +2411,14 @@ components:
           schema: {type: string}
           example: |
             event: snapshot
-            data: {"id":"7b...","estado":"asignado"}
+            data: {"id":"7b...","estado":"asignado","posicionConductor":{"latitud":-34.6037,"longitud":-58.3816}}
 
             id: 2
             event: conductor_arribo
             data: {"viajeId":"7b...","secuencia":2,"estadoAnterior":"asignado","estadoNuevo":"arribado"}
+
+            event: conductor_posicion
+            data: {"viajeId":"7b...","conductorUsuarioId":"3f...","posicion":{"latitud":-34.6021,"longitud":-58.3799,"rumbo":45}}
     CotizacionTarifa201:
       description: Cotización calculada y persistida con vencimiento
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCotizacionTarifa'}}}
@@ -4318,7 +4337,10 @@ paths:
           in: header
           required: false
           schema: {type: integer, minimum: 0}
-          description: Última secuencia recibida; el servidor reenvía lo posterior desde el historial.
+          description: >-
+            Última secuencia de transición recibida; el servidor reenvía desde el historial lo
+            posterior. No se aplica a `conductor_posicion`, que no lleva `id` ni se reproduce:
+            la posición al reconectar viene en el `snapshot`.
       responses:
         '200': {$ref: '#/components/responses/EventosViaje200'}
         '401': {$ref: '#/components/responses/Error401'}
