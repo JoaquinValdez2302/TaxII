@@ -92,7 +92,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22.15.0
+          node-version: 22.23.5
           cache: npm
 
       - run: npm ci
@@ -105,6 +105,7 @@ jobs:
           CI: "true"
           OTEL_HABILITADO: "false"
           OTEL_SDK_DISABLED: "true"
+          DEBUG: "pw:webserver"
 
   e2e-contenedores:
     runs-on: ubuntu-latest

@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, type ProxyOptions } from 'vite';
 
-const API_OBJETIVO = process.env.TAXII_API_URL ?? 'http://localhost:3000';
+const API_OBJETIVO = process.env.TAXII_API_URL ?? 'http://127.0.0.1:3000';
 
 const PROXY_API: Record<string, ProxyOptions> = {
   '/api': {
@@ -28,11 +28,13 @@ const PROXY_API: Record<string, ProxyOptions> = {
 export default defineConfig({
   plugins: [tailwindcss(), sveltekit()],
   server: {
+    host: '127.0.0.1',
     port: 5173,
     strictPort: true,
     proxy: PROXY_API
   },
   preview: {
+    host: '127.0.0.1',
     port: 4173,
     strictPort: true,
     proxy: PROXY_API
