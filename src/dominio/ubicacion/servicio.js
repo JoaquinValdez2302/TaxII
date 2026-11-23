@@ -14,6 +14,7 @@ export function crearCasosUbicacion({
   repositorio,
   servicioConductores,
   servicioMapas,
+  servicioViajes,
   reloj,
   configuracion,
 }) {
@@ -79,7 +80,35 @@ export function crearCasosUbicacion({
       if (!guardada) {
         throw new ErrorDeConflicto('POSICION_ANTIGUA', 'La posición reportada es más antigua que la vigente.');
       }
+
+      // Seguimiento en vivo (ADR 8, decisión 5). M4 no sabe qué es un viaje: avisa por el
+      // puerto y es M6, del otro lado, quien decide si este conductor tiene un viaje activo
+      // y a quién le importa su posición.
+      //
+      // El fallo no puede voltear el reporte: la posición ya está guardada y es el dato que
+      // alimenta al despacho. El seguimiento es un añadido sobre un hecho consumado, así que
+      // se traga el error acá. El adaptador del puerto lo registra, que es donde hay logger.
+      try {
+        await servicioViajes?.publicarPosicionDeConductor?.({
+          conductorUsuarioId: actor.id,
+          posicion: guardada.aPublico(),
+        });
+      } catch {
+        // Deliberado: ver arriba.
+      }
+
       return { posicion: guardada.aPublico() };
+    },
+
+    /**
+     * Puerto interno para M6: el «puerto futuro» que `puertos.js` ya anticipaba. No recibe
+     * `actor` a propósito, igual que `buscarCercanos`: lo llama otro módulo del sistema y no
+     * un usuario, y quien autoriza es M6 sobre el viaje. No se expone en ninguna ruta, y por
+     * eso no reemplaza a `obtenerPosicionVigente`, que sí verifica al actor.
+     */
+    async obtenerPosicionDeConductor({ conductorUsuarioId }) {
+      const posicion = await repositorio.obtenerVigente(conductorUsuarioId);
+      return posicion ? posicion.aPublico() : null;
     },
 
     async obtenerPosicionVigente({ actor, usuarioId }) {

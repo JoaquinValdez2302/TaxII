@@ -23,5 +23,14 @@ export function crearServicioViajesNoDisponible() {
     async obtenerParticipantesViaje() {
       noDisponible();
     },
+
+    /**
+     * No lanza 503 a propósito. El seguimiento en vivo es un añadido sobre el reporte de
+     * posición, que es el dato operativo que alimenta al despacho: si M6 no está cableado no
+     * hay a quién avisarle, y eso no convierte el reporte en un error.
+     */
+    async publicarPosicionDeConductor() {
+      return { publicado: false };
+    },
   };
 }

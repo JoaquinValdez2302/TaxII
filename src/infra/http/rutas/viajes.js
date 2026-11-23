@@ -124,9 +124,14 @@ export function crearRutasViajes({ casos, autenticar, ejecutarIdempotente }) {
     });
 
   /**
-   * SSE (ADR 8, decisión 5). Secuencia: snapshot del estado actual, luego lo que el cliente
-   * se perdió según `Last-Event-ID`, y después el flujo vivo. La recuperación se lee del
-   * historial en la base, así que no se pierden eventos ante un reinicio del proceso.
+   * SSE (ADR 8, decisión 5). Secuencia: snapshot del estado actual —incluida la posición
+   * vigente del conductor—, luego las transiciones que el cliente se perdió según
+   * `Last-Event-ID`, y después el flujo vivo. La recuperación se lee del historial en la
+   * base, así que no se pierden transiciones ante un reinicio del proceso.
+   *
+   * Los eventos `conductor_posicion` llegan sin `id`: no son transiciones, no se persisten y
+   * no se reproducen. Una posición vieja no sirve, y el cliente que reconecta recibe la
+   * actual en el snapshot.
    *
    * Exige el mismo `Authorization: Bearer` que el resto de la API. `EventSource` del
    * navegador no puede enviar encabezados, así que el cliente de TP3 usará `fetch` con
@@ -182,7 +187,13 @@ export function crearRutasViajes({ casos, autenticar, ejecutarIdempotente }) {
         registrarSseEvento(tipo);
       }
 
-      enviar('snapshot', suscripcion.viaje);
+      // El snapshot lleva la posición actual del conductor junto al estado: es el único
+      // punto donde la posición se recupera, porque los eventos `conductor_posicion` no se
+      // reproducen al reconectar (ADR 8, decisión 5).
+      enviar('snapshot', {
+        ...suscripcion.viaje,
+        posicionConductor: suscripcion.posicionConductor ?? null,
+      });
       for (const evento of suscripcion.perdidos) {
         enviar(evento.tipo, evento.datos, evento.id);
       }
