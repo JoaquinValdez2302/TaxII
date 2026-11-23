@@ -80,9 +80,9 @@ test('pasajero y conductor completan un viaje desde la interfaz', async ({ brows
       .getByLabel('Comentario (opcional)')
       .fill('Viaje de prueba completado desde la interfaz.');
     await formularioCalificacion.getByRole('button', { name: 'Enviar calificación' }).click();
-    await expect(
-      paginaPasajero.getByText('Calificación enviada correctamente.')
-    ).toBeVisible({ timeout: 30_000 });
+    await expect(paginaPasajero.getByText('Calificación enviada correctamente.')).toBeVisible({
+      timeout: 30_000
+    });
   } finally {
     await contextoPasajero.close();
     await contextoConductor.close();
