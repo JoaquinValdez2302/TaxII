@@ -71,6 +71,12 @@ export async function prepararPasajero(): Promise<UsuarioPreparado> {
     body: { email, nombre: 'Pasajero E2E', contrasena: PASSWORD, rol: 'pasajero' }
   });
   const sesion = await loginApi(email, PASSWORD);
+  await llamarApi('/clientes/me', {
+    method: 'PUT',
+    token: sesion.token,
+    body: {},
+    clave: `e2e-cliente-${sello}`
+  });
   return { email, ...sesion };
 }
 

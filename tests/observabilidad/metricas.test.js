@@ -8,10 +8,18 @@ import {
   PeriodicExportingMetricReader,
 } from '@opentelemetry/sdk-metrics';
 import {
+  registrarBusqueda,
+  registrarBusquedaCercanos,
   registrarCancelacion,
   registrarCargoCancelacion,
+  registrarIdempotencia,
   registrarJob,
+  registrarLagUbicacion,
+  registrarLogin,
   registrarOferta,
+  registrarRateLimit,
+  registrarSseConexion,
+  registrarSseEvento,
   registrarTiempoAsignacion,
   registrarTransicion,
 } from '../../src/infra/observabilidad/metricas.js';
@@ -27,10 +35,18 @@ test('las métricas de negocio se registran con baja cardinalidad', async () => 
 
   try {
     registrarOferta('emitida', 2);
+    registrarBusqueda('creada', 1);
     registrarTiempoAsignacion(12.5);
     registrarTransicion({ operacion: 'iniciarViaje', hacia: 'en_curso' });
     registrarCancelacion({ origen: 'cliente', conCargo: true, tarifasSimuladas: true });
     registrarCargoCancelacion({ importe: 500, moneda: 'ARS', simulado: true });
+    registrarLagUbicacion(1.5);
+    registrarBusquedaCercanos('encontrados');
+    registrarIdempotencia('ejecutada');
+    registrarLogin('exitoso');
+    registrarRateLimit('/auth/login');
+    registrarSseConexion(1);
+    registrarSseEvento('estado');
     registrarJob({ nombre: 'despacho.vencimientos', duracionSegundos: 0.2, resultado: 'ok' });
 
     await provider.forceFlush();
@@ -42,10 +58,18 @@ test('las métricas de negocio se registran con baja cardinalidad', async () => 
 
     for (const nombre of [
       'taxii.dispatch.offers',
+      'taxii.dispatch.searches',
       'taxii.dispatch.time_to_assignment',
       'taxii.trips.transitions',
       'taxii.trips.cancellations',
       'taxii.trips.cancellation_charge',
+      'taxii.location.update_lag',
+      'taxii.location.nearby_searches',
+      'taxii.idempotency.executions',
+      'taxii.auth.login_attempts',
+      'taxii.auth.rate_limited',
+      'taxii.sse.connections',
+      'taxii.sse.events',
       'taxii.jobs.runs',
       'taxii.jobs.duration',
     ]) {

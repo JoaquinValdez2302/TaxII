@@ -66,6 +66,23 @@ test('pasajero y conductor completan un viaje desde la interfaz', async ({ brows
     await paginaConductor.getByRole('button', { name: 'Finalizar viaje' }).click();
     await expect(paginaConductor.getByText('El viaje finalizó correctamente.')).toBeVisible();
     await expect(paginaPasajero.getByText(/El viaje terminó/)).toBeVisible({ timeout: 30_000 });
+
+    await paginaPasajero.getByRole('link', { name: 'Calificar viaje' }).click();
+    await expect(paginaPasajero).toHaveURL(/\/pasajero\/historial$/);
+    const tarjetaViaje = paginaPasajero
+      .locator('ul[aria-label="Viajes del historial"] li')
+      .filter({ hasText: `Viaje #${idViaje.slice(0, 8)}` });
+    await expect(tarjetaViaje).toBeVisible({ timeout: 30_000 });
+    await tarjetaViaje.getByRole('button', { name: 'Calificar viaje' }).click();
+    const formularioCalificacion = tarjetaViaje.getByRole('form', { name: 'Calificar viaje' });
+    await formularioCalificacion.getByRole('button', { name: '5 estrellas' }).click();
+    await formularioCalificacion
+      .getByLabel('Comentario (opcional)')
+      .fill('Viaje de prueba completado desde la interfaz.');
+    await formularioCalificacion.getByRole('button', { name: 'Enviar calificación' }).click();
+    await expect(
+      paginaPasajero.getByText('Calificación enviada correctamente.')
+    ).toBeVisible({ timeout: 30_000 });
   } finally {
     await contextoPasajero.close();
     await contextoConductor.close();

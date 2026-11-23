@@ -203,19 +203,55 @@ métricas.
 
 ## 7. Dashboards y alertas sugeridos
 
-Paneles mínimos:
+### 7.1 Convención de nombres en Grafana
 
-- requests por ruta, estado y método;
-- error rate 4xx/5xx;
-- p50/p95/p99 de latencia HTTP;
-- latencia y errores de PostgreSQL;
-- conexiones y espera del pool (`db.client.connection.*`);
-- ofertas, búsquedas, tiempo hasta asignación y reofertas;
-- transiciones y cancelaciones de viajes;
-- lag de ubicación;
-- conexiones y eventos SSE;
-- duración de tareas periódicas;
-- event loop, memoria y GC.
+Grafana Cloud recibe OTLP y guarda las métricas en formato Prometheus. En Explore los nombres
+`taxii.area.metrica` aparecen como `taxii_area_metrica`: los puntos se convierten en guiones bajos,
+los contadores llevan el sufijo `_total` y los histogramas se descomponen en `_bucket`, `_sum` y
+`_count`. El `UpDownCounter` de SSE puede aparecer como gauge (`taxii_sse_connections`) o con
+`_total`, según el exportador; confirmar el nombre exacto en Explore antes de fijar el panel.
+
+Los ejemplos de PromQL de abajo usan ventanas de 5 minutos y la etiqueta `service_name="taxii"`
+cuando hace falta filtrar. Las etiquetas disponibles son de baja cardinalidad: `resultado`,
+`origen`, `operacion`, `hacia`, `tipo`, `job`, `endpoint`, `moneda`, `con_cargo` y
+`tarifas_simuladas`. No hay IDs, emails ni coordenadas.
+
+### 7.2 Paneles de negocio
+
+| Panel | PromQL sugerida |
+|---|---|
+| Ofertas por resultado | `sum by (resultado) (rate(taxii_dispatch_offers_total[5m]))` |
+| Búsquedas de despacho | `sum by (resultado) (rate(taxii_dispatch_searches_total[5m]))` |
+| Tiempo hasta asignación p95 | `histogram_quantile(0.95, sum by (le) (rate(taxii_dispatch_time_to_assignment_bucket[5m])))` |
+| Transiciones de viajes | `sum by (operacion, hacia) (rate(taxii_trips_transitions_total[5m]))` |
+| Cancelaciones | `sum by (origen, con_cargo) (rate(taxii_trips_cancellations_total[5m]))` |
+| Cargo de cancelación p95 | `histogram_quantile(0.95, sum by (le) (rate(taxii_trips_cancellation_charge_bucket[5m])))` |
+| Lag de ubicación p99 | `histogram_quantile(0.99, sum by (le) (rate(taxii_location_update_lag_bucket[5m])))` |
+| Búsquedas de cercanos | `sum by (resultado) (rate(taxii_location_nearby_searches_total[5m]))` |
+| Operaciones idempotentes | `sum by (resultado) (rate(taxii_idempotency_executions_total[5m]))` |
+| Intentos de login | `sum by (resultado) (rate(taxii_auth_login_attempts_total[5m]))` |
+| Rechazos por tasa | `sum by (endpoint) (rate(taxii_auth_rate_limited_total[5m]))` |
+| Conexiones SSE activas | `sum(taxii_sse_connections)` |
+| Eventos SSE | `sum by (tipo) (rate(taxii_sse_events_total[5m]))` |
+| Ejecuciones de tareas | `sum by (job, resultado) (rate(taxii_jobs_runs_total[5m]))` |
+| Duración de tareas p95 | `histogram_quantile(0.95, sum by (job, le) (rate(taxii_jobs_duration_bucket[5m])))` |
+
+Los cargos de cancelación son simulados: el panel debe rotularlos como cargos calculados, no como
+pagos cobrados.
+
+### 7.3 Paneles de instrumentación y CPU
+
+Además de las métricas de negocio, mantener los paneles de requests por ruta/estado/método, error
+rate 4xx/5xx, p50/p95/p99 de latencia HTTP, latencia y errores de PostgreSQL, conexiones y espera
+del pool (`db.client.connection.*`), event loop, memoria y GC. Los nombres exactos dependen de las
+convenciones semánticas del SDK; en Explore suelen aparecer como
+`http_server_request_duration_seconds_*`, `db_client_operation_duration_seconds_*`,
+`process_cpu_usage` y `nodejs_*`.
+
+El porcentaje de CPU del proceso se calcula con `process.cpuUsage()` y se expone en `GET
+/metricas` (requiere rol administrador u operador). No se envía por OTLP: para graficarlo hace falta
+un datasource JSON/Infinity que consulte ese endpoint o un exportador propio. Es la serie usada en
+`docs/mediciones.md` para comparar la ingesta ingenua contra la versión por lotes.
 
 Alertas mínimas:
 
@@ -284,6 +320,7 @@ volumen, se puede bajar `OTEL_TRACES_SAMPLER_ARG`, poner `OTEL_LOGS_EXPORTER=non
 ```bash
 npm run lint
 npm test
+node --test tests/observabilidad/metricas.test.js
 node --test tests/integracion/otel-entorno.test.js
 node --test tests/integracion/otel-exportador.test.js
 ```
