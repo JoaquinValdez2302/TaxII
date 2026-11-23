@@ -48,11 +48,13 @@ async function ordenDePrueba({
   reintegradoCentavos = 0,
   moneda = 'ARS',
   tipo = 'viaje',
-  capturadoEn = new Date(),
+  capturadoEn = null,
 } = {}) {
   const capturada = ['capturada', 'reintegrada_parcial', 'reintegrada_total'].includes(estado);
   const comisionCentavos = capturada ? Math.round(importeCentavos * 0.2) : null;
   const instante = new Date();
+  const captura = capturada ? (capturadoEn ?? instante) : null;
+  const creado = captura ? new Date(Math.min(captura.getTime(), instante.getTime())) : instante;
 
   return repositorioOrdenes.crearSiFalta(new OrdenCobro({
     id: randomUUID(),
@@ -72,9 +74,9 @@ async function ordenDePrueba({
     reglaReparto: 'partes_iguales',
     detalle: { versionParametros: 1 },
     motivoEstado: null,
-    creadoEn: instante,
-    actualizadoEn: instante,
-    capturadoEn: capturada ? capturadoEn : null,
+    creadoEn: creado,
+    actualizadoEn: creado,
+    capturadoEn: captura,
   }));
 }
 

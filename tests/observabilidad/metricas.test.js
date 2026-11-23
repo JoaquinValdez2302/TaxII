@@ -17,6 +17,7 @@ import {
   registrarLagUbicacion,
   registrarLogin,
   registrarOferta,
+  registrarMetricasProceso,
   registrarRateLimit,
   registrarSseConexion,
   registrarSseEvento,
@@ -32,6 +33,7 @@ test('las métricas de negocio se registran con baja cardinalidad', async () => 
   });
   const provider = new MeterProvider({ readers: [reader] });
   metrics.setGlobalMeterProvider(provider);
+  registrarMetricasProceso();
 
   try {
     registrarOferta('emitida', 2);
@@ -51,10 +53,10 @@ test('las métricas de negocio se registran con baja cardinalidad', async () => 
 
     await provider.forceFlush();
 
-    const nombres = exporter.getMetrics()
+    const metricas = exporter.getMetrics()
       .flatMap((resource) => resource.scopeMetrics)
-      .flatMap((scope) => scope.metrics)
-      .map((metrica) => metrica.descriptor.name);
+      .flatMap((scope) => scope.metrics);
+    const nombres = metricas.map((metrica) => metrica.descriptor.name);
 
     for (const nombre of [
       'taxii.dispatch.offers',
@@ -72,9 +74,15 @@ test('las métricas de negocio se registran con baja cardinalidad', async () => 
       'taxii.sse.events',
       'taxii.jobs.runs',
       'taxii.jobs.duration',
+      'taxii.process.cpu',
     ]) {
       assert.ok(nombres.includes(nombre), `falta la métrica ${nombre}`);
+      const metrica = metricas.find((item) => item.descriptor.name === nombre);
+      assert.ok(metrica.dataPoints.length > 0, `sin puntos la métrica ${nombre}`);
     }
+
+    const cpu = metricas.find((item) => item.descriptor.name === 'taxii.process.cpu');
+    assert.ok(cpu.dataPoints[0].value >= 0);
   } finally {
     await provider.shutdown();
     metrics.disable();

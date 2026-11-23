@@ -1,6 +1,23 @@
+import { performance } from 'node:perf_hooks';
 import { metrics } from '@opentelemetry/api';
 
 let instrumentos = null;
+let anteriorCpuGauge = null;
+
+function muestrearCpu() {
+  const uso = process.cpuUsage();
+  const instante = performance.now();
+  const anterior = anteriorCpuGauge;
+  anteriorCpuGauge = { uso, instante };
+
+  if (!anterior) {
+    return 0;
+  }
+
+  const micros = uso.user - anterior.uso.user + uso.system - anterior.uso.system;
+  const intervaloMs = instante - anterior.instante;
+  return intervaloMs > 0 ? Math.max(0, (micros / 1000 / intervaloMs) * 100) : 0;
+}
 
 function obtenerInstrumentos() {
   if (instrumentos) {
@@ -69,9 +86,21 @@ function obtenerInstrumentos() {
       description: 'Duración de tareas periódicas.',
       unit: 's',
     }),
+    cpu: meter.createObservableGauge('taxii.process.cpu', {
+      description: 'Porcentaje de CPU del proceso entre recolecciones.',
+      unit: '%',
+    }),
   };
 
+  instrumentos.cpu.addCallback((resultado) => {
+    resultado.observe(muestrearCpu());
+  });
+
   return instrumentos;
+}
+
+export function registrarMetricasProceso() {
+  obtenerInstrumentos();
 }
 
 function atributos(valores) {
