@@ -9,7 +9,9 @@ import {
   iniciarSesion
 } from './helpers/api';
 
-test('el panel del administrador muestra su identidad y las acciones previstas', async ({ page }) => {
+test('el panel del administrador muestra su identidad y las acciones previstas', async ({
+  page
+}) => {
   await iniciarSesion(page, ADMIN_EMAIL, ADMIN_PASSWORD);
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
   await expect(page.getByText('Administración')).toBeVisible();
@@ -31,9 +33,7 @@ test('el panel del operador muestra su identidad y las acciones previstas', asyn
   await expect(page.locator('#contenido-principal').getByText(OPERADOR_EMAIL)).toBeVisible();
   await expect(page.getByText('Consultar viajes activos y su estado.')).toBeVisible();
   await expect(page.getByText('Revisar el historial de transiciones.')).toBeVisible();
-  await expect(
-    page.getByText('Atender cancelaciones que requieran intervención.')
-  ).toBeVisible();
+  await expect(page.getByText('Atender cancelaciones que requieran intervención.')).toBeVisible();
 });
 
 test('el guardián de rutas devuelve a cada rol a su panel', async ({ browser }) => {
