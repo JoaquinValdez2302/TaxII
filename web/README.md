@@ -79,9 +79,18 @@ Vitest corre en jsdom con Testing Library, `jest-dom` y MSW. La suite de F0 cubr
 - parser incremental de marcos SSE;
 - render, validación y submit exitoso de la página de login.
 
-Playwright cubre el login por rol, los listados de administrador/operador por API y un viaje
-completo desde la interfaz. Sin variables levant API en memoria (`http://127.0.0.1:3000`) y Vite
-(`http://127.0.0.1:5173`). Para apuntar a contenedores:
+Playwright cubre el login por rol, los paneles de administrador/operador (UI y API), el guardián de
+rutas y un viaje completo desde la interfaz, incluida la calificación final. Sin variables levanta
+API en memoria (`http://127.0.0.1:3000`) y Vite (`http://127.0.0.1:5173`).
+
+Antes del run local, bajá los contenedores (`docker compose down`) y comprobá que el puerto 5173
+esté libre: Vite usa `strictPort`, por lo que un proceso ajeno en ese puerto hace que falle el
+arranque y Playwright espere hasta el timeout. Los servidores del `webServer` **no se reutilizan**
+por defecto: así un `taxii-api` levantado con `PERSISTENCIA=postgres` no se cuela en el run de
+memoria. Si necesitás reutilizarlos, activalo explícitamente con
+`PLAYWRIGHT_REUTILIZAR_SERVIDORES=true`.
+
+Para apuntar a contenedores:
 
 ```bash
 PLAYWRIGHT_BASE_URL=http://127.0.0.1:4173 TAXII_API_BASE_URL=http://127.0.0.1:3000 npm run test:e2e
