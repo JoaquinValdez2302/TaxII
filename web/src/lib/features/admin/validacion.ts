@@ -43,6 +43,37 @@ export interface DatosHabilitacion {
   motivo: string;
 }
 
+/**
+ * Mismas reglas de forma que el alta del backend: email válido, nombre de 2 a 100 y
+ * contraseña de 8 a 72 con minúscula, mayúscula y número. Validar acá evita un viaje
+ * al servidor para errores que la persona puede corregir en el formulario.
+ */
+export const esquemaAltaUsuario = z.object({
+  email: z
+    .string()
+    .trim()
+    .min(1, 'Ingresá el email.')
+    .max(254, 'El email es demasiado largo.')
+    .email('Ingresá un email válido.'),
+  nombre: z
+    .string()
+    .trim()
+    .min(2, 'El nombre debe tener al menos 2 caracteres.')
+    .max(100, 'El nombre no puede superar los 100 caracteres.'),
+  contrasena: z
+    .string()
+    .min(8, 'La contraseña debe tener al menos 8 caracteres.')
+    .max(72, 'La contraseña no puede superar los 72 caracteres.')
+    .regex(/[a-z]/, 'La contraseña debe incluir al menos una minúscula.')
+    .regex(/[A-Z]/, 'La contraseña debe incluir al menos una mayúscula.')
+    .regex(/[0-9]/, 'La contraseña debe incluir al menos un número.'),
+  rol: z.enum(['pasajero', 'chofer', 'operador', 'administrador'] as const, {
+    message: 'Elegí un rol.'
+  })
+});
+
+export type DatosAltaUsuario = z.infer<typeof esquemaAltaUsuario>;
+
 export function erroresDeZod(error: z.ZodError): Record<string, string> {
   const resultado: Record<string, string> = {};
   for (const problema of error.issues) {

@@ -8,8 +8,7 @@ import {
   MapPin,
   Route,
   ShieldCheck,
-  User,
-  Users
+  User
 } from '@lucide/svelte';
 import type { LucideIcon } from '@lucide/svelte';
 import type { Rol } from '$lib/api/tipos.js';
@@ -64,10 +63,8 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
     case 'operador':
       return [{ etiqueta: 'Viajes', icono: Route, ruta: '/operador' }];
     case 'administrador':
-      return [
-        { etiqueta: 'Inicio', icono: LayoutDashboard, ruta: '/admin' },
-        { etiqueta: 'Conductores', icono: ShieldCheck, proximamente: true },
-        { etiqueta: 'Usuarios', icono: Users, proximamente: true }
-      ];
+      // El panel reúne conductores, vehículos y cuentas en pestañas: un único
+      // enlace real evita duplicar la misma ruta y no deja enlaces muertos.
+      return [{ etiqueta: 'Administración', icono: ShieldCheck, ruta: '/admin' }];
   }
 }

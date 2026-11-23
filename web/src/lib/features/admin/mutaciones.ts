@@ -1,10 +1,18 @@
 import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 import type { QueryClient } from '@tanstack/svelte-query';
-import { revisarConductor, revisarVehiculo } from './api.js';
-import { CLAVE_COLA_CONDUCTORES, CLAVE_COLA_VEHICULOS } from './queries.js';
+import {
+  cambiarEstadoUsuario,
+  crearUsuarioAdmin,
+  revisarConductor,
+  revisarVehiculo
+} from './api.js';
+import { CLAVE_COLA_CONDUCTORES, CLAVE_COLA_USUARIOS, CLAVE_COLA_VEHICULOS } from './queries.js';
 import type {
+  AltaUsuarioEntrada,
+  EstadoCuentaUsuario,
   EstadoHabilitacion,
   ListaConductoresAdministracion,
+  ListaUsuariosAdministracion,
   ListaVehiculosAdministracion,
   RevisionHabilitacionEntrada
 } from './tipos.js';
@@ -29,6 +37,21 @@ interface VariablesRevisionConductor {
 interface VariablesRevisionVehiculo {
   vehiculoId: string;
   datos: RevisionHabilitacionEntrada;
+  claveIdempotencia: string;
+}
+
+interface PaginasUsuarios {
+  pages: ListaUsuariosAdministracion[];
+  pageParams: unknown[];
+}
+
+interface VariablesEstadoUsuario {
+  usuarioId: string;
+  estado: EstadoCuentaUsuario;
+}
+
+interface VariablesAltaUsuario {
+  datos: AltaUsuarioEntrada;
   claveIdempotencia: string;
 }
 
@@ -123,6 +146,59 @@ export function usarMutacionRevisarVehiculo() {
         vehiculo.motivoHabilitacion ?? null
       );
       void cliente.invalidateQueries({ queryKey: CLAVE_COLA_VEHICULOS });
+    }
+  }));
+}
+
+/**
+ * Refleja el nuevo estado en las páginas ya cargadas. Si la cuenta deja de cumplir
+ * el filtro activo, la invalidación posterior la retira del listado.
+ */
+function actualizarColaUsuarios(
+  cliente: QueryClient,
+  usuarioId: string,
+  estado: EstadoCuentaUsuario
+): void {
+  const consultas = cliente.getQueryCache().findAll({ queryKey: CLAVE_COLA_USUARIOS });
+  for (const consulta of consultas) {
+    cliente.setQueryData<PaginasUsuarios>(consulta.queryKey, (actuales) => {
+      if (!actuales) {
+        return actuales;
+      }
+      return {
+        ...actuales,
+        pages: actuales.pages.map((pagina) => ({
+          ...pagina,
+          usuarios: pagina.usuarios.map((usuario) =>
+            usuario.id === usuarioId ? { ...usuario, estado } : usuario
+          )
+        }))
+      };
+    });
+  }
+}
+
+export function usarMutacionCambiarEstadoUsuario() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ usuarioId, estado }: VariablesEstadoUsuario) =>
+      cambiarEstadoUsuario(usuarioId, estado),
+    onSuccess: (usuario, { estado }) => {
+      actualizarColaUsuarios(cliente, usuario.id, estado);
+      void cliente.invalidateQueries({ queryKey: CLAVE_COLA_USUARIOS });
+    }
+  }));
+}
+
+export function usarMutacionCrearUsuarioAdmin() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ datos, claveIdempotencia }: VariablesAltaUsuario) =>
+      crearUsuarioAdmin(datos, claveIdempotencia),
+    onSuccess: () => {
+      void cliente.invalidateQueries({ queryKey: CLAVE_COLA_USUARIOS });
     }
   }));
 }

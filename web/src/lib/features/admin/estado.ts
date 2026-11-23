@@ -5,11 +5,16 @@ import {
   ETIQUETAS_OPERATIVO
 } from '$lib/features/conductores/estado.js';
 import type {
+  EstadoCuentaFiltro,
+  EstadoCuentaUsuario,
   EstadoHabilitacion,
   EstadoHabilitacionFiltro,
   EstadoOperativo,
   EstadoOperativoFiltro,
   EstadoUsuario,
+  FiltrosUsuariosAdmin,
+  RolUsuario,
+  RolUsuarioFiltro,
   TipoVehiculo
 } from './tipos.js';
 
@@ -22,6 +27,30 @@ export const ETIQUETAS_ESTADO_USUARIO: Record<EstadoUsuario, string> = {
 };
 
 export const CLASES_ESTADO_USUARIO: Record<EstadoUsuario, string> = {
+  activo: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  bloqueado: 'border-destructive/30 bg-destructive/10 text-destructive'
+};
+
+export const ETIQUETAS_ROL: Record<RolUsuario, string> = {
+  pasajero: 'Pasajero',
+  chofer: 'Chofer',
+  operador: 'Operador',
+  administrador: 'Administrador'
+};
+
+export const CLASES_ROL: Record<RolUsuario, string> = {
+  pasajero: 'border-sky-200 bg-sky-50 text-sky-800',
+  chofer: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+  operador: 'border-amber-200 bg-amber-50 text-amber-900',
+  administrador: 'border-purple-200 bg-purple-50 text-purple-800'
+};
+
+export const ETIQUETAS_ESTADO_CUENTA: Record<EstadoCuentaUsuario, string> = {
+  activo: 'Cuenta activa',
+  bloqueado: 'Cuenta bloqueada'
+};
+
+export const CLASES_ESTADO_CUENTA: Record<EstadoCuentaUsuario, string> = {
   activo: 'border-emerald-200 bg-emerald-50 text-emerald-800',
   bloqueado: 'border-destructive/30 bg-destructive/10 text-destructive'
 };
@@ -58,6 +87,31 @@ export const OPCIONES_OPERATIVO: { valor: EstadoOperativoFiltro; etiqueta: strin
   { valor: 'disponible', etiqueta: ETIQUETAS_OPERATIVO.disponible },
   { valor: 'reservado', etiqueta: ETIQUETAS_OPERATIVO.reservado },
   { valor: 'ocupado', etiqueta: ETIQUETAS_OPERATIVO.ocupado }
+];
+
+export const OPCIONES_ROL_FILTRO: { valor: RolUsuarioFiltro; etiqueta: string }[] = [
+  { valor: 'todos', etiqueta: 'Todos' },
+  { valor: 'pasajero', etiqueta: ETIQUETAS_ROL.pasajero },
+  { valor: 'chofer', etiqueta: ETIQUETAS_ROL.chofer },
+  { valor: 'operador', etiqueta: ETIQUETAS_ROL.operador },
+  { valor: 'administrador', etiqueta: ETIQUETAS_ROL.administrador }
+];
+
+export const OPCIONES_ESTADO_CUENTA_FILTRO: {
+  valor: EstadoCuentaFiltro;
+  etiqueta: string;
+}[] = [
+  { valor: 'todos', etiqueta: 'Todos' },
+  { valor: 'activo', etiqueta: ETIQUETAS_ESTADO_CUENTA.activo },
+  { valor: 'bloqueado', etiqueta: ETIQUETAS_ESTADO_CUENTA.bloqueado }
+];
+
+/** Roles ofrecidos en el alta administrativa (los cuatro). */
+export const OPCIONES_ROL_ALTA: { valor: RolUsuario; etiqueta: string }[] = [
+  { valor: 'pasajero', etiqueta: ETIQUETAS_ROL.pasajero },
+  { valor: 'chofer', etiqueta: ETIQUETAS_ROL.chofer },
+  { valor: 'operador', etiqueta: ETIQUETAS_ROL.operador },
+  { valor: 'administrador', etiqueta: ETIQUETAS_ROL.administrador }
 ];
 
 interface TextoVacio {
@@ -118,6 +172,26 @@ export const VACIO_VEHICULOS: Record<EstadoHabilitacionFiltro, TextoVacio> = {
     descripcion: 'Los vehículos rechazados van a aparecer acá para su seguimiento.'
   }
 };
+
+/** Texto del listado vacío según el filtro que esté aplicado. */
+export function vacioUsuarios(filtros: FiltrosUsuariosAdmin): TextoVacio {
+  if (filtros.buscar) {
+    return {
+      titulo: `No encontramos cuentas para «${filtros.buscar}»`,
+      descripcion: 'Probá con otro nombre o email, o limpiá los filtros para ver todas las cuentas.'
+    };
+  }
+  if (filtros.rol || filtros.estado) {
+    return {
+      titulo: 'No hay cuentas que coincidan con los filtros',
+      descripcion: 'Cambiá el rol o el estado, o limpiá los filtros para ver todas las cuentas.'
+    };
+  }
+  return {
+    titulo: 'No hay cuentas registradas',
+    descripcion: 'Cuando se registre una persona, su cuenta va a aparecer en este listado.'
+  };
+}
 
 export function etiquetaHabilitacion(estado: EstadoHabilitacion): string {
   return ETIQUETAS_HABILITACION[estado];

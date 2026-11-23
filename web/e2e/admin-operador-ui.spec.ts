@@ -35,6 +35,26 @@ test('el panel del administrador muestra las colas de habilitación', async ({ p
   await expect(page.getByText(/Mostrando \d+ de \d+ vehículos|No hay vehículos/)).toBeVisible({
     timeout: 30_000
   });
+
+  await expect(page.getByRole('tab', { name: 'Cuentas' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Cuentas' }).click();
+  await expect(page.getByRole('tab', { name: 'Cuentas' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByLabel('Rol')).toHaveValue('todos');
+  await expect(page.getByLabel('Estado de la cuenta')).toHaveValue('todos');
+  await expect(page.getByLabel('Buscar por nombre o email')).toHaveValue('');
+  await expect(page.getByText(/Mostrando \d+ de \d+ cuentas|No hay cuentas/)).toBeVisible({
+    timeout: 30_000
+  });
+
+  // El alta se abre y se cancela: la prueba no crea cuentas en la base sembrada.
+  await page.getByRole('button', { name: 'Nueva cuenta' }).click();
+  await expect(page.getByRole('heading', { name: 'Nueva cuenta' })).toBeVisible();
+  await expect(page.getByLabel('Nombre')).toBeVisible();
+  await expect(page.getByLabel('Email')).toBeVisible();
+  await expect(page.getByLabel('Contraseña')).toBeVisible();
+  await expect(page.getByLabel('Rol')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(page.getByRole('button', { name: 'Nueva cuenta' })).toBeVisible();
 });
 
 test('el panel del operador muestra las colas de operación', async ({ page }) => {

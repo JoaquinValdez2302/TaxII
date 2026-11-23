@@ -47,6 +47,9 @@ export const handlers = [
   http.get('*/api/admin/vehiculos', () =>
     HttpResponse.json({ vehiculos: [], siguienteCursor: null, total: 0 })
   ),
+  http.get('*/api/admin/usuarios', () =>
+    HttpResponse.json({ usuarios: [], siguienteCursor: null, total: 0 })
+  ),
   http.post('*/api/auth/login', async ({ request }) => {
     const cuerpo = (await request.json()) as { email?: string; contrasena?: string };
     if (!cuerpo.email || !cuerpo.contrasena) {

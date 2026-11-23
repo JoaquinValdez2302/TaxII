@@ -206,7 +206,9 @@ describe('panel de administración', () => {
     expect(screen.getByText('+54 11 5555-1234')).toBeInTheDocument();
     expect(screen.getByText('2 vehículos · 1 pendiente')).toBeInTheDocument();
     expect(screen.getByText('Vigente')).toBeInTheDocument();
-    expect(screen.getByText('Cuenta activa')).toBeInTheDocument();
+    // La pestaña de Cuentas queda montada (oculta) y su filtro también dice «Cuenta activa».
+    const listaConductores = screen.getByRole('list', { name: 'Conductores en revisión' });
+    expect(within(listaConductores).getByText('Cuenta activa')).toBeInTheDocument();
   });
 
   it('consulta la cola de vehículos pendientes al cambiar de pestaña', async () => {

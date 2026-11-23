@@ -19,6 +19,11 @@ export function codigoDeError(error: unknown): string | undefined {
   return esErrorApi(error) ? error.codigo : undefined;
 }
 
+/** Segundos indicados por `Retry-After` en un 429, si el backend los envió. */
+export function segundosDeEspera(error: unknown): number | undefined {
+  return esErrorApi(error) ? error.reintentarDespues : undefined;
+}
+
 const CONFLICTOS_DE_HABILITACION = new Set(['LICENCIA_NO_VIGENTE', 'DOCUMENTACION_NO_VIGENTE']);
 
 /**

@@ -1,8 +1,13 @@
 import { solicitar } from '$lib/api/http.js';
+import type { Usuario } from '$lib/api/tipos.js';
 import type {
+  AltaUsuarioEntrada,
+  EstadoCuentaUsuario,
   FiltrosConductoresAdmin,
+  FiltrosUsuariosAdmin,
   FiltrosVehiculosAdmin,
   ListaConductoresAdministracion,
+  ListaUsuariosAdministracion,
   ListaVehiculosAdministracion,
   PerfilConductor,
   RespuestaRevisionConductor,
@@ -62,6 +67,58 @@ export function listarVehiculosAdmin({
   agregarSiHay(parametros, 'cursor', cursor);
 
   return solicitar<ListaVehiculosAdministracion>(`/admin/vehiculos?${parametros.toString()}`);
+}
+
+/**
+ * `GET /admin/usuarios`: cuentas para bloqueo, reactivación y auditoría. Sólo lectura,
+ * sin `Idempotency-Key`. El orden lo fija el backend: `creadoEn DESC, id DESC`.
+ */
+export function listarUsuariosAdmin({
+  rol,
+  estado,
+  buscar,
+  limite = LIMITE_ADMIN,
+  cursor
+}: FiltrosUsuariosAdmin & PaginaAdmin): Promise<ListaUsuariosAdministracion> {
+  const parametros = new URLSearchParams();
+  agregarSiHay(parametros, 'rol', rol);
+  agregarSiHay(parametros, 'estado', estado);
+  agregarSiHay(parametros, 'buscar', buscar);
+  parametros.set('limite', String(limite));
+  agregarSiHay(parametros, 'cursor', cursor);
+
+  return solicitar<ListaUsuariosAdministracion>(`/admin/usuarios?${parametros.toString()}`);
+}
+
+/**
+ * `PATCH /auth/usuarios/{id}/estado`: bloquea o reactiva una cuenta. Bloquear revoca
+ * sus tokens en el servidor. No acepta `Idempotency-Key`.
+ */
+export async function cambiarEstadoUsuario(
+  usuarioId: string,
+  estado: EstadoCuentaUsuario
+): Promise<Usuario> {
+  const respuesta = await solicitar<{ usuario: Usuario }>(
+    `/auth/usuarios/${encodeURIComponent(usuarioId)}/estado`,
+    { method: 'PATCH', cuerpo: { estado } }
+  );
+  return respuesta.usuario;
+}
+
+/**
+ * `POST /admin/usuarios`: única vía HTTP para crear cuentas `operador` o
+ * `administrador`. Crea un recurso, así que envía `Idempotency-Key`.
+ */
+export async function crearUsuarioAdmin(
+  datos: AltaUsuarioEntrada,
+  claveIdempotencia: string
+): Promise<Usuario> {
+  const respuesta = await solicitar<{ usuario: Usuario }>('/admin/usuarios', {
+    method: 'POST',
+    cuerpo: datos,
+    idempotencyKey: claveIdempotencia
+  });
+  return respuesta.usuario;
 }
 
 /**

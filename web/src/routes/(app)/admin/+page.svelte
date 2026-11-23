@@ -1,37 +1,53 @@
 <script lang="ts">
   import { createInfiniteQuery } from '@tanstack/svelte-query';
-  import { CircleCheck, LoaderCircle, RefreshCw } from '@lucide/svelte';
+  import { CircleCheck, LoaderCircle, RefreshCw, UserPlus } from '@lucide/svelte';
   import { crearClaveIdempotencia } from '$lib/api/idempotencia.js';
+  import { sesion } from '$lib/auth/sesion.svelte.js';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import FiltrosConductores from '$lib/features/admin/componentes/FiltrosConductores.svelte';
+  import FiltrosUsuarios from '$lib/features/admin/componentes/FiltrosUsuarios.svelte';
   import FiltrosVehiculos from '$lib/features/admin/componentes/FiltrosVehiculos.svelte';
+  import FormularioAltaUsuario from '$lib/features/admin/componentes/FormularioAltaUsuario.svelte';
   import FormularioHabilitacion from '$lib/features/admin/componentes/FormularioHabilitacion.svelte';
   import ListaConductores from '$lib/features/admin/componentes/ListaConductores.svelte';
+  import ListaUsuarios from '$lib/features/admin/componentes/ListaUsuarios.svelte';
   import ListaVehiculos from '$lib/features/admin/componentes/ListaVehiculos.svelte';
   import { ETIQUETAS_HABILITACION } from '$lib/features/admin/estado.js';
   import {
+    usarMutacionCambiarEstadoUsuario,
+    usarMutacionCrearUsuarioAdmin,
     usarMutacionRevisarConductor,
     usarMutacionRevisarVehiculo
   } from '$lib/features/admin/mutaciones.js';
   import { aplanarSinDuplicados } from '$lib/features/admin/paginas.js';
-  import { opcionesConductoresAdmin, opcionesVehiculosAdmin } from '$lib/features/admin/queries.js';
+  import {
+    opcionesConductoresAdmin,
+    opcionesUsuariosAdmin,
+    opcionesVehiculosAdmin
+  } from '$lib/features/admin/queries.js';
   import type {
     ConductorAdministracion,
+    EstadoCuentaFiltro,
+    EstadoCuentaUsuario,
     EstadoHabilitacionFiltro,
     EstadoOperativoFiltro,
     FiltrosConductoresAdmin,
+    FiltrosUsuariosAdmin,
     FiltrosVehiculosAdmin,
+    RolUsuarioFiltro,
+    UsuarioAdministracion,
     VehiculoAdministracion
   } from '$lib/features/admin/tipos.js';
   import {
     idDeFiltro,
     mensajeIdInvalido,
+    type DatosAltaUsuario,
     type DatosHabilitacion
   } from '$lib/features/admin/validacion.js';
   import { cn } from '$lib/utils.js';
 
-  const PESTANAS = ['conductores', 'vehiculos'] as const;
+  const PESTANAS = ['conductores', 'vehiculos', 'cuentas'] as const;
   type Pestana = (typeof PESTANAS)[number];
 
   let pestana = $state<Pestana>('conductores');
@@ -41,8 +57,15 @@
   let estadoVehiculos = $state<EstadoHabilitacionFiltro>('pendiente');
   let conductorVehiculos = $state('');
 
+  let rolCuentas = $state<RolUsuarioFiltro>('todos');
+  let estadoCuentas = $state<EstadoCuentaFiltro>('todos');
+  // `buscarTexto` es lo que se escribe; `buscarAplicado` es lo que consulta la API.
+  let buscarTexto = $state('');
+  let buscarAplicado = $state('');
+
   let botonConductores = $state<HTMLButtonElement | null>(null);
   let botonVehiculos = $state<HTMLButtonElement | null>(null);
+  let botonCuentas = $state<HTMLButtonElement | null>(null);
 
   let conductorEnRevision = $state<ConductorAdministracion | null>(null);
   let vehiculoEnRevision = $state<VehiculoAdministracion | null>(null);
@@ -51,7 +74,12 @@
   let claveDeId = $state<string | null>(null);
   let mensajeExito = $state('');
 
+  let mostrandoAltaCuenta = $state(false);
+  let claveAltaCuenta = $state('');
+  let usuarioCambiando = $state<string | null>(null);
+
   const errorConductorVehiculos = $derived(mensajeIdInvalido(conductorVehiculos));
+  const usuarioActualId = $derived(sesion.usuario?.id ?? null);
 
   const filtrosConductores = $derived<FiltrosConductoresAdmin>({
     estadoHabilitacion: estadoConductores === 'todas' ? undefined : estadoConductores,
@@ -64,7 +92,13 @@
     conductorUsuarioId: idDeFiltro(conductorVehiculos)
   });
 
-  // Sólo la pestaña activa consulta el backend; al cambiarla, la otra cola se desactiva.
+  const filtrosUsuarios = $derived<FiltrosUsuariosAdmin>({
+    rol: rolCuentas === 'todos' ? undefined : rolCuentas,
+    estado: estadoCuentas === 'todos' ? undefined : estadoCuentas,
+    buscar: buscarAplicado.trim().slice(0, 100) || undefined
+  });
+
+  // Sólo la pestaña activa consulta el backend; al cambiarla, las otras colas se desactivan.
   const consultaConductores = createInfiniteQuery(() => ({
     ...opcionesConductoresAdmin(filtrosConductores),
     enabled: pestana === 'conductores'
@@ -75,8 +109,15 @@
     enabled: pestana === 'vehiculos'
   }));
 
+  const consultaUsuarios = createInfiniteQuery(() => ({
+    ...opcionesUsuariosAdmin(filtrosUsuarios),
+    enabled: pestana === 'cuentas'
+  }));
+
   const mutacionConductor = usarMutacionRevisarConductor();
   const mutacionVehiculo = usarMutacionRevisarVehiculo();
+  const mutacionEstadoUsuario = usarMutacionCambiarEstadoUsuario();
+  const mutacionAltaUsuario = usarMutacionCrearUsuarioAdmin();
 
   const paginasConductores = $derived(consultaConductores.data?.pages ?? []);
   const listaConductores = $derived(
@@ -96,8 +137,21 @@
   );
   const totalVehiculos = $derived(paginasVehiculos[0]?.total ?? null);
 
+  const paginasUsuarios = $derived(consultaUsuarios.data?.pages ?? []);
+  const listaUsuarios = $derived(
+    aplanarSinDuplicados(
+      paginasUsuarios.map((pagina) => pagina.usuarios),
+      (usuario) => usuario.id
+    )
+  );
+  const totalUsuarios = $derived(paginasUsuarios[0]?.total ?? null);
+
   const actualizando = $derived(
-    pestana === 'conductores' ? consultaConductores.isFetching : consultaVehiculos.isFetching
+    pestana === 'conductores'
+      ? consultaConductores.isFetching
+      : pestana === 'vehiculos'
+        ? consultaVehiculos.isFetching
+        : consultaUsuarios.isFetching
   );
 
   function seleccionarPestana(destino: Pestana): void {
@@ -124,14 +178,22 @@
 
     evento.preventDefault();
     seleccionarPestana(destino);
-    (destino === 'conductores' ? botonConductores : botonVehiculos)?.focus();
+    if (destino === 'conductores') {
+      botonConductores?.focus();
+    } else if (destino === 'vehiculos') {
+      botonVehiculos?.focus();
+    } else {
+      botonCuentas?.focus();
+    }
   }
 
   function actualizar(): void {
     if (pestana === 'conductores') {
       void consultaConductores.refetch();
-    } else {
+    } else if (pestana === 'vehiculos') {
       void consultaVehiculos.refetch();
+    } else {
+      void consultaUsuarios.refetch();
     }
   }
 
@@ -143,6 +205,17 @@
   function limpiarFiltrosVehiculos(): void {
     estadoVehiculos = 'pendiente';
     conductorVehiculos = '';
+  }
+
+  function limpiarFiltrosCuentas(): void {
+    rolCuentas = 'todos';
+    estadoCuentas = 'todos';
+    buscarTexto = '';
+    buscarAplicado = '';
+  }
+
+  function aplicarBusqueda(): void {
+    buscarAplicado = buscarTexto;
   }
 
   /** Reutiliza la clave mientras la intención siga siendo la misma. */
@@ -218,6 +291,61 @@
       }
     );
   }
+
+  function cambiarEstadoCuenta(usuario: UsuarioAdministracion, estado: EstadoCuentaUsuario): void {
+    mutacionEstadoUsuario.reset();
+    mensajeExito = '';
+    usuarioCambiando = usuario.id;
+    mutacionEstadoUsuario.mutate(
+      { usuarioId: usuario.id, estado },
+      {
+        onSuccess: () => {
+          mensajeExito =
+            estado === 'bloqueado'
+              ? `Cuenta de ${usuario.nombre} bloqueada.`
+              : `Cuenta de ${usuario.nombre} reactivada.`;
+        },
+        onSettled: () => {
+          usuarioCambiando = null;
+        }
+      }
+    );
+  }
+
+  function abrirAltaCuenta(): void {
+    if (mostrandoAltaCuenta) {
+      return;
+    }
+    mutacionEstadoUsuario.reset();
+    mutacionAltaUsuario.reset();
+    mensajeExito = '';
+    claveAltaCuenta = crearClaveIdempotencia();
+    mostrandoAltaCuenta = true;
+  }
+
+  function cerrarAltaCuenta(): void {
+    mostrandoAltaCuenta = false;
+    claveAltaCuenta = '';
+    mutacionAltaUsuario.reset();
+  }
+
+  function crearCuenta(datos: DatosAltaUsuario): void {
+    // Si un envío anterior falló, se reutiliza la misma clave para que el backend
+    // no cree una segunda cuenta si en realidad sí había llegado a crearla.
+    if (!claveAltaCuenta) {
+      claveAltaCuenta = crearClaveIdempotencia();
+    }
+    mutacionAltaUsuario.mutate(
+      { datos, claveIdempotencia: claveAltaCuenta },
+      {
+        onSuccess: (usuario) => {
+          mostrandoAltaCuenta = false;
+          claveAltaCuenta = '';
+          mensajeExito = `Cuenta creada: ${usuario.email}.`;
+        }
+      }
+    );
+  }
 </script>
 
 <svelte:head>
@@ -227,7 +355,7 @@
 <div class="space-y-6">
   <PageHeader
     titulo="Administración"
-    descripcion="Revisá la documentación de conductores y vehículos y registrá la decisión de habilitación. La cola se actualiza sola cada 15 segundos. Sólo las cuentas con rol administrador pueden verla: el servidor valida el permiso en cada pedido."
+    descripcion="Revisá la documentación de conductores y vehículos, y gestioná las cuentas de la plataforma. Las colas de habilitación se actualizan solas cada 15 segundos; el listado de cuentas se actualiza al cambiar los filtros, al usar «Actualizar» o después de cada operación. Sólo las cuentas con rol administrador pueden verla: el servidor valida el permiso en cada pedido."
   >
     <Button variant="outline" onclick={actualizar} disabled={actualizando} aria-busy={actualizando}>
       {#if actualizando}
@@ -282,6 +410,25 @@
       )}
     >
       Vehículos
+    </button>
+    <button
+      type="button"
+      role="tab"
+      id="pestana-cuentas"
+      aria-selected={pestana === 'cuentas'}
+      aria-controls="panel-cuentas"
+      tabindex={pestana === 'cuentas' ? 0 : -1}
+      bind:this={botonCuentas}
+      onclick={() => seleccionarPestana('cuentas')}
+      onkeydown={(evento) => alPresionarTecla(evento, 'cuentas')}
+      class={cn(
+        'rounded-md px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+        pestana === 'cuentas'
+          ? 'bg-background text-foreground shadow-sm'
+          : 'text-muted-foreground hover:text-foreground'
+      )}
+    >
+      Cuentas
     </button>
   </div>
 
@@ -385,6 +532,57 @@
       onReintentar={() => void consultaVehiculos.refetch()}
       onCargarMas={() => void consultaVehiculos.fetchNextPage()}
       onRevisar={abrirRevisionVehiculo}
+    />
+  </div>
+
+  <div
+    id="panel-cuentas"
+    role="tabpanel"
+    aria-labelledby="pestana-cuentas"
+    tabindex="0"
+    hidden={pestana !== 'cuentas'}
+    class="space-y-4"
+  >
+    <FiltrosUsuarios
+      bind:rol={rolCuentas}
+      bind:estado={estadoCuentas}
+      bind:buscar={buscarTexto}
+      onBuscar={aplicarBusqueda}
+      onLimpiar={limpiarFiltrosCuentas}
+    />
+
+    {#if mostrandoAltaCuenta}
+      <FormularioAltaUsuario
+        creando={mutacionAltaUsuario.isPending}
+        error={mutacionAltaUsuario.error}
+        onCrear={crearCuenta}
+        onCancelar={cerrarAltaCuenta}
+      />
+    {:else}
+      <div class="flex justify-end">
+        <Button onclick={abrirAltaCuenta}>
+          <UserPlus class="size-4" aria-hidden="true" />
+          Nueva cuenta
+        </Button>
+      </div>
+    {/if}
+
+    <ListaUsuarios
+      usuarios={listaUsuarios}
+      total={totalUsuarios}
+      filtros={filtrosUsuarios}
+      cargando={consultaUsuarios.isPending}
+      error={consultaUsuarios.error}
+      actualizando={consultaUsuarios.isFetching}
+      hayMas={consultaUsuarios.hasNextPage}
+      cargandoMas={consultaUsuarios.isFetchingNextPage}
+      errorCargarMas={consultaUsuarios.isFetchNextPageError}
+      {usuarioActualId}
+      cambiandoId={usuarioCambiando}
+      errorCambio={mutacionEstadoUsuario.error}
+      onReintentar={() => void consultaUsuarios.refetch()}
+      onCargarMas={() => void consultaUsuarios.fetchNextPage()}
+      onCambiarEstado={cambiarEstadoCuenta}
     />
   </div>
 </div>
