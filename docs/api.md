@@ -1413,61 +1413,26 @@ dejan de ocupar el índice activo y quedan disponibles para otro viaje. El histo
 `GET /viajes/me/activo` incluyen los viajes en los que participó como acompañante, y tanto el
 pasajero como el conductor pueden calificarse entre sí después de la finalización.
 
-### Tiempo real: estado y posición del viaje
+### Tiempo real: eventos del viaje
 
-`GET /viajes/{viajeId}/eventos` es un flujo Server-Sent Events que lleva dos cosas al
-pasajero: el estado del viaje y la posición del conductor. La secuencia al conectarse es:
+`GET /viajes/{viajeId}/eventos` es un flujo Server-Sent Events. La secuencia es:
 
-1. Un evento `snapshot` con el estado actual del viaje y, en `posicionConductor`, la posición
-   vigente del conductor (`null` si no reportó ninguna o si el viaje ya está cerrado).
+1. Un evento `snapshot` con el estado actual del viaje.
 2. Si el cliente envió `Last-Event-ID`, las transiciones posteriores a esa secuencia.
-3. El flujo vivo: transiciones y eventos `conductor_posicion`.
+3. El flujo vivo.
 
-**Hay dos clases de evento y no se comportan igual.** Las transiciones llevan como `id` su
-número de secuencia en el historial, monótono por viaje, y se recuperan desde la base: no se
-pierden aunque el proceso se reinicie entre la desconexión y la reconexión. Los eventos
-`conductor_posicion` **no llevan `id`**: no son transiciones, no se persisten, no consumen
-secuencia y no se reproducen al reconectar.
+El `id` de cada evento es su número de secuencia en el historial, que es monótono por viaje.
+La recuperación se lee de la base, no de memoria, así que no se pierden eventos aunque el
+proceso se reinicie entre la desconexión y la reconexión.
 
 ```
 event: snapshot
-data: {"id":"7b2f...","estado":"asignado","posicionConductor":{"latitud":-34.6037,"longitud":-58.3816,...},...}
+data: {"id":"7b2f...","estado":"asignado",...}
 
 id: 2
 event: conductor_arribo
 data: {"viajeId":"7b2f...","secuencia":2,"estadoAnterior":"asignado","estadoNuevo":"arribado",...}
-
-event: conductor_posicion
-data: {"viajeId":"7b2f...","conductorUsuarioId":"3f1a...","posicion":{"latitud":-34.6021,"longitud":-58.3799,"rumbo":45,...}}
 ```
-
-#### Qué pasa si se corta la conexión
-
-El contrato de reconexión es el siguiente, y vale para los dos tipos de dato:
-
-1. El cliente reconecta enviando el `Last-Event-ID` de la última **transición** que vio.
-2. Recibe un `snapshot` con el estado actual del viaje y la última posición conocida del
-   conductor.
-3. Recibe las transiciones que se perdió, en orden.
-4. Se engancha al flujo vivo.
-
-En ningún momento queda desincronizado y no necesita ninguna consulta extra. La asimetría es
-deliberada: las transiciones se reproducen porque cada una importa —no se puede saltear un
-`viaje_iniciado`—, y las posiciones no, porque un cliente que estuvo desconectado dos minutos
-no quiere las sesenta posiciones que se perdió, quiere la actual. Por eso la posición se
-recupera por el `snapshot` y sólo por ahí. El razonamiento completo está en el
-[ADR 8](<adr/ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>), decisión 5, junto
-con la justificación de SSE frente a WebSocket.
-
-#### Quién puede ver la posición
-
-La autorización es la del viaje, no una nueva: la reciben el pasajero, los acompañantes de un
-viaje compartido, el conductor y el personal, y sólo mientras el viaje esté activo. De un viaje
-cerrado el `snapshot` informa `posicionConductor: null`.
-
-`GET /ubicaciones/conductores/{usuarioId}` sigue restringido a `operador` y `administrador`: un
-pasajero no puede consultar la posición de un conductor arbitrario, la recibe únicamente por el
-flujo de su propio viaje.
 
 Dos advertencias prácticas:
 

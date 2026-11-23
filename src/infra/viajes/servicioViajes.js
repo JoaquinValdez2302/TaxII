@@ -31,42 +31,8 @@ function aVistaDeViaje(viaje) {
   };
 }
 
-export function crearServicioViajes({ repositorio, casos = null, busEventos = null, logger = null }) {
+export function crearServicioViajes({ repositorio, casos = null }) {
   return {
-    /**
-     * Seguimiento en vivo. M4 avisa que un conductor reportó posición y acá se decide si eso
-     * le interesa a alguien: sin viaje activo no hay a quién avisarle y la llamada no hace
-     * nada. Los suscriptores del viaje ya pasaron por `exigirAcceso` al suscribirse, así que
-     * publicar en el bus de ese viaje no puede filtrarle la posición a un tercero.
-     *
-     * El evento se publica SIN `id`, y eso es la decisión central. Los eventos del SSE llevan
-     * como `id` el número de secuencia del historial de transiciones, que es lo que alimenta
-     * `Last-Event-ID`. Una posición no es una transición: no se persiste, no consume secuencia
-     * y no debe reproducirse al reconectar, porque una posición vieja no sirve para nada. El
-     * cliente que vuelve recibe la posición actual en el `snapshot`. Ver ADR 8, decisión 5.
-     */
-    async publicarPosicionDeConductor({ conductorUsuarioId, posicion }) {
-      if (!busEventos) {
-        return { publicado: false };
-      }
-      try {
-        const viaje = await repositorio.buscarActivoDeConductor(conductorUsuarioId);
-        if (!viaje) {
-          return { publicado: false };
-        }
-        busEventos.publicar(viaje.id, {
-          tipo: 'conductor_posicion',
-          datos: { viajeId: viaje.id, conductorUsuarioId, posicion },
-        });
-        return { publicado: true, viajeId: viaje.id };
-      } catch (error) {
-        logger?.warn('no se pudo publicar la posición del conductor', {
-          conductorUsuarioId, error: error.message,
-        });
-        return { publicado: false };
-      }
-    },
-
     async listarHistorialCliente({ usuarioId, limite = 20, cursor }) {
       const inicio = Number.parseInt(cursor ?? '0', 10);
       const desplazamiento = Number.isInteger(inicio) && inicio >= 0 ? inicio : 0;
@@ -145,32 +111,24 @@ export function crearServicioViajes({ repositorio, casos = null, busEventos = nu
  * ADR 8, decisión 6: `composicion.js` inyecta este proxy en M2 y M3 antes de construir M6,
  * y una vez construido reemplaza el destino. Ningún módulo de dominio conoce el ciclo.
  *
- * El reenvío es una lista explícita de métodos del puerto: así el proxy puede degradar con
- * elegancia los métodos opcionales (`publicarPosicionDeConductor` devuelve `{ publicado:
- * false }` cuando el destino inyectado no lo conoce, como los tests de M2 y M3). Un método
- * nuevo del puerto se agrega acá, no en la composición. Sólo `establecerDestino` es propio
- * del proxy.
+ * El reenvío es genérico (un `Proxy` que delega toda propiedad en el destino actual): un
+ * método nuevo del puerto, como `emitirTokenQr`, pasa sin tocar esta indirección ni la
+ * composición. Sólo `establecerDestino` es propio del proxy.
  *
  * Cuando exista el bus de eventos de TP2, esta indirección desaparece.
  */
 export function crearServicioViajesDiferido(destinoInicial) {
   let destino = destinoInicial;
 
-  return {
-    establecerDestino(nuevo) {
-      destino = nuevo;
+  return new Proxy({}, {
+    get(_objetivo, propiedad) {
+      if (propiedad === 'establecerDestino') {
+        return (nuevo) => {
+          destino = nuevo;
+        };
+      }
+      const valor = Reflect.get(destino, propiedad);
+      return typeof valor === 'function' ? (...argumentos) => valor.apply(destino, argumentos) : valor;
     },
-    listarHistorialCliente: (datos) => destino.listarHistorialCliente(datos),
-    listarHistorialConductor: (datos) => destino.listarHistorialConductor(datos),
-    obtenerViajeParaCalificar: (datos) => destino.obtenerViajeParaCalificar(datos),
-    obtenerParticipantesViaje: (datos) => destino.obtenerParticipantesViaje(datos),
-    emitirTokenQr: (datos) => destino.emitirTokenQr(datos),
-    // Opcional a propósito: los tests de M2 y M3 inyectan su propio `servicioViajes`, que no
-    // tiene por qué conocer el seguimiento en vivo. Sin destino, no se publica y listo.
-    publicarPosicionDeConductor: (datos) => (
-      destino.publicarPosicionDeConductor
-        ? destino.publicarPosicionDeConductor(datos)
-        : { publicado: false }
-    ),
-  };
+  });
 }

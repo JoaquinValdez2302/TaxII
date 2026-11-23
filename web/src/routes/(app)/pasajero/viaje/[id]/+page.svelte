@@ -20,7 +20,6 @@
   import { CLAVE_HISTORIAL_VIAJES } from '$lib/features/clientes/queries.js';
   import IndicadorConexion from '$lib/features/viajes/componentes/IndicadorConexion.svelte';
   import LineaTiempoViaje from '$lib/features/viajes/componentes/LineaTiempoViaje.svelte';
-  import PosicionConductor from '$lib/features/viajes/componentes/PosicionConductor.svelte';
   import {
     detalleDeError,
     erroresCampoDe,
@@ -33,9 +32,7 @@
     aplicarTransicionAlViaje,
     esEstadoTerminal,
     esViaje,
-    parsearPosicionConductor,
     parsearTransicionViaje,
-    posicionConductorDeSnapshot,
     type EntradaTimelineViaje
   } from '$lib/features/viajes/eventos.js';
   import {
@@ -43,7 +40,6 @@
     usarMutacionEmitirCodigoVerificacion
   } from '$lib/features/viajes/mutaciones.js';
   import { CLAVE_VIAJE, CLAVE_VIAJE_ACTIVO, opcionesViaje } from '$lib/features/viajes/queries.js';
-  import type { Posicion } from '$lib/features/ubicacion/tipos.js';
   import type { EstadoViaje, Viaje } from '$lib/features/viajes/tipos.js';
 
   type EstadoConexion = 'conectando' | 'en_vivo' | 'reconectando' | 'cerrado';
@@ -62,9 +58,6 @@
   const cancelar = usarMutacionCancelarViajeCliente();
 
   let timeline = $state<EntradaTimelineViaje[]>([]);
-  // La posición no va al caché del viaje: no es parte del viaje, es un dato efímero del flujo
-  // en vivo que no se persiste ni se reproduce al reconectar (ADR 8, decisión 5).
-  let posicionConductor = $state<Posicion | null>(null);
   let estadoConexion = $state<EstadoConexion>('conectando');
   let errorSse = $state('');
   let codigoVerificacion = $state<string | null>(null);
@@ -155,14 +148,6 @@
     }
   });
 
-  $effect(() => {
-    // Dónde está el conductor después de que el viaje terminó no le corresponde a quien ya
-    // bajó del auto. El servidor tampoco lo informa; esto evita dejar el último dato visible.
-    if (viaje && esEstadoTerminal(viaje.estado)) {
-      posicionConductor = null;
-    }
-  });
-
   onDestroy(() => {
     controladorSse?.abort();
     codigoVerificacion = null;
@@ -173,20 +158,10 @@
       if (!esViaje(evento.datos)) {
         return;
       }
-      // Punto único de recuperación tras una reconexión. Se asigna incluso cuando viene
-      // vacía: un snapshot sin posición significa que no hay ninguna vigente, o que el viaje
-      // ya está cerrado, y entonces lo que haya en pantalla es viejo y hay que borrarlo.
-      posicionConductor = posicionConductorDeSnapshot(evento.datos);
       consultas.setQueryData(CLAVE_VIAJE(viajeId), evento.datos);
       if (evento.datos.estado === 'en_curso' || esEstadoTerminal(evento.datos.estado)) {
         codigoVerificacion = null;
       }
-      return;
-    }
-
-    const posicion = parsearPosicionConductor(evento);
-    if (posicion) {
-      posicionConductor = posicion;
       return;
     }
 
@@ -420,10 +395,6 @@
         </dl>
       </CardContent>
     </Card>
-
-    {#if !esEstadoTerminal(viaje.estado)}
-      <PosicionConductor posicion={posicionConductor} origen={viaje.origen} estado={viaje.estado} />
-    {/if}
 
     <Card>
       <CardHeader>

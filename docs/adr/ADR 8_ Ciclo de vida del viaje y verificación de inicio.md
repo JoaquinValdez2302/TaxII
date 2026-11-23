@@ -147,72 +147,14 @@ transacción distribuida.
 
 ## Decisión 5: tiempo real por SSE
 
-`GET /viajes/{id}/eventos` publica el estado del viaje y la posición del conductor como
-Server-Sent Events.
+`GET /viajes/{id}/eventos` publica las transiciones del viaje como Server-Sent Events.
 
-### Por qué SSE y no WebSocket
-
-Las dos opciones resuelven el requisito. Se elige SSE porque el problema es más chico que lo
-que un WebSocket trae consigo:
-
-- **El flujo es unidireccional.** Todo lo que el cliente necesita mandar —emitir el código,
-  cancelar, declarar arribo— ya son operaciones con semántica HTTP propia: idempotencia por
-  `Idempotency-Key`, códigos de error del contrato, validación por esquema. Mover esas
-  acciones a mensajes sobre un socket significaría reinventar ese andamiaje dentro del canal.
-  Del servidor al cliente sólo van notificaciones, que es exactamente para lo que SSE existe.
-- **La reconexión y la recuperación vienen resueltas.** SSE define `Last-Event-ID` como parte
-  del protocolo: el cliente no tiene que inventar un mecanismo de resincronización ni el
-  servidor un protocolo de *resume*. Con WebSocket habría que diseñarlo, documentarlo y
-  probarlo, y es justo la parte donde se cometen los errores que dejan al cliente
-  desincronizado sin que se note.
-- **Es HTTP.** Atraviesa los mismos proxies, usa el mismo `Authorization: Bearer`, lo ve la
-  misma instrumentación de OpenTelemetry y lo cubren los mismos middlewares de autorización
-  por recurso. Un WebSocket necesitaría su propio camino de autenticación —y la tentación de
-  pasar el token por query string, que es lo que se evita más abajo—, su propio manejo de
-  *heartbeat* y su propia observabilidad.
-- **Lo que se pierde se acepta.** SSE no sirve para canales bidireccionales de baja latencia
-  ni para datos binarios, y el navegador limita las conexiones por origen en HTTP/1.1. Nada
-  de eso aplica: un cliente sigue un viaje a la vez y los datos son JSON chico. Si en TP2
-  aparece mensajería entre pasajero y conductor, ahí sí el WebSocket se gana el lugar.
-
-### Qué se publica y cómo se recupera
-
-- El cliente que se conecta recibe primero un evento `snapshot` con el estado actual **y la
-  posición vigente del conductor**. Así no necesita hacer un `GET` previo ni adivinar qué se
-  perdió.
-- Las **transiciones** llevan como `id` el **número de secuencia por viaje**, un entero
-  monótono guardado en el historial de transiciones. Un cliente que se reconecta con
-  `Last-Event-ID` recibe desde el historial todo lo que ocurrió después de ese número, y luego
-  se engancha al flujo vivo. La recuperación no depende de que el servidor haya guardado nada
-  en memoria.
-- La **posición del conductor** viaja en eventos `conductor_posicion` que **no llevan `id`**, y
-  esa es la decisión que define su semántica. Una posición no es una transición: no se
-  persiste, no consume número de secuencia y no se reproduce al reconectar. Las razones son
-  tres. Primero, el volumen: una medición con 500 choferes reportando cada dos segundos generó
-  cerca de 18.000 posiciones en 72 segundos, y escribirlas en el historial de transiciones lo
-  convertiría en una bitácora de GPS. Segundo, si llevaran `id`, el navegador guardaría ese
-  número como `Last-Event-ID` y al reconectar pediría desde una secuencia que no corresponde
-  al historial de transiciones, que es lo único que ese número indexa. Tercero, y es lo
-  decisivo: reproducir posiciones viejas no tiene ningún valor. Un cliente que estuvo
-  desconectado dos minutos no quiere las sesenta posiciones que se perdió, quiere la actual.
-- Por eso **la posición se recupera por el `snapshot` y sólo por ahí**. El contrato de
-  reconexión completo es: el cliente reconecta mandando el `Last-Event-ID` de la última
-  transición que vio; recibe un `snapshot` con el estado actual del viaje y la última posición
-  conocida; recibe las transiciones que se perdió, en orden; y se engancha al flujo vivo. En
-  ningún momento queda desincronizado, y no necesita hacer ninguna consulta extra.
-- La posición llega **sólo mientras el viaje esté activo**. De un viaje cerrado el `snapshot`
-  informa `posicionConductor: null`: dónde está el conductor después de terminar el viaje no es
-  asunto de ese pasajero.
-- **La autorización es la del viaje, no una nueva.** Los suscriptores pasan por el mismo
-  `exigirAcceso` que el `GET` del viaje, así que publicar en el bus de un viaje no puede
-  filtrarle la posición a un tercero. `GET /ubicaciones/conductores/{usuarioId}` sigue
-  restringido a operador y administrador: un pasajero no puede consultar la posición de un
-  conductor arbitrario, la recibe únicamente por el flujo de su propio viaje.
-- **M4 no conoce los viajes.** M4 avisa cada posición guardada por el puerto `ServicioViajes`
-  —el mismo reenviador diferido que ya rompe el ciclo de la decisión 6— y es M6 quien resuelve
-  si ese conductor tiene un viaje activo. Un fallo del aviso no voltea el reporte de posición:
-  la posición es el dato que alimenta la búsqueda de candidatos de M5, y el seguimiento es un
-  añadido sobre un hecho ya consumado.
+- El cliente que se conecta recibe primero un evento `snapshot` con el estado actual, y después
+  los eventos nuevos. Así no necesita hacer un `GET` previo ni adivinar qué se perdió.
+- Cada evento lleva como `id` el **número de secuencia por viaje**, que es un entero monótono
+  guardado en el historial de transiciones. Un cliente que se reconecta con `Last-Event-ID`
+  recibe desde el historial todo lo que ocurrió después de ese número, y luego se engancha al
+  flujo vivo. La recuperación no depende de que el servidor haya guardado nada en memoria.
 - El bus de eventos es **en proceso**. Con varias instancias detrás de un balanceador, un
   suscriptor sólo recibiría en vivo los eventos originados en su instancia. Es una limitación
   conocida y aceptada para TP1: la recuperación por `Last-Event-ID` la vuelve inocua, porque al
@@ -276,8 +218,7 @@ conductor en la aplicación.
 - La máquina de estados es una tabla de datos, auditable de un vistazo.
 - El código de inicio está hasheado y con límite de intentos, y lo emite el pasajero: el inicio
   del viaje requiere su consentimiento explícito, no sólo la palabra del conductor.
-- El SSE se recupera desde la base, así que no pierde transiciones aunque el proceso se
-  reinicie. Las posiciones no se recuperan por diseño: la vigente llega en el `snapshot`.
+- El SSE se recupera desde la base, así que no pierde eventos aunque el proceso se reinicie.
 
 ### Negativas
 

@@ -1,5 +1,4 @@
 import type { EventoSse } from '$lib/api/sse.js';
-import type { Posicion } from '$lib/features/ubicacion/tipos.js';
 import type { CargoCancelacion, EstadoViaje, RecorridoViaje, Viaje } from './tipos.js';
 
 export interface EntradaTimelineViaje {
@@ -58,42 +57,6 @@ export function esViaje(valor: unknown): valor is Viaje {
     esObjeto(valor.destino) &&
     esObjeto(valor.estimacion)
   );
-}
-
-/**
- * Posición del conductor que viaja en el flujo del viaje (ADR 8, decisión 5).
- *
- * Los eventos `conductor_posicion` no llevan `id` y no se reproducen al reconectar: no son
- * transiciones y una posición vieja no sirve. El cliente que reconecta recupera la vigente del
- * `snapshot`, por `posicionConductorDeSnapshot`. Por eso hay dos lecturas y no una.
- */
-export function esPosicionConductor(valor: unknown): valor is Posicion {
-  return (
-    esObjeto(valor) &&
-    typeof valor.latitud === 'number' &&
-    typeof valor.longitud === 'number' &&
-    typeof valor.registradaEn === 'string'
-  );
-}
-
-/** Lee la posición de un evento `conductor_posicion` del flujo vivo. */
-export function parsearPosicionConductor(evento: EventoSse<unknown>): Posicion | null {
-  if (evento.evento !== 'conductor_posicion' || !esObjeto(evento.datos)) {
-    return null;
-  }
-  return esPosicionConductor(evento.datos.posicion) ? evento.datos.posicion : null;
-}
-
-/**
- * Lee la posición del `snapshot`. Es el único punto de recuperación tras una reconexión, así
- * que un snapshot sin posición significa «no hay ninguna vigente» —o el viaje ya está
- * cerrado— y debe borrar la que el cliente tuviera en pantalla, no conservarla.
- */
-export function posicionConductorDeSnapshot(datos: unknown): Posicion | null {
-  if (!esObjeto(datos)) {
-    return null;
-  }
-  return esPosicionConductor(datos.posicionConductor) ? datos.posicionConductor : null;
 }
 
 export function parsearTransicionViaje(evento: EventoSse<unknown>): EntradaTimelineViaje | null {

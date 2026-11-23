@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  aplicarTransicionAlViaje,
-  esEstadoTerminal,
-  parsearPosicionConductor,
-  parsearTransicionViaje,
-  posicionConductorDeSnapshot
-} from './eventos.js';
+import { aplicarTransicionAlViaje, esEstadoTerminal, parsearTransicionViaje } from './eventos.js';
 import type { Viaje } from './tipos.js';
 
 const VIAJE: Viaje = {
@@ -31,16 +25,6 @@ const VIAJE: Viaje = {
   cargoCancelacion: null,
   creadoEn: '2026-01-01T10:00:00.000Z',
   actualizadoEn: '2026-01-01T10:00:00.000Z'
-};
-
-const POSICION = {
-  conductorUsuarioId: '00000000-0000-4000-8000-000000000002',
-  latitud: -34.6021,
-  longitud: -58.3799,
-  exactitudMetros: 5,
-  rumbo: 45,
-  registradaEn: '2026-01-01T10:01:00.000Z',
-  recibidaEn: '2026-01-01T10:01:00.000Z'
 };
 
 function eventoTransicion(datos: Record<string, unknown>) {
@@ -144,53 +128,5 @@ describe('reducer de eventos de viaje', () => {
     expect(cancelado.motivoCancelacion).toBe('Cambié de planes');
     expect(cancelado.canceladoPor).toBe('cliente');
     expect(cancelado.cargoCancelacion?.importe).toBe(605);
-  });
-});
-
-describe('posición del conductor en el flujo del viaje', () => {
-  it('lee la posición de un evento conductor_posicion', () => {
-    const posicion = parsearPosicionConductor({
-      evento: 'conductor_posicion',
-      datos: { viajeId: VIAJE.id, conductorUsuarioId: VIAJE.conductorUsuarioId, posicion: POSICION }
-    });
-
-    expect(posicion).toEqual(POSICION);
-  });
-
-  it('ignora cualquier otro evento y las posiciones mal formadas', () => {
-    expect(
-      parsearPosicionConductor({ evento: 'conductor_arribo', datos: { posicion: POSICION } })
-    ).toBeNull();
-    expect(
-      parsearPosicionConductor({ evento: 'conductor_posicion', datos: { posicion: null } })
-    ).toBeNull();
-    expect(
-      parsearPosicionConductor({
-        evento: 'conductor_posicion',
-        datos: { posicion: { latitud: -34.6 } }
-      })
-    ).toBeNull();
-  });
-
-  it('el parser de transiciones no se confunde con una posición', () => {
-    // Una posición no es una transición: no tiene estadoNuevo ni secuencia. Si el reducer la
-    // tomara, agregaría una entrada falsa a la línea de tiempo del viaje.
-    expect(
-      parsearTransicionViaje({ evento: 'conductor_posicion', datos: { posicion: POSICION } })
-    ).toBeNull();
-  });
-
-  it('el snapshot es el punto de recuperación tras una reconexión', () => {
-    expect(posicionConductorDeSnapshot({ ...VIAJE, posicionConductor: POSICION })).toEqual(
-      POSICION
-    );
-  });
-
-  it('un snapshot sin posición borra la que hubiera en pantalla', () => {
-    // Devolver null y no «conservar la anterior» es deliberado: si el viaje se cerró o el
-    // conductor no reportó nunca, lo que el cliente tenga en pantalla es viejo.
-    expect(posicionConductorDeSnapshot({ ...VIAJE, posicionConductor: null })).toBeNull();
-    expect(posicionConductorDeSnapshot(VIAJE)).toBeNull();
-    expect(posicionConductorDeSnapshot(null)).toBeNull();
   });
 });
