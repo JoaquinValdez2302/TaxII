@@ -9,19 +9,32 @@ import {
   iniciarSesion
 } from './helpers/api';
 
-test('el panel del administrador muestra su identidad y las acciones previstas', async ({
-  page
-}) => {
+test('el panel del administrador muestra las colas de habilitación', async ({ page }) => {
   await iniciarSesion(page, ADMIN_EMAIL, ADMIN_PASSWORD);
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
-  await expect(page.getByText('Administración')).toBeVisible();
-  await expect(page.getByText(`Hola, Administrador`)).toBeVisible();
-  await expect(page.getByText('Ingresaste como Administrador.')).toBeVisible();
-  await expect(page.locator('#contenido-principal').getByText(ADMIN_EMAIL)).toBeVisible();
-  await expect(page.getByText('Revisar y habilitar conductores y vehículos.')).toBeVisible();
-  await expect(page.getByText('Bloquear o reactivar cuentas de usuario.')).toBeVisible();
-  await expect(page.getByText('Auditar las revisiones administrativas.')).toBeVisible();
-  await expect(page.getByRole('complementary').getByText('Pronto').first()).toBeVisible();
+
+  await expect(page.getByRole('heading', { name: 'Administración' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Secciones de administración' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Conductores' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await expect(page.getByRole('tab', { name: 'Vehículos' })).toBeVisible();
+  await expect(page.getByLabel('Estado de habilitación del conductor')).toHaveValue('pendiente');
+  await expect(page.getByLabel('Estado operativo del conductor')).toHaveValue('todos');
+  await expect(page.getByRole('button', { name: /Actualiz/ })).toBeVisible();
+
+  // La cola llega a su estado final sin depender de perfiles sembrados por otras pruebas.
+  await expect(page.getByText(/Mostrando \d+ de \d+ conductores|No hay conductores/)).toBeVisible({
+    timeout: 30_000
+  });
+
+  await page.getByRole('tab', { name: 'Vehículos' }).click();
+  await expect(page.getByLabel('Estado de habilitación del vehículo')).toHaveValue('pendiente');
+  await expect(page.getByLabel('Usuario conductor (UUID, opcional)')).toBeVisible();
+  await expect(page.getByText(/Mostrando \d+ de \d+ vehículos|No hay vehículos/)).toBeVisible({
+    timeout: 30_000
+  });
 });
 
 test('el panel del operador muestra las colas de operación', async ({ page }) => {

@@ -40,6 +40,13 @@ export const handlers = [
   http.get('*/api/operador/solicitudes', () =>
     HttpResponse.json({ solicitudes: [], siguienteCursor: null, total: 0 })
   ),
+  // Colas de administración vacías por defecto. Cada suite las reemplaza con `servidor.use(...)`.
+  http.get('*/api/admin/conductores', () =>
+    HttpResponse.json({ conductores: [], siguienteCursor: null, total: 0 })
+  ),
+  http.get('*/api/admin/vehiculos', () =>
+    HttpResponse.json({ vehiculos: [], siguienteCursor: null, total: 0 })
+  ),
   http.post('*/api/auth/login', async ({ request }) => {
     const cuerpo = (await request.json()) as { email?: string; contrasena?: string };
     if (!cuerpo.email || !cuerpo.contrasena) {
