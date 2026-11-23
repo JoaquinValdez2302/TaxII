@@ -5,6 +5,7 @@ import {
   leerMemoria,
   reiniciarLagEventLoop,
 } from '../../observabilidad/eventLoop.js';
+import { leerCpuProceso, reiniciarCpuProceso } from '../../observabilidad/cpu.js';
 
 export function crearRutasSalud({ verificarListo, autenticar }) {
   const router = Router();
@@ -40,6 +41,7 @@ export function crearRutasSalud({ verificarListo, autenticar }) {
     res.status(200).json({
       uptimeSegundos: Math.floor(process.uptime()),
       lagEventLoop: leerLagEventLoop(),
+      cpu: leerCpuProceso(),
       memoria: leerMemoria(),
     });
   });
@@ -52,6 +54,7 @@ export function crearRutasSalud({ verificarListo, autenticar }) {
     autorizar('operador', 'administrador'),
     (_req, res) => {
       reiniciarLagEventLoop();
+      reiniciarCpuProceso();
       res.status(204).end();
     },
   );

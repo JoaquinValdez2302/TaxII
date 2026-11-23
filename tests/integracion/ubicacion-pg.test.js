@@ -26,6 +26,7 @@ before(async () => {
       NODE_ENV: 'test', PERSISTENCIA: 'postgres', DATABASE_URL,
       JWT_SECRET: 'secreto-de-prueba-con-mas-de-32-caracteres-000',
       BCRYPT_COSTO: '4',
+      RATE_LIMIT_LOGIN_MAX: '100',
     });
     pool = crearPool(entorno);
     await aplicarMigraciones(pool, { registrar: () => {} });
@@ -149,6 +150,38 @@ test('M4 PostgreSQL: cincuenta ingesta simultáneas dejan una sola fila vigente 
   assert.ok(historial.rows[0].minima >= new Date(base));
 });
 
+test('M4 PostgreSQL: guardarPosiciones conserva la posición más nueva por conductor', async (t) => {
+  if (!disponible) return t.skip('DATABASE_URL no disponible');
+  const primero = await crearUsuario('chofer');
+  const segundo = await crearUsuario('chofer');
+  const repositorio = aplicacion.repositorios.ubicacion;
+  const base = Date.now();
+
+  const resultados = await repositorio.guardarPosiciones([
+    posicionNueva(primero.usuarioId, { registradaEn: new Date(base) }),
+    posicionNueva(segundo.usuarioId, { registradaEn: new Date(base + 1_000) }),
+    posicionNueva(primero.usuarioId, {
+      latitud: -34.6237, registradaEn: new Date(base + 2_000),
+    }),
+  ]);
+
+  assert.deepEqual(resultados.map(Boolean), [false, true, true]);
+  const vigente = await repositorio.obtenerVigente(primero.usuarioId);
+  assert.equal(vigente.latitud, -34.6237);
+  assert.equal(vigente.registradaEn.getTime(), base + 2_000);
+
+  const historial = await pool.query(
+    `SELECT conductor_usuario_id, COUNT(*)::int AS cantidad
+     FROM ubicacion.historial_posiciones
+     WHERE conductor_usuario_id = ANY($1::uuid[])
+     GROUP BY conductor_usuario_id
+     ORDER BY conductor_usuario_id`,
+    [[primero.usuarioId, segundo.usuarioId]],
+  );
+  assert.equal(historial.rows.length, 2);
+  assert.deepEqual(historial.rows.map((fila) => fila.cantidad), [1, 1]);
+});
+
 test('M4 PostgreSQL: TTL en búsqueda, limpieza de expiradas y poda del historial', async (t) => {
   if (!disponible) return t.skip('DATABASE_URL no disponible');
   const { usuarioId } = await crearUsuario('chofer');
@@ -163,7 +196,7 @@ test('M4 PostgreSQL: TTL en búsqueda, limpieza de expiradas y poda del historia
     geohashes,
     desde: new Date(ahora - 60_000),
   });
-  assert.equal(frescas.length, 0);
+  assert.ok(!frescas.some((posicion) => posicion.conductorUsuarioId === usuarioId));
   const todas = await repositorio.buscarVigentesEnCeldas({
     geohashes,
     desde: new Date(ahora - 180_000),

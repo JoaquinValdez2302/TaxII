@@ -75,6 +75,88 @@ export function crearRepositorioUbicacionesPg(pool) {
       });
     },
 
+    async guardarPosiciones(posiciones) {
+      if (posiciones.length === 0) {
+        return [];
+      }
+
+      const ids = posiciones.map(() => randomUUID());
+      const parametros = [
+        ids,
+        posiciones.map((posicion) => posicion.conductorUsuarioId),
+        posiciones.map((posicion) => posicion.latitud),
+        posiciones.map((posicion) => posicion.longitud),
+        posiciones.map((posicion) => posicion.exactitudM),
+        posiciones.map((posicion) => posicion.rumbo),
+        posiciones.map((posicion) => posicion.geohash),
+        posiciones.map((posicion) => posicion.registradaEn),
+        posiciones.map((posicion) => posicion.recibidaEn),
+      ];
+
+      return transaccion(pool, async (cliente) => {
+        const { rows } = await cliente.query(
+          `WITH entrada AS (
+             SELECT *, row_number() OVER (
+               PARTITION BY conductor_usuario_id
+               ORDER BY registrada_en DESC, ordinal
+             ) AS preferencia
+             FROM unnest(
+               $1::uuid[], $2::uuid[], $3::double precision[], $4::double precision[],
+               $5::double precision[], $6::double precision[], $7::text[],
+               $8::timestamptz[], $9::timestamptz[]
+             ) WITH ORDINALITY AS t(
+               id, conductor_usuario_id, latitud, longitud, exactitud_m, rumbo,
+               geohash, registrada_en, recibida_en, ordinal
+             )
+           ), actualizadas AS (
+             INSERT INTO ubicacion.posiciones_vigentes
+               (${CAMPOS})
+             SELECT conductor_usuario_id, latitud, longitud, exactitud_m, rumbo,
+                    geohash, registrada_en, recibida_en
+             FROM entrada
+             WHERE preferencia = 1
+             ON CONFLICT (conductor_usuario_id) DO UPDATE SET
+               latitud = EXCLUDED.latitud,
+               longitud = EXCLUDED.longitud,
+               exactitud_m = EXCLUDED.exactitud_m,
+               rumbo = EXCLUDED.rumbo,
+               geohash = EXCLUDED.geohash,
+               registrada_en = EXCLUDED.registrada_en,
+               recibida_en = EXCLUDED.recibida_en
+             WHERE ubicacion.posiciones_vigentes.registrada_en < EXCLUDED.registrada_en
+             RETURNING conductor_usuario_id
+           ), historial AS (
+             INSERT INTO ubicacion.historial_posiciones
+               (id, conductor_usuario_id, latitud, longitud, exactitud_m, rumbo,
+                geohash, registrada_en, recibida_en)
+             SELECT e.id, e.conductor_usuario_id, e.latitud, e.longitud, e.exactitud_m,
+                    e.rumbo, e.geohash, e.registrada_en, e.recibida_en
+             FROM entrada e
+             JOIN actualizadas a USING (conductor_usuario_id)
+             WHERE e.preferencia = 1
+           )
+           SELECT conductor_usuario_id FROM actualizadas`,
+          parametros,
+        );
+
+        const actualizados = new Set(rows.map((fila) => fila.conductor_usuario_id));
+        const ganadores = new Map();
+        posiciones.forEach((posicion, indice) => {
+          const actual = ganadores.get(posicion.conductorUsuarioId);
+          if (actual === undefined || posicion.registradaEn > posiciones[actual].registradaEn) {
+            ganadores.set(posicion.conductorUsuarioId, indice);
+          }
+        });
+
+        return posiciones.map((posicion, indice) => (
+          ganadores.get(posicion.conductorUsuarioId) === indice
+          && actualizados.has(posicion.conductorUsuarioId)
+            ? posicion
+            : null
+        ));
+      });
+    },
+
     async obtenerVigente(usuarioId) {
       const { rows } = await pool.query(
         `SELECT ${CAMPOS} FROM ubicacion.posiciones_vigentes WHERE conductor_usuario_id = $1`,

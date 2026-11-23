@@ -73,6 +73,10 @@ const predeterminados = {
   SEMILLA_AL_ARRANCAR: 'true',
   JWT_SECRET: 'desarrollo-cambiar-por-un-secreto-de-al-menos-32-caracteres',
   CORS_ORIGENES: 'http://localhost:3000',
+  // Sin tecnologías externas también en la caché y la mensajería: los adaptadores reales
+  // exigen PERSISTENCIA=postgres y sus URLs, y este modo evita ambas cosas.
+  CACHE_ADAPTADOR: 'memoria',
+  MENSAJERIA_ADAPTADOR: 'memoria',
   // El coste de bcrypt baja para que arrancar y sembrar sea inmediato.
   BCRYPT_COSTO: '6',
   // La demo abre una sesión por participante; el límite de producción (5) no alcanza.
@@ -106,6 +110,22 @@ if (process.env.PERSISTENCIA !== 'memoria') {
   );
   process.env.PERSISTENCIA = 'memoria';
   process.env.SEMILLA_AL_ARRANCAR = 'true';
+}
+
+// Un `.env` con adaptadores reales rompería la promesa de "sin tecnologías externas":
+// el selector real exige PERSISTENCIA=postgres y una URL. Se avisa y se fuerza memoria.
+for (const [selector, url] of [
+  ['CACHE_ADAPTADOR', 'REDIS_URL'],
+  ['MENSAJERIA_ADAPTADOR', 'RABBITMQ_URL'],
+]) {
+  if (process.env[selector] === 'memoria') {
+    continue;
+  }
+  console.warn(
+    `Aviso: ${selector} valía "${process.env[selector]}" y este lanzador usa "memoria".`,
+  );
+  process.env[selector] = 'memoria';
+  delete process.env[url];
 }
 
 console.info('Modo en memoria: sin Docker, sin PostgreSQL y sin migraciones.');

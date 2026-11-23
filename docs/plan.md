@@ -1,13 +1,16 @@
 # Plan del proyecto TaxII
 
 > Estado: borrador de planificación.
-> Última actualización: 21 de noviembre de 2026.
-> Avance: M1–M7 implementados, con SSE, recuperación por `Last-Event-ID`, variante C de viajes
+> Última actualización: 22 de noviembre de 2026.
+> Avance: M1–M8 implementados, con SSE, recuperación por `Last-Event-ID`, variante C de viajes
 > compartidos, tarifas, medios de pago simulados, órdenes de pago, cargos por cancelación,
-> reintegros, historial administrativo y liquidaciones de conductores. ADR 4 (carrera de
-> asignación), ADR 5 (búsqueda geográfica y tarea pesada), ADR 8 (ciclo de vida del viaje), ADR 9
-> (viajes compartidos) y ADR 11 (tarifas, cobros y liquidaciones) aceptados. Carreras Q-1, Q-2,
-> Q-3, Q-4, Q-5 y Q-6 demostradas en memoria y contra PostgreSQL. M8–M9 pendientes.
+> reintegros, historial administrativo, liquidaciones de conductores y **notificaciones, QR,
+> comprobantes y soporte con Redis y RabbitMQ**. ADR 4 (carrera de asignación), ADR 5 (búsqueda
+> geográfica y tarea pesada), ADR 8 (ciclo de vida del viaje), ADR 9 (viajes compartidos), ADR 11
+> (tarifas, cobros y liquidaciones), ADR 12 (Redis, RabbitMQ y outbox transaccional) y ADR 13
+> (notificaciones, QR y comprobantes) aceptados. Carreras Q-1, Q-2, Q-3, Q-4, Q-5 y Q-6
+> demostradas en memoria y contra PostgreSQL. M9 y las tres integraciones externas (T-023)
+> pendientes; la remedición de la tarea pesada bajo Redis está en `docs/mediciones.md`.
 > Responsables: Joaquín Rubén Valdez, Ian Gabriel Hakanson, Lucas Rabinovich.
 
 Este documento reconcilia los dos enunciados presentes en el repositorio y define el alcance, la
@@ -122,6 +125,8 @@ Se incorporan al alcance:
 | D-08 | SSE para tiempo real, con recuperación por `Last-Event-ID` | Aceptada | ADR 8 |
 | D-09 | Reserva en M3, reclamo con `SELECT ... FOR UPDATE` en M5 y compensación | Aceptada | ADR 4 |
 | D-10 | Búsqueda geográfica por geohash + btree, TTL y retención; versión ingenua de la tarea pesada medida antes de optimizar | Aceptada | ADR 5 |
+| D-11 | Redis para la posición vigente y el fanout del SSE; RabbitMQ para los eventos durables de M8 con outbox transaccional; selectores `CACHE_ADAPTADOR`/`MENSAJERIA_ADAPTADOR` con default `memoria` | Aceptada | ADR 12 |
+| D-12 | M8 como consumidor de eventos, no orquestador: QR sobre un token opaco de M6, reintentos con seguimiento, comprobantes PDF y tickets con estados como datos | Aceptada | ADR 13 |
 
 ## 4. Alcance unificado
 
@@ -135,8 +140,8 @@ Se incorporan al alcance:
 | M4 Ubicación y disponibilidad | Ingesta de posiciones, TTL, cercanía, ETA, privacidad | Completa |
 | M5 Solicitud y despacho | Solicitud, candidatos, ofertas con vencimiento, asignación única | **Profunda** |
 | M6 Viajes y ciclo de vida | Máquina de estados, transiciones, cancelaciones, historial | **Profunda** |
-| M7 Tarifas y pagos | Estimación, tarifa final, cobro simulado, reparto compartido | Base en TP2 |
-| M8 Notificaciones y soporte | Avisos, QR de verificación, comprobante, reintentos | Base en TP2 |
+| M7 Tarifas y pagos | Estimación, tarifa final, cobro simulado, reparto compartido | Implementada en TP2 (RF-7.1 a RF-7.8, ADR 11) |
+| M8 Notificaciones y soporte | Avisos, QR de verificación, comprobante, reintentos | Implementada en TP2 (RF-8.1 a RF-8.8, ADR 12 y 13) |
 | M9 Reservas | Programación, confirmación, recordatorio, activación idempotente | Base en TP3 |
 | VC Viajes compartidos | Compatibilidad, capacidad, precio por pasajero | **Profunda** |
 
@@ -210,9 +215,9 @@ importa Express, `pg`, `zod` ni ninguna librería de infraestructura.
 | Reloj | Reloj del sistema | Reloj controlable |
 | Mapas / distancias | Adaptador HTTP o cálculo Haversine | Distancia fija |
 | Pagos | Pasarela simulada | Registro en memoria |
-| Notificaciones | Log o correo simulado | Buffer en memoria |
-| Mensajería (TP2) | RabbitMQ | Cola en memoria |
-| Caché/TTL (TP2) | Redis | Map con expiración |
+| Notificaciones | Canal simulado (`memoria` o `log`) | Buffer en memoria |
+| Mensajería (implementado, ADR 12) | RabbitMQ | Cola en memoria |
+| Caché/TTL (implementado, ADR 12) | Redis | Map con expiración |
 
 Cambiar de adaptador se hace sólo en `src/composicion.js` o por variable de entorno.
 
@@ -303,12 +308,19 @@ Objetivo: reemplazar dobles por servicios reales, incorporar asincronía y medir
 Entregables:
 
 - M7: estimación, tarifa final, cobro simulado idempotente, reparto por pasajero.
-- M8: notificaciones de hitos, QR de un solo uso, comprobante, reintentos.
-- Redis para ubicación vigente y TTL; RabbitMQ para eventos de M8.
+- M8: notificaciones de hitos, QR de un solo uso, comprobante, reintentos. **Hecho** (RF-8.1 a
+  RF-8.8, ADR 13).
+- Redis para ubicación vigente y TTL; RabbitMQ para eventos de M8. **Hecho** (ADR 12: outbox
+  transaccional, relay y consumidor con DLQ; selectores `CACHE_ADAPTADOR` y
+  `MENSAJERIA_ADAPTADOR`).
 - Tres integraciones externas acordadas con otros grupos; al menos una síncrona y una asíncrona.
+  **Pendiente (T-023):** los canales de notificación siguen simulados, a la espera de los
+  proveedores de los otros grupos.
 - Adaptadores de contrato con timeouts, reintentos acotados y falla controlada.
 - Simulador de 500 choferes cada 2 segundos, versión ingenua y versión final.
-- `docs/mediciones.md` con hipótesis, entorno, comandos, tablas y conclusión.
+- `docs/mediciones.md` con hipótesis, entorno, comandos, tablas y conclusión. La remedición de la
+  tarea pesada bajo Redis (ADR 12) también se registra allí: la variante PostgreSQL de las
+  mediciones anteriores cambió de arquitectura y se comparan ambas.
 
 Mediciones exigidas:
 
@@ -366,12 +378,12 @@ Prioridad: P0 bloqueante, P1 necesaria para la fase, P2 deseable.
 | T-017 | OpenAPI y pruebas de contrato | — | 1 | P0 |
 | T-018 | Suite de concurrencia Q-1 a Q-5 | M5/VC | 1 | P0 — Q-1 a Q-5 hechos en memoria y contra PostgreSQL |
 | T-019 | Seguridad Q-6 a Q-8 | — | 1 | P0 |
-| T-020 | M7 tarifas y cobro simulado | M7 | 2 | P1 |
-| T-021 | M8 notificaciones, QR y comprobante | M8 | 2 | P1 |
-| T-022 | Redis TTL y RabbitMQ | M4/M8 | 2 | P1 |
+| T-020 | M7 tarifas y cobro simulado | M7 | 2 | P1 — hecho |
+| T-021 | M8 notificaciones, QR y comprobante | M8 | 2 | P1 — hecho (ADR 13) |
+| T-022 | Redis TTL y RabbitMQ | M4/M8 | 2 | P1 — hecho (ADR 12) |
 | T-023 | Tres integraciones externas | M1/M7/M8 | 2 | P1 |
-| T-024 | Simulador de 500 choferes, versión ingenua | M4 | 2 | P0 |
-| T-025 | Versión final y mediciones | M4 | 2 | P0 |
+| T-024 | Simulador de 500 choferes, versión ingenua | M4 | 2 | P0 — hecho |
+| T-025 | Versión final y mediciones | M4 | 2 | P0 — hecho (`docs/mediciones.md`) |
 | T-026 | M9 reservas y activación idempotente | M9 | 3 | P1 |
 | T-027 | Cliente web mínimo | — | 3 | P2 |
 | T-028 | E2E sobre contenedores | — | 3 | P1 |

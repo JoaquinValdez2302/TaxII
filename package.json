@@ -20,6 +20,7 @@
     "carga": "node scripts/carga.mjs",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "test:watch": "node --test --watch \"tests/**/*.test.js\"",
+    "test:e2e": "npm --prefix web run test:e2e",
     "lint": "eslint ."
   },
   "dependencies": {
@@ -37,12 +38,16 @@
     "@opentelemetry/sdk-metrics": "3.1.1",
     "@opentelemetry/sdk-node": "0.301.2",
     "@opentelemetry/semantic-conventions": "1.45.0",
+    "amqplib": "^2.4.1",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "helmet": "^8.3.0",
     "jose": "^6.2.13",
+    "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "redis": "^6.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

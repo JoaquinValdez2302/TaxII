@@ -115,3 +115,32 @@ para el cierre del viaje y el M7 para la tarifa final.
 - **RNF-11:** camino de migración de la posición vigente a Redis con TTL (sección 2).
 - **Tarea pesada del enunciado original (500 choferes, 2 s):** versión ingenua medida antes que la
   final (sección 4).
+
+## Adenda: decisión final de la tarea pesada
+
+La versión final se implementó como un decorador del puerto `RepositorioUbicaciones`, seleccionable
+con `UBICACION_INGESTA=lotes`. Agrupa posiciones por conductor, persiste el lote en una sola
+transacción con upsert multi-fila e historial, y hace flush antes de leer y al cerrar la
+aplicación. La versión ingenua sigue siendo el valor por defecto.
+
+La comparación se ejecutó con 500 choferes y 500 pasajeros, tres repeticiones de 30 segundos por
+escenario, contra PostgreSQL 17 en Docker. Los datos están en `docs/mediciones.md`. La hipótesis
+de reducir al menos 30% el p99 de solicitudes y el lag, y 20% el CPU, **no se cumplió**: el p99
+cambió -0,04%, el lag p99 empeoró 65,6% y el CPU mejoró 0,25%. En los dos escenarios las 500
+solicitudes agotaron la ventana sin asignarse, así que el cuello observado fue el despacho y la
+saturación de conexiones, no los `COMMIT` de M4.
+
+Se conserva la versión ingenua como configuración por defecto. El modo lotes queda como una
+alternativa instrumentada para nuevas mediciones; no se adopta como optimización hasta que un
+cambio en el despacho permita medir el efecto de la ingesta sin que la ráfaga entera expire.
+
+## Actualización (Fase 2, ADR 12)
+
+Con el ADR 12, la posición vigente y su TTL pasan a vivir en Redis
+(`CACHE_ADAPTADOR=redis`): es la fuente de verdad de `ubicacion:vigente:{id}` (con `EXPIRE`
+igual a `UBICACION_TTL_MS`) y de las celdas `ubicacion:celda:{geohash}`, con la misma semántica
+last-write-wins que este ADR fijó para PostgreSQL. El historial y la retención
+(`UBICACION_RETENCION_DIAS`) siguen en PostgreSQL. Las mediciones que siguen en
+`docs/mediciones.md` comparan la variante Redis contra las dos variantes de este ADR; las
+conclusiones de las secciones anteriores describen la variante PostgreSQL y deben leerse con
+ese contexto.

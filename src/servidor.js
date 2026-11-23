@@ -26,6 +26,17 @@ const servidor = aplicacion.app.listen(entorno.PORT, () => {
 aplicacion.limpiezaUbicacion.iniciar();
 aplicacion.vencimientosDespacho.iniciar();
 
+// M8 y mensajería (ADR 12): el bus de eventos por Redis se suscribe al canal de viajes,
+// los relays drenan el outbox y el consumidor procesa los eventos. Todo falla suave: si el
+// broker no responde, el outbox acumula y el API sigue funcionando; /ready lo reporta.
+await aplicacion.busEventosViajes.iniciar?.();
+await aplicacion.consumidorEventos?.iniciar?.();
+await aplicacion.publicadorEventos?.iniciar?.();
+for (const relay of aplicacion.relaysOutbox ?? []) {
+  relay.iniciar();
+}
+aplicacion.reintentosNotificaciones.iniciar();
+
 let apagando = false;
 
 async function apagar(motivo) {

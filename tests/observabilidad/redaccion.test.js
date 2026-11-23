@@ -29,6 +29,20 @@ test('redacta claves sensibles y datos personales', () => {
   assert.equal(resultado.anidado.valor, 1);
 });
 
+test('redacta el token QR de inicio bajo ambas grafías', () => {
+  const token = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' +
+    '0123456789';
+  const resultado = redactarCampos({
+    qrToken: token,
+    tokenQr: token,
+    anidado: { qr_token: token },
+  });
+
+  assert.equal(resultado.qrToken, '[REDACTADO]');
+  assert.equal(resultado.tokenQr, '[REDACTADO]');
+  assert.equal(resultado.anidado.qr_token, '[REDACTADO]');
+});
+
 test('redacta credenciales embebidas en texto libre', () => {
   const texto = redactarTexto(
     'Authorization=Basic abcdefghijklmnop Bearer abcdefghijklmnop glc_abcdefghijklmnop',

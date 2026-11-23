@@ -9,11 +9,15 @@ import {
 } from './modelos.js';
 import {
   codigoVerificacionValido, distanciaRecorrida, duracionRecorrida,
-  evaluarCargoCancelacion, generarCodigoVerificacion, hashearCodigo,
-  motivo as validarMotivo, puntoCompartido, recorridoCompartidoValido, texto,
+  evaluarCargoCancelacion, generarCodigoVerificacion, generarTokenQr, hashearCodigo,
+  hashearTokenQr, motivo as validarMotivo, puntoCompartido, qrTokenValido,
+  recorridoCompartidoValido, texto,
 } from './valores.js';
 
 const LIMITE_HISTORIAL = 20;
+
+/** Vigencia del token QR cuando el armado no la configura (RF-8.3, `VIAJES_QR_TTL_MS`). */
+const TTL_QR_POR_OMISION_MS = 300_000;
 
 /**
  * Filtros del panel de operación (`GET /operador/viajes`). `activo` agrupa los tres estados
@@ -54,6 +58,7 @@ export function crearCasosViajes({
   logger = { warn: () => {} },
 }) {
   const ahora = () => reloj.ahora();
+  const ttlQrMs = configuracion?.ttlQrMs ?? TTL_QR_POR_OMISION_MS;
 
   function esPersonal(actor) {
     return [ROLES.OPERADOR, ROLES.ADMINISTRADOR].includes(actor.rol);
@@ -547,11 +552,20 @@ export function crearCasosViajes({
     /**
      * RF-6.4. El viaje sólo inicia con el código de un solo uso que tiene el cliente.
      * El contador de intentos fallidos se incrementa de forma atómica y bloquea al sexto.
+     *
+     * RF-8.3 (ADR 13, decisión 2): en lugar del código, el conductor puede presentar un token
+     * QR emitido por el cliente. El token es una prueba independiente del código: no exige
+     * `codigoEmitido` ni toca el contador de intentos, pero sí respeta `inicioBloqueado`, que
+     * sólo el cliente desbloquea emitiendo un código nuevo. El token se consume de forma
+     * atómica y de un solo uso; si venció, ya se usó o no existe, responde `QR_NO_VALIDO`.
      */
     async iniciarViaje({ actor, viajeId, datos }) {
       const viaje = await viajeRequerido(viajeId);
       exigirConductorDelViaje(actor, viaje);
-      const codigo = codigoVerificacionValido(datos.codigoVerificacion);
+
+      const conQr = Object.hasOwn(datos, 'qrToken');
+      const codigo = conQr ? null : codigoVerificacionValido(datos.codigoVerificacion);
+      const qrToken = conQr ? qrTokenValido(datos.qrToken) : null;
 
       if (!TRANSICIONES.iniciar.desde.includes(viaje.estado)) {
         conflicto(
@@ -559,47 +573,69 @@ export function crearCasosViajes({
           `Un viaje en estado ${viaje.estado} no admite esta operación.`,
         );
       }
-      if (!viaje.codigoEmitido) {
-        conflicto(
-          'CODIGO_NO_EMITIDO',
-          'El cliente todavía no emitió el código de inicio del viaje.',
-        );
-      }
-      if (viaje.inicioBloqueado) {
-        conflicto(
-          'INICIO_BLOQUEADO',
-          'Se agotaron los intentos de verificación. El cliente debe emitir un código nuevo.',
-        );
-      }
 
-      const verificacion = await repositorio.verificarCodigo({
-        viajeId,
-        codigo: hashearCodigo(codigo),
-        intentosMaximos: configuracion.intentosCodigoMaximos,
-        ahora: ahora(),
-      });
-
-      if (!verificacion.coincide) {
-        await registrar({
-          viaje,
-          tipo: 'intento_fallido',
-          estadoAnterior: viaje.estado,
-          estadoNuevo: viaje.estado,
-          actor,
-          datos: { intentos: verificacion.intentos, bloqueado: verificacion.bloqueado },
-        });
-        if (verificacion.bloqueado) {
+      if (!conQr) {
+        if (!viaje.codigoEmitido) {
+          conflicto(
+            'CODIGO_NO_EMITIDO',
+            'El cliente todavía no emitió el código de inicio del viaje.',
+          );
+        }
+        if (viaje.inicioBloqueado) {
           conflicto(
             'INICIO_BLOQUEADO',
             'Se agotaron los intentos de verificación. El cliente debe emitir un código nuevo.',
           );
         }
-        conflicto(
-          'CODIGO_VERIFICACION_INVALIDO',
-          `El código de verificación no es correcto. Intentos restantes: ${
-            configuracion.intentosCodigoMaximos - verificacion.intentos
-          }.`,
-        );
+
+        const verificacion = await repositorio.verificarCodigo({
+          viajeId,
+          codigo: hashearCodigo(codigo),
+          intentosMaximos: configuracion.intentosCodigoMaximos,
+          ahora: ahora(),
+        });
+
+        if (!verificacion.coincide) {
+          await registrar({
+            viaje,
+            tipo: 'intento_fallido',
+            estadoAnterior: viaje.estado,
+            estadoNuevo: viaje.estado,
+            actor,
+            datos: { intentos: verificacion.intentos, bloqueado: verificacion.bloqueado },
+          });
+          if (verificacion.bloqueado) {
+            conflicto(
+              'INICIO_BLOQUEADO',
+              'Se agotaron los intentos de verificación. El cliente debe emitir un código nuevo.',
+            );
+          }
+          conflicto(
+            'CODIGO_VERIFICACION_INVALIDO',
+            `El código de verificación no es correcto. Intentos restantes: ${
+              configuracion.intentosCodigoMaximos - verificacion.intentos
+            }.`,
+          );
+        }
+      } else {
+        if (viaje.inicioBloqueado) {
+          conflicto(
+            'INICIO_BLOQUEADO',
+            'Se agotaron los intentos de verificación. El cliente debe emitir un código nuevo.',
+          );
+        }
+
+        const consumido = await repositorio.consumirTokenQr({
+          viajeId,
+          tokenHash: hashearTokenQr(qrToken),
+          ahora: ahora(),
+        });
+        if (!consumido) {
+          throw new ErrorDeValidacion(
+            'QR_NO_VALIDO',
+            'El token QR no es válido: venció, ya fue usado o no existe.',
+          );
+        }
       }
 
       const iniciado = await transicionar({
@@ -646,6 +682,48 @@ export function crearCasosViajes({
       });
 
       return { viaje: actualizado.aPublico(), codigoVerificacion: codigo };
+    },
+
+    /**
+     * RF-8.3, ADR 13 (decisión 2). El cliente emite un token QR opaco de un solo uso con el
+     * que el conductor podrá iniciar el viaje sin escribir el código. No es el código de
+     * 6 dígitos: tiene entropía alta, expira (`VIAJES_QR_TTL_MS`) y sólo se guarda su hash,
+     * así que el token en claro se devuelve una única vez, acá. Cada emisión invalida el
+     * token anterior. Emitir un QR no es una transición del viaje: no registra historial ni
+     * toca `codigoEmitido`, los intentos o el bloqueo del código.
+     */
+    async emitirTokenQr({ actor, viajeId }) {
+      const viaje = await viajeRequerido(viajeId);
+      exigirClienteDelViaje(actor, viaje);
+
+      if (!['asignado', 'arribado'].includes(viaje.estado)) {
+        conflicto(
+          'TRANSICION_NO_PERMITIDA',
+          `Un viaje en estado ${viaje.estado} no admite emitir un token QR de inicio.`,
+        );
+      }
+
+      const token = generarTokenQr();
+      const instante = ahora();
+      const expiraEn = new Date(instante.getTime() + ttlQrMs);
+      const resultado = await repositorio.guardarTokenQr({
+        viajeId,
+        tokenHash: hashearTokenQr(token),
+        emitidoEn: instante,
+        expiraEn,
+        creadoPor: actor.id,
+      });
+
+      if (!resultado) {
+        throw new ErrorNoEncontrado('VIAJE_NO_ENCONTRADO', 'El viaje no existe.');
+      }
+
+      return {
+        viajeId,
+        tokenId: resultado.id,
+        token,
+        expiraEn,
+      };
     },
 
     /** RF-6.5. El conductor finaliza registrando distancia, duración y observaciones. */

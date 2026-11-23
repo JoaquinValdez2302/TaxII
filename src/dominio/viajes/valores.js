@@ -1,4 +1,4 @@
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { ErrorDeValidacion } from '../errores.js';
 
 const LONGITUD_CODIGO = 6;
@@ -59,6 +59,28 @@ export function hashearCodigo(codigo) {
 export function codigoVerificacionValido(valor) {
   if (typeof valor !== 'string' || !/^\d{6}$/.test(valor.trim())) {
     invalido('codigoVerificacion', 'Debe ser un código numérico de 6 dígitos.');
+  }
+  return valor.trim();
+}
+
+/**
+ * Token QR opaco para iniciar el viaje (RF-8.3, ADR 13, decisión 2). 256 bits en base64url
+ * (43 caracteres, sin relleno): entropía alta y sin derivar del viaje, del cliente ni de la
+ * fecha, de modo que conocer uno no permite predecir otro. No es el código de 6 dígitos, cuya
+ * entropía (10^6) lo haría adivinable en bruto.
+ */
+export function generarTokenQr() {
+  return randomBytes(32).toString('base64url');
+}
+
+/** Se almacena el hash del token, nunca el token en claro. */
+export function hashearTokenQr(token) {
+  return createHash('sha256').update(String(token)).digest('hex');
+}
+
+export function qrTokenValido(valor) {
+  if (typeof valor !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(valor.trim())) {
+    invalido('qrToken', 'Debe ser un token QR válido.');
   }
   return valor.trim();
 }

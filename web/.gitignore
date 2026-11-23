@@ -3,6 +3,8 @@ node_modules/
 build/
 coverage/
 dist/
+test-results/
+playwright-report/
 .env
 .env.*
 !.env.example

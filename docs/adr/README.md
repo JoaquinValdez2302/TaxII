@@ -21,6 +21,9 @@ Markdown y, cuando corresponde, su PDF.
 | 8 | [Ciclo de vida del viaje y verificación de inicio](<ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>) | Aceptado |
 | 9 | [Viajes compartidos: capacidad, compatibilidad y reparto](<ADR 9_ Viajes compartidos, capacidad y reparto.md>) | Aceptado |
 | 10 | [Observabilidad con OpenTelemetry y Grafana Cloud](<ADR 10_ Observabilidad con OpenTelemetry y Grafana Cloud.md>) | Aceptado e implementado |
+| 11 | [Tarifas, cobros y liquidaciones](<ADR 11_ Tarifas, cobros y liquidaciones.md>) | Aceptado |
+| 12 | [Redis, RabbitMQ y outbox transaccional](<ADR 12_ Redis, RabbitMQ y outbox transaccional.md>) | Aceptado |
+| 13 | [Notificaciones, QR de verificación y comprobantes](<ADR 13_ Notificaciones, QR de verificación y comprobantes.md>) | Aceptado |
 
 Los ADR 4, 5, 6, 7, 8, 9 y 10 tienen fuente Markdown en este directorio; 5, 6 y 7 además
 tienen PDF.

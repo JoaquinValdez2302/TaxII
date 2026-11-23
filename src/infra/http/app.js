@@ -9,10 +9,13 @@ import { crearRutasConductores } from './rutas/conductores.js';
 import { crearRutasAdministracion } from './rutas/admin.js';
 import { crearRutasAdministracionTarifas } from './rutas/adminTarifas.js';
 import { crearRutasDespacho } from './rutas/despacho.js';
+import { crearRutasDocumentos } from './rutas/documentos.js';
 import { crearRutasIdentidad } from './rutas/identidad.js';
+import { crearRutasNotificaciones } from './rutas/notificaciones.js';
 import { crearRutasOperador } from './rutas/operador.js';
 import { crearRutasSalud } from './rutas/salud.js';
 import { crearRutasTarifas } from './rutas/tarifas.js';
+import { crearRutasTickets } from './rutas/tickets.js';
 import { crearRutasUbicacion } from './rutas/ubicacion.js';
 import { crearRutasViajes } from './rutas/viajes.js';
 
@@ -25,6 +28,7 @@ export function crearApp({
   casosDespacho,
   casosViajes,
   casosTarifas,
+  casosNotificaciones,
   autenticar,
   limitadorLogin,
   ejecutarIdempotente,
@@ -165,6 +169,33 @@ export function crearApp({
     '/tarifas',
     crearRutasTarifas({
       casos: casosTarifas,
+      autenticar,
+      ejecutarIdempotente,
+    }),
+  );
+
+  app.use(
+    '/notificaciones',
+    crearRutasNotificaciones({
+      casos: casosNotificaciones,
+      autenticar,
+      ejecutarIdempotente,
+    }),
+  );
+
+  app.use(
+    '/documentos',
+    crearRutasDocumentos({
+      casos: casosNotificaciones,
+      autenticar,
+      ejecutarIdempotente,
+    }),
+  );
+
+  app.use(
+    '/tickets',
+    crearRutasTickets({
+      casos: casosNotificaciones,
       autenticar,
       ejecutarIdempotente,
     }),

@@ -1,19 +1,25 @@
+import { randomUUID } from 'node:crypto';
 import {
   ESTADOS_VIAJE_ACTIVOS, PasajeroViaje, TRANSICIONES, TransicionViaje, Viaje,
 } from '../../../dominio/viajes/modelos.js';
+import { nuevoEventoOutbox } from '../../mensajeria/eventoOutbox.js';
 
 /**
  * Adaptador en memoria. Las transiciones se resuelven en un bloque síncrono sin `await`
  * intermedio: en el modelo de concurrencia de Node.js eso las hace atómicas, igual que el
  * `UPDATE` condicional del adaptador PostgreSQL.
  *
- * El código de inicio se guarda hasheado, en un mapa aparte del viaje, para que ninguna
- * lectura del viaje pueda arrastrarlo por descuido (ADR 8).
+ * El código de inicio y el token QR se guardan hasheados, en mapas aparte del viaje, para
+ * que ninguna lectura del viaje pueda arrastrarlos por descuido (ADR 8 y ADR 13).
+ *
+ * `outbox` es opcional: cuando se pasa el repositorio de outbox compartido, cada transición
+ * registrada encola su evento para que el relay lo entregue al consumidor M8 (ADR 12).
  */
-export function crearRepositorioViajesMemoria() {
+export function crearRepositorioViajesMemoria({ outbox = null } = {}) {
   const viajes = new Map();
   const pasajeros = new Map();
   const codigos = new Map();
+  const qrTokens = new Map();
   const transiciones = [];
   const secuencias = new Map();
 
@@ -229,6 +235,42 @@ export function crearRepositorioViajesMemoria() {
       return clonar(actualizado);
     },
 
+    /**
+     * Emisión de un token QR (RF-8.3, ADR 13, decisión 2). Paridad con el adaptador
+     * PostgreSQL: la invalidación del token vigente y la inserción del nuevo ocurren en la
+     * misma sección crítica, sin `await` intermedio, de modo que siempre queda a lo sumo un
+     * token vigente por viaje (la invariante del índice único parcial).
+     */
+    async guardarTokenQr({ viajeId, tokenHash, emitidoEn, expiraEn, creadoPor }) {
+      if (!viajes.get(viajeId)) {
+        return null;
+      }
+      for (const [id, token] of qrTokens) {
+        if (token.viajeId === viajeId && token.consumidoEn === null) {
+          qrTokens.set(id, { ...token, consumidoEn: emitidoEn });
+        }
+      }
+      const id = randomUUID();
+      const token = {
+        id, viajeId, tokenHash, emitidoEn, expiraEn, consumidoEn: null, creadoPor,
+      };
+      qrTokens.set(id, token);
+      return { id, viajeId, expiraEn };
+    },
+
+    async consumirTokenQr({ viajeId, tokenHash, ahora }) {
+      // Sección crítica sin `await`: el consumo es de un solo uso, igual que el
+      // `UPDATE ... RETURNING` condicional del adaptador PostgreSQL.
+      for (const [id, token] of qrTokens) {
+        if (token.viajeId === viajeId && token.tokenHash === tokenHash &&
+            token.consumidoEn === null && new Date(token.expiraEn).getTime() > ahora.getTime()) {
+          qrTokens.set(id, { ...token, consumidoEn: ahora });
+          return true;
+        }
+      }
+      return false;
+    },
+
     async verificarCodigo({ viajeId, codigo, intentosMaximos, ahora }) {
       // Sección crítica: el contador de intentos no puede perder incrementos.
       const viaje = viajes.get(viajeId);
@@ -256,6 +298,14 @@ export function crearRepositorioViajesMemoria() {
       secuencias.set(transicion.viajeId, secuencia);
       const registrada = new TransicionViaje({ ...transicion, secuencia });
       transiciones.push(registrada);
+      if (outbox) {
+        await outbox.guardar(nuevoEventoOutbox({
+          tipo: `viajes.${registrada.tipo}`,
+          agregadoId: registrada.viajeId,
+          datos: registrada.aEvento().datos,
+          creadoEn: registrada.creadoEn,
+        }));
+      }
       return registrada;
     },
 

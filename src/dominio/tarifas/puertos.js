@@ -230,6 +230,10 @@
  *   Pagador, conductor del viaje o personal de operación. Otro usuario recibe
  *   `403 ORDEN_AJENA`; una orden inexistente, `404 ORDEN_NO_ENCONTRADA`. Las operaciones se
  *   devuelven con su vista pública, sin `datos` ni `actorUsuarioId`.
+ * @property {(datos: {ordenId: string}) => Promise<{ordenId: string, usuarioId: string, conductorUsuarioId: string|null, viajeId: string|null, tipo: string, estado: string, importe: number, moneda: string, creadoEn: Date}|null>} obtenerResumenOrden
+ *   Lectura interna para M8 (notificaciones): resuelve al dueño de una orden sin un actor
+ *   autenticado, porque los eventos de pago del outbox no llevan `usuarioId`. `null` si la
+ *   orden no existe; nunca expone `detalle`, métodos de pago ni operaciones.
  * @property {(datos: {actor: {id: string, rol: string}, limite?: number, cursor?: string}) => Promise<{ordenes: Array<object>, siguienteCursor: string|null, total: number}>} listarPagosDeUsuario
  *   Historial del pasajero: sólo sus órdenes, orden `creadoEn DESC, id DESC`, cursor-
  *   desplazamiento y total. El historial financiero completo es de cortes posteriores.

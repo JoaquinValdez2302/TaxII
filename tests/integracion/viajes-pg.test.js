@@ -6,6 +6,7 @@ import { crearAplicacion } from '../../src/composicion.js';
 import { crearPool } from '../../src/infra/db/pool.js';
 import { aplicarMigraciones } from '../../src/infra/db/migraciones.js';
 import { peticion } from '../ayudas/app.js';
+import { hashearTokenQr } from '../../src/dominio/viajes/valores.js';
 
 try { process.loadEnvFile('.env'); } catch { /* Se omite PostgreSQL sin configuración. */ }
 
@@ -571,4 +572,62 @@ test('VC PostgreSQL: al finalizar, el acompañante queda finalizado y libre para
       body: { origen: ORIGEN, destino: DESTINO },
     });
     assert.equal(otraVez.estado, 201, JSON.stringify(otraVez.cuerpo));
+  });
+
+test('RF-8.3 PostgreSQL: el token QR se guarda hasheado y se consume una sola vez',
+  async (t) => {
+    if (!disponible) return t.skip('DATABASE_URL no disponible');
+
+    const admin = await crearUsuario('administrador', 'admin-qr');
+    const { pasajero, conductor, viaje } = await viajeAbierto(admin.token, 'qr');
+
+    await peticion(baseUrl, `/viajes/${viaje.id}/arribo`, {
+      method: 'POST', token: conductor.token,
+    });
+
+    const emision = await aplicacion.casosViajes.emitirTokenQr({
+      actor: { id: pasajero.usuarioId, rol: 'pasajero' },
+      viajeId: viaje.id,
+    });
+
+    // En la base sólo queda el hash, nunca el token en claro.
+    const { rows } = await pool.query(
+      `SELECT token_hash, emitido_en, expira_en, consumido_en, creado_por
+         FROM viajes.qr_tokens WHERE id = $1`,
+      [emision.tokenId],
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].token_hash.length, 64, 'debe ser un SHA-256 hexadecimal');
+    assert.notEqual(rows[0].token_hash, emision.token);
+    assert.ok(!rows[0].token_hash.includes(emision.token));
+    assert.equal(rows[0].consumido_en, null);
+    assert.equal(rows[0].creado_por, pasajero.usuarioId);
+    assert.ok(new Date(rows[0].expira_en) > new Date(rows[0].emitido_en));
+
+    // El índice único parcial es la última defensa: con el token emitido todavía vigente,
+    // un segundo token vigente del mismo viaje no cabe.
+    await assert.rejects(
+      () => pool.query(
+        `INSERT INTO viajes.qr_tokens
+            (id, viaje_id, token_hash, emitido_en, expira_en, consumido_en, creado_por)
+         VALUES ($1, $2, $3, NOW(), NOW() + INTERVAL '1 hour', NULL, $4)`,
+        [randomUUID(), viaje.id, 'a'.repeat(64), pasajero.usuarioId],
+      ),
+      (error) => error.code === '23505',
+    );
+
+    // El consumo es un UPDATE condicional: la primera gana y la segunda no encuentra fila.
+    const hash = hashearTokenQr(emision.token);
+    const ahora = new Date();
+    assert.equal(await aplicacion.repositorios.viajes.consumirTokenQr({
+      viajeId: viaje.id, tokenHash: hash, ahora,
+    }), true);
+    assert.equal(await aplicacion.repositorios.viajes.consumirTokenQr({
+      viajeId: viaje.id, tokenHash: hash, ahora,
+    }), false);
+
+    const { rows: consumido } = await pool.query(
+      'SELECT consumido_en FROM viajes.qr_tokens WHERE id = $1', [emision.tokenId],
+    );
+    assert.ok(consumido[0].consumido_en);
   });

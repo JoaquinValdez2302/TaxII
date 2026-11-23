@@ -2,15 +2,25 @@ export function crearRepositorioUbicacionesMemoria() {
   const vigentes = new Map();
   const historial = [];
 
+  async function guardarPosicion(posicion) {
+    const actual = vigentes.get(posicion.conductorUsuarioId);
+    if (actual && actual.registradaEn >= posicion.registradaEn) {
+      return null;
+    }
+    vigentes.set(posicion.conductorUsuarioId, posicion);
+    historial.push(posicion);
+    return posicion;
+  }
+
   return {
-    async guardarPosicion(posicion) {
-      const actual = vigentes.get(posicion.conductorUsuarioId);
-      if (actual && actual.registradaEn >= posicion.registradaEn) {
-        return null;
+    guardarPosicion,
+
+    async guardarPosiciones(posiciones) {
+      const resultados = [];
+      for (const posicion of posiciones) {
+        resultados.push(await guardarPosicion(posicion));
       }
-      vigentes.set(posicion.conductorUsuarioId, posicion);
-      historial.push(posicion);
-      return posicion;
+      return resultados;
     },
 
     async obtenerVigente(usuarioId) {

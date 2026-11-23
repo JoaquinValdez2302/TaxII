@@ -38,6 +38,7 @@ import { crearRepositorioLiquidacionesMemoria } from './infra/memoria/tarifas/re
 import { crearServicioMapasFalso } from './infra/memoria/mapas/servicioMapasFalso.js';
 import { crearServicioMapasHaversine } from './infra/externos/mapas/servicioMapasHaversine.js';
 import { crearLimpiezaUbicacion } from './infra/ubicacion/limpieza.js';
+import { crearRepositorioUbicacionesLotes } from './infra/ubicacion/repositorioUbicacionesLotes.js';
 import { crearVencimientosDespacho } from './infra/despacho/vencimientos.js';
 import { logger } from './infra/observabilidad/logger.js';
 import { instrumentarCasos } from './infra/observabilidad/instrumentarCasos.js';
@@ -100,12 +101,35 @@ import { crearCasosUbicacion } from './dominio/ubicacion/servicio.js';
 import { crearCasosDespacho } from './dominio/despacho/servicio.js';
 import { crearCasosViajes } from './dominio/viajes/servicio.js';
 import { crearServicioTarifas } from './dominio/tarifas/servicio.js';
+import { crearServicioNotificaciones } from './dominio/notificaciones/servicio.js';
+import { crearRepositorioUbicacionesRedis } from './infra/ubicacion/repositorioUbicacionesRedis.js';
+import { crearHistorialUbicacionesPg } from './infra/db/ubicacion/historialUbicacionesPg.js';
+import { crearBusEventosRedis } from './infra/viajes/busEventosRedis.js';
+import { crearRepositorioOutboxPg } from './infra/mensajeria/repositorioOutboxPg.js';
+import { crearRepositorioOutboxMemoria } from './infra/mensajeria/repositorioOutboxMemoria.js';
+import { crearPublicadorRabbit } from './infra/mensajeria/publicadorRabbit.js';
+import { crearPublicadorMemoria } from './infra/mensajeria/publicadorMemoria.js';
+import { crearRelayOutbox } from './infra/mensajeria/relayOutbox.js';
+import { crearConsumidorRabbit } from './infra/mensajeria/consumidorRabbit.js';
+import { crearConsumidorMemoria } from './infra/mensajeria/consumidorMemoria.js';
+import { crearRepositoriosNotificacionesPg } from './infra/db/notificaciones/repositorioNotificacionesPg.js';
+import { crearRepositoriosNotificacionesMemoria } from './infra/memoria/notificaciones/repositorioNotificacionesMemoria.js';
+import { crearNotificadorMemoria as crearNotificadorCanalMemoria } from './infra/externos/notificaciones/notificadorMemoria.js';
+import { crearNotificadorLog as crearNotificadorCanalLog } from './infra/externos/notificaciones/notificadorLog.js';
+import { crearServicioContactos } from './infra/externos/notificaciones/servicioContactos.js';
+import { crearServicioViajesConsulta } from './infra/externos/notificaciones/servicioViajesConsulta.js';
+import { crearProveedorQrPng } from './infra/externos/notificaciones/proveedorQrPng.js';
+import { crearGeneradorComprobantePdf } from './infra/externos/notificaciones/generadorComprobantePdf.js';
+import { crearReintentosNotificaciones } from './infra/notificaciones/reintentos.js';
 
 export function crearRepositoriosMemoria({ parametrosTarifa } = {}) {
   // Mismo `Set` para los dos adaptadores: emula el `UNIQUE (orden_id)` de
   // `tarifas.liquidacion_ordenes` y permite que el reintegro vea una orden ya liquidada.
   const ordenesEnLiquidacion = new Set();
-  const ordenes = crearRepositorioOrdenesMemoria({ ordenesEnLiquidacion });
+  // Un único outbox compartido por los tres módulos emisores (ADR 12): en memoria no hay
+  // esquemas y el relay drena la misma cola que los repositorios alimentan.
+  const outbox = crearRepositorioOutboxMemoria();
+  const ordenes = crearRepositorioOrdenesMemoria({ ordenesEnLiquidacion, outbox });
 
   return {
     usuarios: crearRepositorioUsuariosMemoria(),
@@ -120,8 +144,8 @@ export function crearRepositoriosMemoria({ parametrosTarifa } = {}) {
     },
     conductores: crearRepositorioConductoresMemoria(),
     ubicacion: crearRepositorioUbicacionesMemoria(),
-    despacho: crearRepositorioDespachoMemoria(),
-    viajes: crearRepositorioViajesMemoria(),
+    despacho: crearRepositorioDespachoMemoria({ outbox }),
+    viajes: crearRepositorioViajesMemoria({ outbox }),
     tarifas: crearRepositorioTarifasMemoria({ parametrosIniciales: parametrosTarifa }),
     metodosPago: crearRepositorioMetodosPagoMemoria(),
     ordenes,
@@ -129,6 +153,8 @@ export function crearRepositoriosMemoria({ parametrosTarifa } = {}) {
       repositorioOrdenes: ordenes,
       ordenesEnLiquidacion,
     }),
+    notificaciones: crearRepositoriosNotificacionesMemoria(),
+    outbox,
   };
 }
 
@@ -152,6 +178,14 @@ export function crearRepositoriosPg(pool) {
     metodosPago: crearRepositorioMetodosPagoPg(pool),
     ordenes: crearRepositorioOrdenesPg(pool),
     liquidaciones: crearRepositorioLiquidacionesPg(pool),
+    notificaciones: crearRepositoriosNotificacionesPg(pool),
+    // Los repositorios de despacho, tarifas y viajes ya escriben sus propias filas de
+    // outbox en la misma transacción; estas instancias son para el relay (ADR 12).
+    outbox: {
+      despacho: crearRepositorioOutboxPg(pool, { esquema: 'despacho' }),
+      tarifas: crearRepositorioOutboxPg(pool, { esquema: 'tarifas' }),
+      viajes: crearRepositorioOutboxPg(pool, { esquema: 'viajes' }),
+    },
   };
 }
 
@@ -170,6 +204,39 @@ export async function crearAplicacion({
     (entorno.PERSISTENCIA === 'postgres'
       ? crearRepositoriosPg(pool)
       : crearRepositoriosMemoria({ parametrosTarifa: parametrosTarifaDesdeEntorno(entorno) }));
+
+  /**
+   * Redis como fuente de la posición vigente y de su TTL (ADR 12, decisión 1). El historial
+   * sigue en PostgreSQL: el adaptador Redis recibe el repositorio de historial y delega en
+   * él. El entorno rechaza este adaptador sin `PERSISTENCIA=postgres` y sin `REDIS_URL`.
+   * Los clientes se crean acá pero no se conectan: los comandos abren la conexión al primer
+   * uso y el suscriptor lo hace al iniciar el bus de eventos (`src/servidor.js`).
+   */
+  let clientesRedis = null;
+  if (entorno.CACHE_ADAPTADOR === 'redis' && !dependencias.repositorios) {
+    // Import dinámico: el paquete `redis` tarda en cargar y el modo memoria no lo usa.
+    const { createClient } = await import('redis');
+    clientesRedis = {
+      comandos: createClient({ url: entorno.REDIS_URL }),
+      suscriptor: createClient({ url: entorno.REDIS_URL }),
+    };
+    repositorios.ubicacion = crearRepositorioUbicacionesRedis({
+      clienteRedis: clientesRedis.comandos,
+      historial: crearHistorialUbicacionesPg(pool),
+      ttlMs: entorno.UBICACION_TTL_MS,
+      logger,
+    });
+  }
+
+  let cerrarUbicacion = null;
+  if (entorno.UBICACION_INGESTA === 'lotes') {
+    const ubicacionConLotes = crearRepositorioUbicacionesLotes(repositorios.ubicacion, {
+      maximo: entorno.UBICACION_LOTE_MAXIMO,
+      esperaMs: entorno.UBICACION_LOTE_ESPERA_MS,
+    });
+    repositorios.ubicacion = ubicacionConLotes.repositorio;
+    cerrarUbicacion = ubicacionConLotes.cerrar;
+  }
 
   const hasher = dependencias.hasher ?? crearHasherBcrypt(entorno.BCRYPT_COSTO);
   /**
@@ -392,7 +459,14 @@ export async function crearAplicacion({
     }),
   }));
 
-  const busEventosViajes = dependencias.busEventosViajes ?? crearBusEventosMemoria({ logger });
+  const busEventosViajes = dependencias.busEventosViajes ??
+    (clientesRedis
+      ? crearBusEventosRedis({
+        clientePublicador: clientesRedis.comandos,
+        clienteSuscriptor: clientesRedis.suscriptor,
+        logger,
+      })
+      : crearBusEventosMemoria({ logger }));
 
   /**
    * M7 — Tarifas, cortes 1a, 1b, 2, 3a, 4a, 4b y 5a. Se construye antes que M6 porque M6
@@ -430,6 +504,7 @@ export async function crearAplicacion({
       intentosCodigoMaximos: entorno.VIAJES_INTENTOS_CODIGO_MAXIMOS,
       compartidoDesvioMaximoM: entorno.VIAJES_COMPARTIDO_DESVIO_MAXIMO_M,
       compartidoDemoraMaximaS: entorno.VIAJES_COMPARTIDO_DEMORA_MAXIMA_S,
+      ttlQrMs: entorno.VIAJES_QR_TTL_MS,
     }),
     logger,
   }), {
@@ -440,10 +515,11 @@ export async function crearAplicacion({
   });
 
   // Cierre del ciclo: desde acá, el historial y las calificaciones de M2 y M3 dejan de
-  // responder 503 y pasan a leer los viajes reales de M6.
+  // responder 503 y pasan a leer los viajes reales de M6. Los casos también alimentan la
+  // emisión del token QR (RF-8.3, ADR 13): sin ellos `emitirTokenQr` devolvería null.
   if (!servicioViajesExterno) {
     servicioViajesDiferido.establecerDestino(
-      crearServicioViajes({ repositorio: repositorios.viajes }),
+      crearServicioViajes({ repositorio: repositorios.viajes, casos: casosViajes }),
     );
   }
 
@@ -460,6 +536,101 @@ export async function crearAplicacion({
     logger,
   });
 
+  /**
+   * Mensajería durables y M8 (ADR 12 y 13). El relay drena el outbox **después** del commit
+   * y entrega al consumidor M8. En memoria hay un único outbox compartido y el publicador
+   * entrega al consumidor en proceso; con RabbitMQ hay un relay por esquema emisor y el
+   * consumidor se conecta a la cola con DLQ. Nada de esto se inicia acá: `src/servidor.js`
+   * es el único arrancador de trabajos y `crearAppDePrueba` los deja detenidos.
+   */
+  let publicadorEventos;
+  let consumidorEventos;
+  const relaysOutbox = [];
+
+  if (entorno.MENSAJERIA_ADAPTADOR === 'rabbitmq') {
+    publicadorEventos = dependencias.publicadorEventos ??
+      crearPublicadorRabbit({
+        url: entorno.RABBITMQ_URL,
+        exchange: entorno.RABBITMQ_EXCHANGE,
+        logger,
+      });
+    for (const esquema of ['despacho', 'tarifas', 'viajes']) {
+      relaysOutbox.push(crearRelayOutbox({
+        repositorio: repositorios.outbox?.[esquema] ??
+          crearRepositorioOutboxPg(pool, { esquema }),
+        publicador: publicadorEventos,
+        logger,
+        intervaloMs: entorno.OUTBOX_INTERVALO_MS,
+        lote: entorno.OUTBOX_LOTE,
+        reintentoBaseMs: Math.min(entorno.RABBITMQ_RECONEXION_MS, 5_000),
+      }));
+    }
+  } else {
+    const publicadorMemoria = crearPublicadorMemoria();
+    publicadorEventos = publicadorMemoria;
+    relaysOutbox.push(crearRelayOutbox({
+      repositorio: repositorios.outbox,
+      publicador: publicadorMemoria,
+      logger,
+      intervaloMs: entorno.OUTBOX_INTERVALO_MS,
+      lote: entorno.OUTBOX_LOTE,
+    }));
+  }
+
+  const notificadorCanal = dependencias.notificadorCanal ??
+    (entorno.NODE_ENV === 'test'
+      ? crearNotificadorCanalMemoria()
+      : crearNotificadorCanalLog({ logger }));
+
+  const servicioContactos = crearServicioContactos({
+    servicioIdentidad,
+    repositorioClientes: repositorios.clientes.perfiles,
+    repositorioPreferencias: repositorios.clientes.preferencias,
+    repositorioConductores: repositorios.conductores,
+  });
+
+  const casosNotificaciones = instrumentarCasos('notificaciones', crearServicioNotificaciones({
+    repositorios: repositorios.notificaciones,
+    notificador: notificadorCanal,
+    generadorComprobante: crearGeneradorComprobantePdf(),
+    proveedorQr: crearProveedorQrPng(),
+    servicioContactos,
+    servicioQrViajes: servicioViajes,
+    servicioViajesConsulta: crearServicioViajesConsulta({ servicioViajes }),
+    servicioTarifas: casosTarifas,
+    reloj: relojSistema,
+    configuracion: Object.freeze({
+      reintentosMaximos: entorno.NOTIFICACIONES_REINTENTOS_MAXIMOS,
+      reintentoBaseMs: entorno.NOTIFICACIONES_REINTENTO_BASE_MS,
+      lote: entorno.OUTBOX_LOTE,
+    }),
+    logger,
+  }));
+
+  if (entorno.MENSAJERIA_ADAPTADOR === 'rabbitmq') {
+    consumidorEventos = crearConsumidorRabbit({
+      url: entorno.RABBITMQ_URL,
+      exchange: entorno.RABBITMQ_EXCHANGE,
+      queue: entorno.RABBITMQ_QUEUE,
+      procesador: (evento) => casosNotificaciones.procesarEvento(evento),
+      logger,
+      prefetch: entorno.RABBITMQ_PREFETCH,
+    });
+  } else {
+    const consumidorMemoria = crearConsumidorMemoria({
+      procesador: (evento) => casosNotificaciones.procesarEvento(evento),
+    });
+    publicadorEventos.destinatario = consumidorMemoria.procesar;
+    consumidorEventos = consumidorMemoria;
+  }
+
+  const reintentosNotificaciones = crearReintentosNotificaciones({
+    servicio: casosNotificaciones,
+    logger,
+    intervaloMs: entorno.NOTIFICACIONES_REINTENTO_BASE_MS,
+    lote: entorno.OUTBOX_LOTE,
+  });
+
   const autenticar = crearAutenticar({
     servicioTokens,
     repositorioSesiones: repositorios.sesiones,
@@ -472,19 +643,53 @@ export async function crearAplicacion({
     ventanaMs: entorno.RATE_LIMIT_LOGIN_VENTANA_MS,
   });
 
+  const conLimiteDeTiempo = (promesa, ms) => new Promise((resolver, rechazar) => {
+    const temporizador = setTimeout(
+      () => rechazar(new Error('verificación agotada por tiempo límite')),
+      ms,
+    );
+    promesa.then(
+      (valor) => {
+        clearTimeout(temporizador);
+        resolver(valor);
+      },
+      (error) => {
+        clearTimeout(temporizador);
+        rechazar(error);
+      },
+    );
+  });
+
   const verificarListo = async () => {
     if (!pool) {
       return true;
     }
     const { rows } = await pool.query(
-      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho, to_regclass('viajes.viajes') AS viajes, to_regclass('viajes.pasajeros') AS pasajeros, to_regclass('tarifas.parametros') AS tarifas_parametros, to_regclass('tarifas.cotizaciones') AS tarifas_cotizaciones, to_regclass('tarifas.metodos_pago') AS tarifas_metodos_pago, to_regclass('tarifas.ordenes') AS tarifas_ordenes, to_regclass('tarifas.operaciones') AS tarifas_operaciones, to_regclass('tarifas.liquidaciones') AS tarifas_liquidaciones, to_regclass('tarifas.liquidacion_ordenes') AS tarifas_liquidacion_ordenes",
+      "SELECT to_regclass('identidad.usuarios') AS identidad, to_regclass('clientes.perfiles') AS clientes, to_regclass('conductores.perfiles') AS conductores, to_regclass('ubicacion.posiciones_vigentes') AS ubicacion, to_regclass('despacho.solicitudes') AS despacho, to_regclass('viajes.viajes') AS viajes, to_regclass('viajes.pasajeros') AS pasajeros, to_regclass('viajes.qr_tokens') AS viajes_qr_tokens, to_regclass('tarifas.parametros') AS tarifas_parametros, to_regclass('tarifas.cotizaciones') AS tarifas_cotizaciones, to_regclass('tarifas.metodos_pago') AS tarifas_metodos_pago, to_regclass('tarifas.ordenes') AS tarifas_ordenes, to_regclass('tarifas.operaciones') AS tarifas_operaciones, to_regclass('tarifas.liquidaciones') AS tarifas_liquidaciones, to_regclass('tarifas.liquidacion_ordenes') AS tarifas_liquidacion_ordenes, to_regclass('notificaciones.notificaciones') AS notificaciones, to_regclass('notificaciones.comprobantes') AS notificaciones_comprobantes, to_regclass('notificaciones.tickets') AS notificaciones_tickets, to_regclass('despacho.outbox_eventos') AS outbox_despacho, to_regclass('tarifas.outbox_eventos') AS outbox_tarifas, to_regclass('viajes.outbox_eventos') AS outbox_viajes",
     );
-    return Boolean(rows[0]?.identidad && rows[0]?.clientes && rows[0]?.conductores &&
-      rows[0]?.ubicacion && rows[0]?.despacho && rows[0]?.viajes && rows[0]?.pasajeros &&
-      rows[0]?.tarifas_parametros && rows[0]?.tarifas_cotizaciones &&
-      rows[0]?.tarifas_metodos_pago && rows[0]?.tarifas_ordenes &&
-      rows[0]?.tarifas_operaciones && rows[0]?.tarifas_liquidaciones &&
-      rows[0]?.tarifas_liquidacion_ordenes);
+    const tablas = rows[0];
+    if (!(tablas?.identidad && tablas?.clientes && tablas?.conductores &&
+      tablas?.ubicacion && tablas?.despacho && tablas?.viajes && tablas?.pasajeros &&
+      tablas?.viajes_qr_tokens && tablas?.tarifas_parametros && tablas?.tarifas_cotizaciones &&
+      tablas?.tarifas_metodos_pago && tablas?.tarifas_ordenes &&
+      tablas?.tarifas_operaciones && tablas?.tarifas_liquidaciones &&
+      tablas?.tarifas_liquidacion_ordenes && tablas?.notificaciones &&
+      tablas?.notificaciones_comprobantes && tablas?.notificaciones_tickets &&
+      tablas?.outbox_despacho && tablas?.outbox_tarifas && tablas?.outbox_viajes)) {
+      return false;
+    }
+    if (clientesRedis) {
+      try {
+        await conLimiteDeTiempo(clientesRedis.comandos.ping(), entorno.REDIS_PING_TIMEOUT_MS);
+      } catch {
+        return false;
+      }
+    }
+    if (entorno.MENSAJERIA_ADAPTADOR === 'rabbitmq') {
+      // `iniciar` no lanza: intenta la conexión y devuelve si quedó establecida.
+      return publicadorEventos.iniciar();
+    }
+    return true;
   };
 
   const app = crearApp({
@@ -496,6 +701,7 @@ export async function crearAplicacion({
     casosDespacho,
     casosViajes,
     casosTarifas,
+    casosNotificaciones,
     autenticar,
     limitadorLogin,
     ejecutarIdempotente,
@@ -511,15 +717,22 @@ export async function crearAplicacion({
     casosDespacho,
     casosViajes,
     casosTarifas,
+    casosNotificaciones,
     repositorios,
     notificador,
+    notificadorCanal,
     servicioTokens,
     servicioIdentidad,
+    servicioContactos,
     servicioViajes,
     servicioMapas,
     servicioTarifas,
     pasarelaPagos,
     busEventosViajes,
+    publicadorEventos,
+    consumidorEventos,
+    relaysOutbox,
+    reintentosNotificaciones,
     hasher,
     verificarListo,
     limpiezaUbicacion,
@@ -527,6 +740,28 @@ export async function crearAplicacion({
     cerrar: async () => {
       limpiezaUbicacion.detener();
       vencimientosDespacho.detener();
+      reintentosNotificaciones.detener();
+      for (const relay of relaysOutbox) {
+        relay.detener();
+      }
+      if (typeof consumidorEventos?.cerrar === 'function') {
+        await consumidorEventos.cerrar();
+      } else {
+        consumidorEventos?.detener?.();
+      }
+      if (typeof publicadorEventos?.cerrar === 'function') {
+        await publicadorEventos.cerrar();
+      }
+      if (typeof busEventosViajes?.cerrar === 'function') {
+        await busEventosViajes.cerrar();
+      }
+      if (clientesRedis) {
+        await clientesRedis.comandos.quit().catch(() => {});
+        await clientesRedis.suscriptor.quit().catch(() => {});
+      }
+      if (cerrarUbicacion) {
+        await cerrarUbicacion();
+      }
       if (pool && !dependencias.pool) {
         await pool.end();
       }

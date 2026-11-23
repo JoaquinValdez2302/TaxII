@@ -1,6 +1,8 @@
 import {
   EventoDespacho, Oferta, SolicitudDespacho,
 } from '../../../dominio/despacho/modelos.js';
+import { crearRepositorioOutboxPg } from '../../mensajeria/repositorioOutboxPg.js';
+import { nuevoEventoOutbox } from '../../mensajeria/eventoOutbox.js';
 
 const VIOLACION_UNICIDAD = '23505';
 
@@ -92,6 +94,8 @@ async function transaccion(pool, ejecutar) {
 }
 
 export function crearRepositorioDespachoPg(pool) {
+  const outbox = crearRepositorioOutboxPg(pool, { esquema: 'despacho' });
+
   return {
     async crearSolicitud(solicitud) {
       try {
@@ -393,16 +397,26 @@ export function crearRepositorioDespachoPg(pool) {
     },
 
     async registrarEvento(evento) {
-      const { rows } = await pool.query(
-        `INSERT INTO despacho.eventos (${EVENTO})
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING ${EVENTO}`,
-        [
-          evento.id, evento.solicitudId, evento.tipo, evento.actorUsuarioId,
-          JSON.stringify(evento.datos ?? {}), evento.creadoEn,
-        ],
-      );
-      return mapearEvento(rows[0]);
+      // La fila del outbox se inserta en la MISMA transacción que el evento de negocio
+      // (ADR 12, decisión 2): nunca se publica a RabbitMQ dentro de la transacción.
+      return transaccion(pool, async (cliente) => {
+        const { rows } = await cliente.query(
+          `INSERT INTO despacho.eventos (${EVENTO})
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING ${EVENTO}`,
+          [
+            evento.id, evento.solicitudId, evento.tipo, evento.actorUsuarioId,
+            JSON.stringify(evento.datos ?? {}), evento.creadoEn,
+          ],
+        );
+        await outbox.guardar(nuevoEventoOutbox({
+          tipo: `despacho.${evento.tipo}`,
+          agregadoId: evento.solicitudId,
+          datos: evento.datos ?? {},
+          creadoEn: evento.creadoEn,
+        }), cliente);
+        return mapearEvento(rows[0]);
+      });
     },
 
     async listarEventos(solicitudId) {

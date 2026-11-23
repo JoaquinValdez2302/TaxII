@@ -50,6 +50,19 @@
  *   como desempate estable. M6 devuelve el desplazamiento ya resuelto y el total; M3 es quien
  *   decide el `siguienteCursor`, igual que en sus otras colas paginadas.
  * @property {(datos: {viajeId: string}) => Promise<Viaje|null>} obtenerViajeParaCalificar
+ * @property {(datos: {viajeId: string}) => Promise<{estado: string, conductorId: string, clienteUsuarioIds: string[]}|null>} obtenerParticipantesViaje
+ *   Participantes de un viaje para consumidores externos (M8): el pasajero principal y los
+ *   acompañantes en `clienteUsuarioIds` (el principal siempre primero) y el identificador de
+ *   usuario del conductor. `null` si el viaje no existe. No expone identificadores internos
+ *   de otros módulos ni datos de contacto.
+ * @property {(datos: {viajeId: string, solicitanteUsuarioId: string}) => Promise<{viajeId: string, tokenId: string, token: string, expiraEn: Date}|null>} emitirTokenQr
+ *   Emisión de un token QR opaco de un solo uso para iniciar el viaje (RF-8.3, ADR 13,
+ *   decisión 2). El token en claro viaja una única vez, de M6 al solicitante —el pasajero
+ *   principal, verificado por M6— y en la base sólo queda su hash con expiración
+ *   (`VIAJES_QR_TTL_MS`). Los rechazos de autorización o de estado se propagan como errores
+ *   de dominio (`VIAJE_AJENO`, `TRANSICION_NO_PERMITIDA`); devuelve `null` cuando el viaje no
+ *   existe o el servicio todavía no está cableado. La emisión NO usa `Idempotency-Key`:
+ *   la idempotencia persiste el cuerpo de la respuesta y el token no puede repetirse.
  *
  * @typedef {Object} Reloj
  * @property {() => Date} ahora

@@ -19,6 +19,12 @@ Se excluyen de la latencia HTTP normal:
 
 El SSE mantiene un span corto `taxii.sse.subscribe` y métricas propias de conexiones y eventos.
 
+Además de la telemetría OTLP, `GET /metricas` expone al operador y al administrador un resumen del
+proceso: `uptimeSegundos`, `lagEventLoop`, `cpu` y `memoria`. El bloque `cpu` informa el consumo del
+proceso con `process.cpuUsage()`: `porcentaje` puede superar 100 en máquinas multinúcleo. No es una
+métrica OTLP; sirve para las mediciones locales de `docs/mediciones.md`. `POST /metricas/reiniciar`
+reinicia el histograma de lag y la línea base de CPU entre escenarios.
+
 ## 2. Requisitos
 
 - Node.js **22.15.0 o superior** (`engines.node`).

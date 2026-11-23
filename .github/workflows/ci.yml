@@ -83,3 +83,141 @@ jobs:
       # SvelteKit 2.x tiene un advisory alto limitado a remote functions del
       # servidor, que esta SPA estática no usa. Se controla sólo lo crítico.
       - run: npm audit --audit-level=critical
+
+  e2e-memoria:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.15.0
+          cache: npm
+
+      - run: npm ci
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: npm run test:e2e
+        env:
+          CI: "true"
+          OTEL_HABILITADO: "false"
+          OTEL_SDK_DISABLED: "true"
+
+  e2e-contenedores:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.15.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: docker compose up --build -d db api web
+      - name: Esperar a los servicios
+        run: |
+          for intento in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/health >/dev/null && curl -fsS http://127.0.0.1:4173/ >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+      - run: npm run test:e2e
+        working-directory: web
+        env:
+          CI: "true"
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:4173
+          TAXII_API_BASE_URL: http://127.0.0.1:3000
+      - if: always()
+        run: docker compose down -v
+
+  integraciones:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: taxii
+          POSTGRES_USER: taxii
+          POSTGRES_PASSWORD: taxii
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U taxii -d taxii"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:3-management-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: taxii
+          RABBITMQ_DEFAULT_PASS: taxii
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+
+    env:
+      NODE_ENV: test
+      OTEL_HABILITADO: "false"
+      OTEL_SDK_DISABLED: "true"
+      PERSISTENCIA: postgres
+      DATABASE_URL: postgres://taxii:taxii@localhost:5432/taxii
+      JWT_SECRET: secreto-de-integracion-continua-con-mas-de-32-caracteres
+      JWT_EMISOR: taxii-ci
+      JWT_AUDIENCIA: taxii-ci
+      JWT_TTL_ACCESO_SEGUNDOS: 900
+      JWT_TTL_REFRESCO_SEGUNDOS: 2592000
+      BCRYPT_COSTO: 4
+      CORS_ORIGENES: http://localhost:3000
+      LOG_LEVEL: error
+      RATE_LIMIT_LOGIN_MAX: 100
+      RATE_LIMIT_LOGIN_VENTANA_MS: 60000
+      RECUPERACION_TTL_MS: 1800000
+      IDEMPOTENCIA_TTL_MS: 86400000
+      CACHE_ADAPTADOR: redis
+      REDIS_URL: redis://localhost:6379
+      MENSAJERIA_ADAPTADOR: rabbitmq
+      RABBITMQ_URL: amqp://taxii:taxii@localhost:5672
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.15.0
+          cache: npm
+
+      - run: npm ci
+      - run: npm run setup
+      - run: >-
+          node --test --test-concurrency=1
+          tests/integracion/cache-ttl-redis.test.js
+          tests/integracion/mensajeria-rabbit.test.js
+          tests/integracion/outbox-pg.test.js
+          tests/observabilidad/salud.test.js
+      - run: npm audit --audit-level=high

@@ -3,5 +3,7 @@ node_modules/
 build/
 coverage/
 dist/
+test-results/
+playwright-report/
 src/lib/api/tipos.generated.ts
 package-lock.json

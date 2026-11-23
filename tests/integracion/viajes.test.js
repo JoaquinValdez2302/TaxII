@@ -6,6 +6,9 @@ import {
   conductorListo, iniciarViaje, leerEventos, sesionOperador,
   sesionPasajero, viajeAsignado,
 } from '../ayudas/viajes.js';
+import {
+  generarTokenQr, hashearTokenQr,
+} from '../../src/dominio/viajes/valores.js';
 
 test('flujo M6 completo: apertura, arribo, inicio verificado y finalización', async (t) => {
   const app = await crearAppDePrueba();
@@ -546,4 +549,144 @@ test('SSE: un tercero no puede suscribirse al viaje', async (t) => {
 
   assert.equal(estado, 403);
   assert.equal(cuerpo.error.codigo, 'VIAJE_AJENO');
+});
+
+test('RF-8.3: el inicio con token QR funciona de punta a punta y el token no se filtra',
+  async (t) => {
+    const app = await crearAppDePrueba();
+    t.after(() => app.cerrar());
+
+    const { cliente, conductor, viaje } = await viajeAsignado(app);
+    await peticion(app.baseUrl, `/viajes/${viaje.id}/arribo`, {
+      method: 'POST', token: conductor.token,
+    });
+
+    // La emisión viaja por el caso de dominio (M8 la expondrá como QR más adelante).
+    const emision = await app.casosViajes.emitirTokenQr({
+      actor: { id: cliente.usuario.id, rol: 'pasajero' },
+      viajeId: viaje.id,
+    });
+    assert.equal(emision.viajeId, viaje.id);
+    assert.match(emision.token, /^[A-Za-z0-9_-]{43}$/);
+    assert.ok(emision.expiraEn);
+
+    // El flujo SSE queda abierto durante la emisión y el inicio: nada debe publicar el token.
+    const lectura = leerEventos(app.baseUrl, `/viajes/${viaje.id}/eventos`, {
+      token: cliente.token,
+      esperados: 3, // snapshot, conductor_arribo y viaje_iniciado
+    });
+    await new Promise((resolver) => setTimeout(resolver, 150));
+
+    const inicio = await peticion(app.baseUrl, `/viajes/${viaje.id}/inicio`, {
+      method: 'POST', token: conductor.token, body: { qrToken: emision.token },
+    });
+    assert.equal(inicio.estado, 200, JSON.stringify(inicio.cuerpo));
+    assert.equal(inicio.cuerpo.viaje.estado, 'en_curso');
+    assert.equal(inicio.cuerpo.viaje.codigoEmitido, false, 'el QR no exige el código');
+
+    // El token nunca vuelve a aparecer, ni en la respuesta del inicio ni en superficies de
+    // lectura ni en los eventos SSE.
+    const superficies = [
+      JSON.stringify(inicio.cuerpo),
+      JSON.stringify((await peticion(app.baseUrl, `/viajes/${viaje.id}`, {
+        token: conductor.token,
+      })).cuerpo),
+      JSON.stringify((await peticion(app.baseUrl, `/viajes/${viaje.id}`, {
+        token: cliente.token,
+      })).cuerpo),
+      JSON.stringify((await peticion(app.baseUrl, `/viajes/${viaje.id}/transiciones`, {
+        token: cliente.token,
+      })).cuerpo),
+      JSON.stringify((await peticion(app.baseUrl, '/viajes/me/activo', {
+        token: cliente.token,
+      })).cuerpo),
+    ];
+    for (const superficie of superficies) {
+      assert.ok(!superficie.includes(emision.token), 'el token QR no debe filtrarse');
+    }
+
+    const { eventos } = await lectura;
+    assert.ok(eventos.some((evento) => evento.tipo === 'viaje_iniciado'));
+    for (const evento of eventos) {
+      assert.ok(!JSON.stringify(evento).includes(emision.token));
+    }
+  });
+
+test('RF-8.3: la validación del inicio exige exactamente una prueba', async (t) => {
+  const app = await crearAppDePrueba();
+  t.after(() => app.cerrar());
+
+  const { conductor, viaje } = await viajeAsignado(app);
+  await peticion(app.baseUrl, `/viajes/${viaje.id}/arribo`, {
+    method: 'POST', token: conductor.token,
+  });
+
+  const sinPrueba = await peticion(app.baseUrl, `/viajes/${viaje.id}/inicio`, {
+    method: 'POST', token: conductor.token, body: {},
+  });
+  assert.equal(sinPrueba.estado, 400, JSON.stringify(sinPrueba.cuerpo));
+  assert.equal(sinPrueba.cuerpo.error.codigo, 'DATOS_INVALIDOS');
+
+  const ambas = await peticion(app.baseUrl, `/viajes/${viaje.id}/inicio`, {
+    method: 'POST', token: conductor.token,
+    body: { codigoVerificacion: '123456', qrToken: generarTokenQr() },
+  });
+  assert.equal(ambas.estado, 400);
+  assert.equal(ambas.cuerpo.error.codigo, 'DATOS_INVALIDOS');
+
+  const malFormado = await peticion(app.baseUrl, `/viajes/${viaje.id}/inicio`, {
+    method: 'POST', token: conductor.token, body: { qrToken: 'corto' },
+  });
+  assert.equal(malFormado.estado, 400);
+
+  const desconocido = await peticion(app.baseUrl, `/viajes/${viaje.id}/inicio`, {
+    method: 'POST', token: conductor.token,
+    body: { qrToken: generarTokenQr(), extra: true },
+  });
+  assert.equal(desconocido.estado, 400);
+
+  // Un token bien formado pero inexistente llega al dominio y responde QR_NO_VALIDO.
+  const inexistente = await peticion(app.baseUrl, `/viajes/${viaje.id}/inicio`, {
+    method: 'POST', token: conductor.token, body: { qrToken: generarTokenQr() },
+  });
+  assert.equal(inexistente.estado, 400, JSON.stringify(inexistente.cuerpo));
+  assert.equal(inexistente.cuerpo.error.codigo, 'QR_NO_VALIDO');
+
+  // El viaje sigue arribado: ninguno de los rechazos consumió nada ni avanzó el estado.
+  const detalle = await peticion(app.baseUrl, `/viajes/${viaje.id}`, {
+    token: conductor.token,
+  });
+  assert.equal(detalle.cuerpo.viaje.estado, 'arribado');
+});
+
+test('RF-8.3: un token QR ya consumido responde QR_NO_VALIDO por HTTP', async (t) => {
+  const app = await crearAppDePrueba();
+  t.after(() => app.cerrar());
+
+  const { cliente, conductor, viaje } = await viajeAsignado(app);
+  await peticion(app.baseUrl, `/viajes/${viaje.id}/arribo`, {
+    method: 'POST', token: conductor.token,
+  });
+
+  const emision = await app.casosViajes.emitirTokenQr({
+    actor: { id: cliente.usuario.id, rol: 'pasajero' },
+    viajeId: viaje.id,
+  });
+  const consumido = await app.repositorios.viajes.consumirTokenQr({
+    viajeId: viaje.id,
+    tokenHash: hashearTokenQr(emision.token),
+    ahora: new Date(),
+  });
+  assert.equal(consumido, true);
+
+  const inicio = await peticion(app.baseUrl, `/viajes/${viaje.id}/inicio`, {
+    method: 'POST', token: conductor.token, body: { qrToken: emision.token },
+  });
+  assert.equal(inicio.estado, 400, JSON.stringify(inicio.cuerpo));
+  assert.equal(inicio.cuerpo.error.codigo, 'QR_NO_VALIDO');
+
+  const detalle = await peticion(app.baseUrl, `/viajes/${viaje.id}`, {
+    token: conductor.token,
+  });
+  assert.equal(detalle.cuerpo.viaje.estado, 'arribado');
 });

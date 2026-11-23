@@ -13,6 +13,8 @@
  * recibe el desplazamiento ya validado por M3 y devuelve también el total para que M3 calcule
  * el `siguienteCursor` con las reglas comunes de paginación.
  */
+import { ROLES } from '../../dominio/identidad/Usuario.js';
+
 function aVistaDeViaje(viaje) {
   return {
     id: viaje.id,
@@ -29,7 +31,7 @@ function aVistaDeViaje(viaje) {
   };
 }
 
-export function crearServicioViajes({ repositorio }) {
+export function crearServicioViajes({ repositorio, casos = null }) {
   return {
     async listarHistorialCliente({ usuarioId, limite = 20, cursor }) {
       const inicio = Number.parseInt(cursor ?? '0', 10);
@@ -84,6 +86,23 @@ export function crearServicioViajes({ repositorio }) {
         ])],
       };
     },
+
+    /**
+     * RF-8.3, ADR 13 (decisión 2). Emisión del token QR para iniciar el viaje, delegando la
+     * autorización en el caso de dominio de M6: el `solicitanteUsuarioId` se presenta como
+     * pasajero y el caso exige que sea el pasajero principal del viaje. El token en claro
+     * sale una única vez, acá, hacia el solicitante. Cuando el destino aún no recibió los
+     * casos (composición pendiente) devuelve `null`; los rechazos de dominio se propagan.
+     */
+    async emitirTokenQr({ viajeId, solicitanteUsuarioId }) {
+      if (!casos) {
+        return null;
+      }
+      return casos.emitirTokenQr({
+        actor: { id: solicitanteUsuarioId, rol: ROLES.PASAJERO },
+        viajeId,
+      });
+    },
   };
 }
 
@@ -92,18 +111,24 @@ export function crearServicioViajes({ repositorio }) {
  * ADR 8, decisión 6: `composicion.js` inyecta este proxy en M2 y M3 antes de construir M6,
  * y una vez construido reemplaza el destino. Ningún módulo de dominio conoce el ciclo.
  *
+ * El reenvío es genérico (un `Proxy` que delega toda propiedad en el destino actual): un
+ * método nuevo del puerto, como `emitirTokenQr`, pasa sin tocar esta indirección ni la
+ * composición. Sólo `establecerDestino` es propio del proxy.
+ *
  * Cuando exista el bus de eventos de TP2, esta indirección desaparece.
  */
 export function crearServicioViajesDiferido(destinoInicial) {
   let destino = destinoInicial;
 
-  return {
-    establecerDestino(nuevo) {
-      destino = nuevo;
+  return new Proxy({}, {
+    get(_objetivo, propiedad) {
+      if (propiedad === 'establecerDestino') {
+        return (nuevo) => {
+          destino = nuevo;
+        };
+      }
+      const valor = Reflect.get(destino, propiedad);
+      return typeof valor === 'function' ? (...argumentos) => valor.apply(destino, argumentos) : valor;
     },
-    listarHistorialCliente: (datos) => destino.listarHistorialCliente(datos),
-    listarHistorialConductor: (datos) => destino.listarHistorialConductor(datos),
-    obtenerViajeParaCalificar: (datos) => destino.obtenerViajeParaCalificar(datos),
-    obtenerParticipantesViaje: (datos) => destino.obtenerParticipantesViaje(datos),
-  };
+  });
 }

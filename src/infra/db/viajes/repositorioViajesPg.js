@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import {
   PasajeroViaje, TRANSICIONES, TransicionViaje, Viaje,
 } from '../../../dominio/viajes/modelos.js';
+import { nuevoEventoOutbox } from '../../mensajeria/eventoOutbox.js';
+import { crearRepositorioOutboxPg } from '../../mensajeria/repositorioOutboxPg.js';
 
 const VIOLACION_UNICIDAD = '23505';
 
@@ -132,6 +135,7 @@ function mapearPasajero(fila) {
 const ACTIVOS = "('asignado', 'arribado', 'en_curso')";
 
 export function crearRepositorioViajesPg(pool) {
+  const outbox = crearRepositorioOutboxPg(pool, { esquema: 'viajes' });
   return {
     async crear(viaje) {
       try {
@@ -472,6 +476,59 @@ export function crearRepositorioViajesPg(pool) {
     },
 
     /**
+     * Emisión de un token QR (RF-8.3, ADR 13, decisión 2). La fila del viaje se bloquea con
+     * `FOR UPDATE` para serializar dos emisiones simultáneas: sin ese bloqueo, la segunda
+     * vería una instantánea anterior, su `UPDATE` no invalidaría el token recién insertado y
+     * el `INSERT` chocaría con el índice único parcial. Serializadas, la emisión posterior
+     * invalida la anterior (`consumido_en` = `emitidoEn` del nuevo token) y gana. El hash
+     * entra ya calculado: el repositorio nunca ve el token en claro.
+     */
+    async guardarTokenQr({ viajeId, tokenHash, emitidoEn, expiraEn, creadoPor }) {
+      return transaccion(pool, async (cliente) => {
+        const { rows: viaje } = await cliente.query(
+          'SELECT 1 FROM viajes.viajes WHERE id = $1 FOR UPDATE',
+          [viajeId],
+        );
+        if (!viaje[0]) {
+          return null;
+        }
+
+        await cliente.query(
+          `UPDATE viajes.qr_tokens
+              SET consumido_en = $2
+            WHERE viaje_id = $1 AND consumido_en IS NULL`,
+          [viajeId, emitidoEn],
+        );
+
+        const id = randomUUID();
+        const { rows } = await cliente.query(
+          `INSERT INTO viajes.qr_tokens
+              (id, viaje_id, token_hash, emitido_en, expira_en, consumido_en, creado_por)
+           VALUES ($1, $2, $3, $4, $5, NULL, $6)
+           RETURNING id, viaje_id, expira_en`,
+          [id, viajeId, tokenHash, emitidoEn, expiraEn, creadoPor],
+        );
+        return { id: rows[0].id, viajeId: rows[0].viaje_id, expiraEn: rows[0].expira_en };
+      });
+    },
+
+    /**
+     * Consumo atómico de un solo uso: el `UPDATE` condicional sólo deja pasar a una
+     * transacción, y únicamente si el hash coincide, el token sigue vigente y no expiró.
+     */
+    async consumirTokenQr({ viajeId, tokenHash, ahora }) {
+      const { rows } = await pool.query(
+        `UPDATE viajes.qr_tokens
+            SET consumido_en = $3
+          WHERE viaje_id = $1 AND token_hash = $2
+            AND consumido_en IS NULL AND expira_en > $3
+          RETURNING id`,
+        [viajeId, tokenHash, ahora],
+      );
+      return rows.length > 0;
+    },
+
+    /**
      * Compara contra el hash y resuelve el intento en una sola sentencia, de modo que el
      * contador no pierda incrementos ante intentos simultáneos. El acierto consume el código
      * poniendo `codigo_hash` en NULL: de ahí el "un solo uso".
@@ -514,23 +571,33 @@ export function crearRepositorioViajesPg(pool) {
 
     /**
      * La secuencia se calcula dentro de la misma sentencia que inserta, y el índice único
-     * `(viaje_id, secuencia)` impide duplicados si dos transiciones compitieran.
+     * `(viaje_id, secuencia)` impide duplicados si dos transiciones compitieran. La fila del
+     * outbox se escribe en la MISMA transacción que la transición (ADR 12, decisión 2): el
+     * evento se publica a RabbitMQ después del commit, nunca dentro de la transacción.
      */
     async registrarTransicion(transicion) {
-      const { rows } = await pool.query(
-        `INSERT INTO viajes.transiciones (${TRANSICION})
-         SELECT $1, $2,
-                COALESCE((SELECT max(secuencia) FROM viajes.transiciones WHERE viaje_id = $2), 0) + 1,
-                $3, $4, $5, $6, $7, $8, $9::jsonb, $10
-         RETURNING ${TRANSICION}`,
-        [
-          transicion.id, transicion.viajeId, transicion.tipo,
-          transicion.estadoAnterior, transicion.estadoNuevo,
-          transicion.actorUsuarioId, transicion.actorRol, transicion.motivo,
-          JSON.stringify(transicion.datos ?? {}), transicion.creadoEn,
-        ],
-      );
-      return mapearTransicion(rows[0]);
+      return transaccion(pool, async (cliente) => {
+        const { rows } = await cliente.query(
+          `INSERT INTO viajes.transiciones (${TRANSICION})
+           SELECT $1, $2,
+                  COALESCE((SELECT max(secuencia) FROM viajes.transiciones WHERE viaje_id = $2), 0) + 1,
+                  $3, $4, $5, $6, $7, $8, $9::jsonb, $10
+           RETURNING ${TRANSICION}`,
+          [
+            transicion.id, transicion.viajeId, transicion.tipo,
+            transicion.estadoAnterior, transicion.estadoNuevo,
+            transicion.actorUsuarioId, transicion.actorRol, transicion.motivo,
+            JSON.stringify(transicion.datos ?? {}), transicion.creadoEn,
+          ],
+        );
+        await outbox.guardar(nuevoEventoOutbox({
+          tipo: `viajes.${transicion.tipo}`,
+          agregadoId: transicion.viajeId,
+          datos: transicion.aEvento().datos,
+          creadoEn: transicion.creadoEn,
+        }), cliente);
+        return mapearTransicion(rows[0]);
+      });
     },
 
     async listarTransiciones({ viajeId, desdeSecuencia }) {

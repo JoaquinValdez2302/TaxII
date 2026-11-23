@@ -16,5 +16,81 @@ services:
       timeout: 3s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    container_name: taxii-redis
+    profiles: ["integraciones"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - taxii-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: taxii-rabbitmq
+    profiles: ["integraciones"]
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-taxii}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-taxii}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - taxii-rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build: .
+    container_name: taxii-api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: "development"
+      PORT: "3000"
+      PERSISTENCIA: "postgres"
+      DATABASE_URL: "postgres://taxii:taxii@db:5432/taxii"
+      JWT_SECRET: "secreto-de-integracion-continua-con-mas-de-32-caracteres"
+      JWT_EMISOR: "taxii-ci"
+      JWT_AUDIENCIA: "taxii-ci"
+      BCRYPT_COSTO: "4"
+      CORS_ORIGENES: "http://localhost:4173,http://127.0.0.1:4173"
+      CONFIAR_EN_PROXY: "true"
+      RATE_LIMIT_LOGIN_MAX: "${RATE_LIMIT_LOGIN_MAX:-200}"
+      UBICACION_INGESTA: "${UBICACION_INGESTA:-ingenua}"
+      UBICACION_LOTE_MAXIMO: "${UBICACION_LOTE_MAXIMO:-200}"
+      UBICACION_LOTE_ESPERA_MS: "${UBICACION_LOTE_ESPERA_MS:-100}"
+      CACHE_ADAPTADOR: "${CACHE_ADAPTADOR:-memoria}"
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
+      MENSAJERIA_ADAPTADOR: "${MENSAJERIA_ADAPTADOR:-memoria}"
+      RABBITMQ_URL: "${RABBITMQ_URL:-amqp://taxii:taxii@rabbitmq:5672}"
+      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE:-taxii.eventos}"
+      RABBITMQ_QUEUE: "${RABBITMQ_QUEUE:-taxii.m8.notificaciones}"
+      LOG_LEVEL: "info"
+      OTEL_HABILITADO: "false"
+      OTEL_SDK_DISABLED: "true"
+    ports:
+      - "3000:3000"
+    command: sh -c "node src/setup.js && node --import ./src/infra/observabilidad/otel-registro.mjs src/servidor.js"
+
+  web:
+    build: ./web
+    container_name: taxii-web
+    depends_on:
+      - api
+    ports:
+      - "4173:80"
+
 volumes:
   taxii-db-data:
+  taxii-redis-data:
+  taxii-rabbitmq-data:

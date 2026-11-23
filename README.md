@@ -10,7 +10,7 @@ arquitectura hexagonal y medición del rendimiento en Node.js.
 - El viaje tiene una máquina de estados, tarifa calculada en el servidor y seguimiento en tiempo real.
 - La variante del grupo es **viajes compartidos**: varios pasajeros pueden compartir un vehículo compatible.
 - La asignación debe ser consistente aun con aceptaciones, cancelaciones y solicitudes simultáneas.
-- La API se ejecuta con Node.js 22.15+, Express, PostgreSQL y Docker Compose, con telemetría OpenTelemetry opcional.
+- La API se ejecuta con Node.js 22.15+, Express, PostgreSQL y Docker Compose, con Redis y RabbitMQ opcionales detrás del perfil `integraciones` y telemetría OpenTelemetry opcional.
 
 ## Identificación del trabajo
 
@@ -38,7 +38,7 @@ El repositorio se construye por incrementos. Estado actual:
 | M5 — Solicitud y despacho | **Implementado** | Estimación, solicitud inmediata y desde reserva, candidatos, ofertas con vencimiento, asignación única, cancelación, cierre por falta de conductores y bitácora. Estrategia de la carrera en el ADR 4. |
 | M6 — Viajes y ciclo de vida | **Implementado, con variante C** | Máquina de estados, arribo, inicio verificado por código de un solo uso, finalización, tres cancelaciones con política de cargo, historial no destructivo y eventos en tiempo real por SSE. Incluye acompañantes, capacidad congelada, compatibilidad de ruta, cotización y reparto calculados por M7. Implementa el puerto `ServicioViajes`, con lo que M2 y M3 dejan de responder `503`. Decisiones en los ADR 8 y 9. |
 | M7 — Tarifas y pagos | **Implementado por completo (cortes 1a–5b)** | Parámetros versionados en PostgreSQL y memoria, cotizaciones con vencimiento expuestas por HTTP (`POST`/`GET /tarifas/cotizaciones`), administración de parámetros (`GET`/`PUT /admin/tarifas/parametros` con `Idempotency-Key`), tarifa final con reparto exacto en centavos y reemplazo de cancelación/estimación compartida que consume M6. Medios de pago **simulados** por pasajero (`GET`/`POST /tarifas/me/metodos-pago`, `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}`), sin exponer token, PAN ni CVV. **Órdenes de cobro con autorización y captura simuladas**: una orden por pagador al finalizar el viaje, consulta de la tarifa y del detalle (`GET /tarifas/viajes/{viajeId}`, `GET /tarifas/ordenes/{ordenId}`), historial del pasajero (`GET /tarifas/me/pagos`) y pago o reintento (`POST /tarifas/me/ordenes/{ordenId}/pago` con `Idempotency-Key`). Cargo de cancelación como orden `cancelacion` sin conductor, **reintegros totales o parciales** (`POST /admin/tarifas/ordenes/{ordenId}/reintegros`) e **historial financiero administrativo** (`GET /admin/tarifas/ordenes`). El corte 5b completa **RF-7.8 con liquidaciones al conductor**: alta (`POST /admin/tarifas/liquidaciones`, `201` al crear y `200` si la clave de negocio ya existía, con `Idempotency-Key`), historial administrativo (`GET /admin/tarifas/liquidaciones`), consulta del conductor (`GET /tarifas/me/liquidaciones`, `GET /tarifas/liquidaciones/{liquidacionId}`) y pago **simulado** (`POST /admin/tarifas/liquidaciones/{liquidacionId}/pago`, referencia `sim-liq-<id>`, con `Idempotency-Key`). El cobro, el reintegro y el pago de liquidaciones son simulados: no hay pasarela real, red ni transferencia. Decisiones en el ADR 11. |
-| M8 — Notificaciones y soporte | Pendiente | — |
+| M8 — Notificaciones y soporte | **Implementado** | Notificaciones por eventos durables (RabbitMQ + outbox transaccional), QR de verificación de un solo uso, comprobantes PDF, tickets de soporte y seguimiento de entregas con reintentos. Redis es la fuente de la posición vigente y su TTL, y el fanout del SSE por pub/sub. Decisiones en los ADR 12 y 13. |
 | M9 — Reservas | Pendiente | — |
 
 La planificación completa, las fases y el backlog están en [`docs/plan.md`](docs/plan.md).
@@ -60,7 +60,10 @@ El sistema corre de dos maneras, y la elección depende de qué se quiera demost
 El **modo en memoria** existe porque el sistema tiene que poder ejecutarse en una máquina que
 no tenga ninguna de las tecnologías instaladas. Todos los repositorios están detrás de
 puertos y hay un adaptador en memoria de cada uno, así que la API es idéntica: los mismos
-endpoints, las mismas validaciones, los mismos códigos de error y el mismo flujo de M1 a M6.
+endpoints, las mismas validaciones, los mismos códigos de error y el mismo flujo de M1 a M8.
+Redis y RabbitMQ no son la excepción: los dos selectores (`CACHE_ADAPTADOR` y
+`MENSAJERIA_ADAPTADOR`) vienen en `memoria` por omisión, de modo que el modo memoria arranca
+sin red ni credenciales.
 
 Lo que ese modo **no** demuestra, y conviene decirlo en la defensa: los índices únicos
 parciales, el `SELECT ... FOR UPDATE` del ADR 4, las transiciones condicionales en SQL y las
@@ -106,6 +109,27 @@ operador, porque el registro público sólo admite los roles `pasajero` y `chofe
 no se pueden habilitar conductores. `npm run setup` y `npm run seed` siguen siendo exclusivos
 de PostgreSQL, ya que aplican migraciones contra una base real.
 
+### Configuración
+
+Las variables de este corte (el listado completo está en `.env.example`):
+
+| Variable | Valores | Por omisión |
+|---|---|---|
+| `CACHE_ADAPTADOR` | `memoria` \| `redis` | `memoria` |
+| `REDIS_URL` | URL de Redis; obligatoria con `CACHE_ADAPTADOR=redis` | — |
+| `MENSAJERIA_ADAPTADOR` | `memoria` \| `rabbitmq` | `memoria` |
+| `RABBITMQ_URL` | URL AMQP; obligatoria con `MENSAJERIA_ADAPTADOR=rabbitmq` | — |
+
+Los dos selectores vienen en `memoria` a propósito: `npm ci && npm run dev:memoria` no
+necesita ninguna tecnología externa. Los adaptadores reales exigen `PERSISTENCIA=postgres`
+(el entorno rechaza la combinación con `memoria`), porque el outbox y la deduplicación de
+eventos viven en la base. Con `CACHE_ADAPTADOR=redis`, Redis es la fuente de la posición
+vigente y de su TTL, y el fanout del SSE viaja por pub/sub; con
+`MENSAJERIA_ADAPTADOR=rabbitmq`, los eventos durables de M8 salen por el exchange
+`taxii.eventos` y se consumen desde `taxii.m8.notificaciones`. El detalle de los contratos
+está en [`docs/integraciones.md`](docs/integraciones.md) y [`docs/eventos.md`](docs/eventos.md),
+y la operación, en [`docs/operacion.md`](docs/operacion.md).
+
 ### Inicio rápido automatizado
 
 Desde un clon limpio, un solo comando prepara y arranca todo:
@@ -149,9 +173,9 @@ npm test
 npm run dev
 ```
 
-La secuencia anterior instala las dependencias, levanta PostgreSQL y los servicios auxiliares,
-crea el esquema, carga los datos de prueba, ejecuta todos los tests y arranca la API en modo
-desarrollo. Los valores de `.env` son únicamente locales: no se deben subir secretos reales.
+La secuencia anterior instala las dependencias, levanta PostgreSQL, crea el esquema, carga
+los datos de prueba, ejecuta todos los tests y arranca la API en modo desarrollo. Los valores
+de `.env` son únicamente locales: no se deben subir secretos reales.
 
 Para detener los servicios:
 
@@ -164,6 +188,34 @@ Para eliminar también los volúmenes locales de la base de datos:
 ```bash
 docker compose down -v
 ```
+
+### Levantar Redis y RabbitMQ (opcional)
+
+Los dos brokers se ofrecen bajo el perfil `integraciones` de Compose y no se levantan por
+omisión: `docker compose up` arranca sólo la base y la API.
+
+```bash
+docker compose --profile integraciones up -d   # levanta además redis y rabbitmq
+```
+
+Con los brokers arriba, los selectores reales se activan por configuración (ver
+[Configuración](#configuración)):
+
+```
+CACHE_ADAPTADOR=redis
+REDIS_URL=redis://localhost:6379
+MENSAJERIA_ADAPTADOR=rabbitmq
+RABBITMQ_URL=amqp://taxii:taxii@localhost:5672
+```
+
+RabbitMQ expone su consola de administración en `http://localhost:15672` (usuario y
+contraseña `taxii`/`taxii`). `docker compose down` detiene también los servicios del perfil.
+
+En CI, el trabajo `integraciones` levanta PostgreSQL, Redis y RabbitMQ y corre los tests que
+exigen los adaptadores reales: `tests/integracion/cache-ttl-redis.test.js`,
+`tests/integracion/mensajeria-rabbit.test.js`, `tests/integracion/outbox-pg.test.js` y la
+verificación de `/ready` con dependencias. El comportamiento ante la caída de un broker y la
+recuperación están en [`docs/integraciones.md`](docs/integraciones.md).
 
 ## Frontend web
 
@@ -216,6 +268,7 @@ La documentación del cliente, sus decisiones de F0 y la estructura están en
 | `npm run carga` | Mide latencias p50/p95/p99 con 500 choferes reportando posición. |
 | `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |
 | `npm run test:watch` | Ejecuta los tests en modo vigilancia. |
+| `npm run test:e2e` | Ejecuta los tests de Playwright del frontend; en CI también contra contenedores. |
 | `npm run lint` | Ejecuta el linter. |
 
 Los tests de integración contra PostgreSQL requieren la base levantada y `npm run setup` aplicado.
@@ -375,8 +428,10 @@ la búsqueda espacial, que es la tarea pesada, no se pondría a prueba.
 
 Informa los percentiles p50/p95/p99 y el máximo de `POST /despacho/solicitudes`, cuántas de
 las 500 terminan asignadas y cuánto tarda la ráfaga entera en resolverse, la latencia de
-`/health` durante la ráfaga, y el lag del event loop y la memoria leídos de `GET /metricas`.
-El total se reconcilia: si alguna solicitud no aparece en ninguna fila, el informe lo avisa.
+`/health` durante la ráfaga, y el lag del event loop, la CPU del proceso y la memoria leídos de
+`GET /metricas`. El total se reconcilia: si alguna solicitud no aparece en ninguna fila, el
+informe lo avisa. `--duracion-segundos` y `--repeticiones` gobiernan la ventana y la cantidad de
+corridas, y `--salida` guarda las muestras crudas en JSON.
 
 Los dos sondeos —el del chofer por sus ofertas y el del pasajero por su solicitud— son del
 instrumento, no del sistema: un cliente real recibiría la oferta por push. Le suman un piso al
@@ -405,8 +460,8 @@ Tres parámetros del despacho gobiernan el resultado y conviene nombrarlos al in
 latencia sale bimodal: la mayoría se asigna en cientos de milisegundos, y la cola espera a que
 venzan las ofertas de los choferes que otra solicitud se llevó.
 
-`node scripts/carga.mjs --ayuda` lista el resto de las opciones. Las mediciones y la hipótesis
-previa van en [`docs/mediciones.md`](docs/mediciones.md).
+`node scripts/carga.mjs --ayuda` lista el resto de las opciones. La hipótesis, los resultados y
+la conclusión están en [`docs/mediciones.md`](docs/mediciones.md).
 
 El guion completo, las pruebas manuales y la evidencia en base están en
 [`docs/demostracion.md`](docs/demostracion.md).
@@ -564,11 +619,14 @@ Se deben comparar una versión ingenua y la solución final, midiendo al menos:
 - tiempo hasta la asignación;
 - pedidos por segundo;
 - lag máximo y p99 del event loop con `monitorEventLoopDelay`;
+- CPU del proceso con `process.cpuUsage()`;
 - memoria utilizada.
 
-Cada escenario se ejecuta durante al menos treinta segundos y se repite tres veces. Las hipótesis,
-el entorno, los comandos reproducibles, las tablas y las conclusiones están en
-[`docs/mediciones.md`](docs/mediciones.md).
+Cada escenario se ejecutó durante treinta segundos y se repitió tres veces. Las hipótesis, el
+entorno, los comandos reproducibles, las tablas y la conclusión están en
+[`docs/mediciones.md`](docs/mediciones.md). La versión con lotes se activa con
+`UBICACION_INGESTA=lotes` y no se adoptó como valor por defecto porque la medición no confirmó la
+hipótesis.
 
 ## Seguridad y observabilidad
 
@@ -592,6 +650,8 @@ el entorno, los comandos reproducibles, las tablas y las conclusiones están en
 - **Runtime:** Node.js 22.15+ con OpenTelemetry JS opcional.
 - **HTTP:** Express.
 - **Base de datos:** PostgreSQL.
+- **Caché y TTL:** Redis opcional (`CACHE_ADAPTADOR=redis`); en memoria, un map con expiración.
+- **Mensajería:** RabbitMQ opcional (`MENSAJERIA_ADAPTADOR=rabbitmq`); en memoria, entrega en proceso.
 - **Acceso a datos:** SQL directo mediante `pg`, con consultas parametrizadas.
 - **Módulos:** ECMAScript Modules (ESM), configurado con `"type": "module"`.
 - **Contenedores:** Docker Compose.
@@ -621,13 +681,16 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 
 ### Documentos requeridos por la cátedra
 
-- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 a M6.
+- [`openapi.yaml`](openapi.yaml) — contrato OpenAPI 3.1 de los módulos M1 a M8.
 - [`docs/api.md`](docs/api.md) — endpoints, códigos de respuesta, errores, idempotencia y roles.
 - [`docs/trazabilidad.md`](docs/trazabilidad.md) — requisito → operación → regla → prueba.
 - [`docs/adr/`](docs/adr/) — índice de decisiones, con alternativas descartadas.
 - [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.
 - [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado y respuestas a hallazgos.
 - [`docs/modelo.md`](docs/modelo.md) — entidades, invariantes, estados y diagrama del dominio.
+- [`docs/eventos.md`](docs/eventos.md) — catálogo de eventos durables de M8 (RabbitMQ).
+- [`docs/integraciones.md`](docs/integraciones.md) — Redis, RabbitMQ, outbox, readiness y degradación.
+- [`docs/operacion.md`](docs/operacion.md) — ejecución con o sin brokers, DLQ, métricas y troubleshooting.
 - [`docs/demostracion.md`](docs/demostracion.md) — guion de demostración, pruebas y evidencia.
 - [`docs/observabilidad.md`](docs/observabilidad.md) — activación, Grafana Cloud, dashboards, troubleshooting y rollback.
 

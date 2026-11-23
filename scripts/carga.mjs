@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { setTimeout as esperar } from 'node:timers/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { exigirBanderasCompletas } from '../src/infra/cli/argumentos.js';
 
 /**
@@ -21,7 +24,7 @@ import { exigirBanderasCompletas } from '../src/infra/cli/argumentos.js';
  *   - latencia p50, p95, p99 y máxima de las 500 POST /despacho/solicitudes simultáneas;
  *   - cuántas de las 500 terminan asignadas, y cuánto tarda la ráfaga en resolverse;
  *   - latencia de GET /health durante la ráfaga, el endpoint liviano que pide la sección 4.7;
- *   - lag del event loop y memoria, leídos del propio servidor en GET /metricas.
+ *   - lag del event loop, CPU del proceso y memoria, leídos de GET /metricas.
  *
  * El lag NO se estima desde afuera: lo informa el servidor con monitorEventLoopDelay, como
  * exige la sección 11.2. La latencia que ve este script mezcla lag con trabajo real; el
@@ -31,8 +34,9 @@ import { exigirBanderasCompletas } from '../src/infra/cli/argumentos.js';
  * instrumento: un cliente real recibiría la oferta por push. Suman un piso al tiempo hasta la
  * asignación, así que el informe los declara y los cuenta aparte.
  *
- * Lo que este script todavía NO hace, y falta para cerrar el bloque 7: comparar la versión
- * ingenua de la búsqueda contra la final. Hoy mide la implementación que existe.
+ * Para comparar las versiones ingenua y final se levanta el servidor dos veces con distinto
+ * UBICACION_INGESTA y se corre este mismo comando; cada escenario dura 30 segundos y se repite
+ * tres veces. Las muestras crudas se guardan con --salida.
  */
 
 const OPCIONES = {
@@ -40,6 +44,9 @@ const OPCIONES = {
   choferes: { type: 'string', default: '500' },
   pasajeros: { type: 'string', default: '500' },
   plazo: { type: 'string', default: '120' },
+  'duracion-segundos': { type: 'string', default: '30' },
+  repeticiones: { type: 'string', default: '3' },
+  salida: { type: 'string' },
   'intervalo-ubicacion': { type: 'string', default: '2000' },
   'intervalo-oferta': { type: 'string', default: '250' },
   'intervalo-sondeo': { type: 'string', default: '250' },
@@ -58,7 +65,8 @@ const { values: opciones, positionals } = parseArgs({
 exigirBanderasCompletas({
   opciones: Object.keys(OPCIONES),
   posicionales: positionals,
-  invocacionDirecta: 'node scripts/carga.mjs --propio --choferes 500 --duracion 45',
+  invocacionDirecta:
+    'node scripts/carga.mjs --choferes 500 --pasajeros 500 --duracion-segundos 30 --repeticiones 3',
 });
 
 const USO = `Uso:
@@ -69,7 +77,10 @@ const USO = `Uso:
   --url                    Base de un servidor ya levantado (http://localhost:3000)
   --choferes               Choferes simulados (500)
   --pasajeros              Pasajeros que piden un viaje simultáneamente (500)
-  --plazo                  Segundos máximos de espera a que la ráfaga se resuelva (120)
+  --plazo                  Tope duro de segundos por repetición; debe ser >= duración (120)
+  --duracion-segundos      Segundos que dura cada repetición (30)
+  --repeticiones           Cantidad de repeticiones por escenario (3)
+  --salida                 Archivo JSON donde se guardan los datos crudos (opcional)
   --intervalo-ubicacion    Milisegundos entre reportes de posición de cada chofer (2000)
   --intervalo-oferta       Milisegundos entre sondeos de ofertas de cada chofer (250)
   --intervalo-sondeo       Milisegundos entre sondeos de su solicitud de cada pasajero (250)
@@ -129,13 +140,17 @@ if (opciones.propio) {
 const CHOFERES = Number(opciones.choferes);
 const PASAJEROS = Number(opciones.pasajeros);
 const PLAZO_MS = Number(opciones.plazo) * 1000;
+const DURACION_MS = Number(opciones['duracion-segundos']) * 1000;
+const REPETICIONES = Number(opciones.repeticiones);
+const SALIDA = opciones.salida;
 const INTERVALO_UBICACION = Number(opciones['intervalo-ubicacion']);
 const INTERVALO_OFERTA = Number(opciones['intervalo-oferta']);
 const INTERVALO_SONDEO = Number(opciones['intervalo-sondeo']);
 const CONCURRENCIA = Number(opciones.concurrencia);
 
 for (const [nombre, valor] of Object.entries({
-  choferes: CHOFERES, pasajeros: PASAJEROS, plazo: PLAZO_MS, concurrencia: CONCURRENCIA,
+  choferes: CHOFERES, pasajeros: PASAJEROS, plazo: PLAZO_MS,
+  'duracion-segundos': DURACION_MS, repeticiones: REPETICIONES, concurrencia: CONCURRENCIA,
   'intervalo-ubicacion': INTERVALO_UBICACION, 'intervalo-oferta': INTERVALO_OFERTA,
   'intervalo-sondeo': INTERVALO_SONDEO,
 })) {
@@ -145,7 +160,12 @@ for (const [nombre, valor] of Object.entries({
   }
 }
 
-const SELLO = Date.now().toString(36);
+if (PLAZO_MS < DURACION_MS) {
+  console.error('--plazo debe ser mayor o igual que --duracion-segundos.');
+  process.exit(1);
+}
+
+const SELLO = randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
 const ORIGEN = { latitud: -34.6037, longitud: -58.3816 };
 const DESTINO = { latitud: -34.5889, longitud: -58.3930 };
 const DESPLAZAMIENTO_PASAJEROS = 10_001;
@@ -171,6 +191,7 @@ async function llamar(ruta, { method = 'GET', token, body, esperado } = {}) {
   try {
     respuesta = await fetch(`${BASE}${ruta}`, {
       method, headers: encabezados, body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(DURACION_MS),
     });
   } catch (error) {
     return { estado: 0, cuerpo: null, ms: performance.now() - comienzo, error };
@@ -224,8 +245,8 @@ async function registrar(rol, etiqueta) {
   };
 }
 
-async function prepararChofer(adminToken, indice) {
-  const chofer = await registrar('chofer', `chofer${indice}`);
+async function prepararChofer(adminToken, indice, repeticion) {
+  const chofer = await registrar('chofer', `r${repeticion}-chofer${indice}`);
 
   await llamar('/conductores/me', {
     method: 'PUT', token: chofer.token, esperado: 200,
@@ -236,7 +257,7 @@ async function prepararChofer(adminToken, indice) {
     method: 'POST', token: chofer.token, esperado: 201,
     body: {
       tipo: 'auto',
-      patente: `C${SELLO.slice(-3).toUpperCase()}${String(indice).padStart(3, '0')}`,
+      patente: `C${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`,
       marca: 'Fiat', modelo: 'Cronos', anio: 2021, capacidadPasajeros: 4, accesible: false,
     },
   });
@@ -273,8 +294,8 @@ async function prepararChofer(adminToken, indice) {
   return { ...chofer, vehiculoId, posicion };
 }
 
-async function prepararPasajero(indice) {
-  const pasajero = await registrar('pasajero', `pasajero${indice}`);
+async function prepararPasajero(indice, repeticion) {
+  const pasajero = await registrar('pasajero', `r${repeticion}-pasajero${indice}`);
   await llamar('/clientes/me', {
     method: 'PUT', token: pasajero.token, esperado: 200,
     body: { telefono: '+54 11 4444-0000' },
@@ -419,7 +440,7 @@ function bucleSalud(control, muestras) {
   })();
 }
 
-async function rafaga({ adminToken, choferes, pasajeros }) {
+async function rafaga({ adminToken, choferes, pasajeros, repeticion }) {
   await llamar('/metricas/reiniciar', { method: 'POST', token: adminToken });
 
   const control = { detenido: false };
@@ -443,20 +464,22 @@ async function rafaga({ adminToken, choferes, pasajeros }) {
   const comienzo = performance.now();
   const seguimientos = pasajeros.map((p) => pedirYSeguir(p, control, muestras, comienzo));
 
-  await Promise.race([
-    Promise.allSettled(seguimientos),
-    esperar(PLAZO_MS),
+  await Promise.all([
+    Promise.race([
+      Promise.allSettled(seguimientos),
+      esperar(PLAZO_MS),
+    ]),
+    esperar(DURACION_MS),
   ]);
   const segundos = (performance.now() - comienzo) / 1000;
+  const metricas = await llamar('/metricas', { token: adminToken });
 
   control.detenido = true;
   await Promise.allSettled([...seguimientos, ...tareasChoferes, tareaSalud]);
 
-  const metricas = await llamar('/metricas', { token: adminToken });
-
   return {
-    nombre: `${pasajeros.length} simultáneas`,
-    segundos, muestras, contadores,
+    nombre: `repetición ${repeticion}`,
+    repeticion, segundos, muestras, contadores,
     solicitud: resumir(muestras.solicitud, segundos),
     asignacion: resumir(muestras.asignacion, segundos),
     salud: resumir(muestras.salud, segundos),
@@ -479,6 +502,7 @@ function informar(resultados) {
   fila('POST /despacho/solicitudes p95', resultados.map((r) => col(ms(r.solicitud.p95))));
   fila('POST /despacho/solicitudes p99', resultados.map((r) => col(ms(r.solicitud.p99))));
   fila('POST /despacho/solicitudes máximo', resultados.map((r) => col(ms(r.solicitud.max))));
+  fila('POST /despacho/solicitudes por s', resultados.map((r) => col(r.solicitud.porSegundo.toFixed(1))));
 
   titulo('Resolución de la ráfaga');
   fila('asignadas', resultados.map((r) => col(r.asignacion.n)));
@@ -489,7 +513,7 @@ function informar(resultados) {
   fila('sin conductores', resultados.map((r) => col(r.muestras.sinConductores)));
   fila('canceladas', resultados.map((r) => col(r.muestras.canceladas)));
   fila('rechazadas al pedir', resultados.map((r) => col(r.muestras.rechazos.length)));
-  fila('sin resolver al vencer el plazo', resultados.map((r) => col(r.muestras.sinResolver)));
+  fila('sin resolver al cerrar ventana', resultados.map((r) => col(r.muestras.sinResolver)));
   fila('ráfaga resuelta en', resultados.map((r) => col(`${r.segundos.toFixed(1)} s`)));
 
   titulo('El resto de la API durante la ráfaga');
@@ -502,6 +526,8 @@ function informar(resultados) {
   fila('lag event loop p95', resultados.map((r) => col(ms(r.proceso?.lagEventLoop?.p95Ms ?? null))));
   fila('lag event loop p99', resultados.map((r) => col(ms(r.proceso?.lagEventLoop?.p99Ms ?? null))));
   fila('lag event loop máximo', resultados.map((r) => col(ms(r.proceso?.lagEventLoop?.maxMs ?? null))));
+  fila('CPU del proceso', resultados.map((r) => col(`${r.proceso?.cpu?.porcentaje ?? '—'} %`)));
+  fila('CPU total del proceso', resultados.map((r) => col(`${r.proceso?.cpu?.totalMs ?? '—'} ms`)));
   fila('memoria RSS', resultados.map((r) => col(`${r.proceso?.memoria?.rssMiB ?? '—'} MiB`)));
   fila('heap usado', resultados.map((r) => col(`${r.proceso?.memoria?.heapUsadoMiB ?? '—'} MiB`)));
 
@@ -543,6 +569,22 @@ function informar(resultados) {
   console.info('');
 }
 
+async function guardarSalida(resultados) {
+  await mkdir(dirname(SALIDA), { recursive: true });
+  const contenido = {
+    generadoEn: new Date().toISOString(),
+    parametros: {
+      url: BASE, choferes: CHOFERES, pasajeros: PASAJEROS,
+      duracionSegundos: DURACION_MS / 1000, repeticiones: REPETICIONES,
+      plazoSegundos: PLAZO_MS / 1000, intervaloUbicacion: INTERVALO_UBICACION,
+      intervaloOferta: INTERVALO_OFERTA, intervaloSondeo: INTERVALO_SONDEO,
+    },
+    resultados,
+  };
+  await writeFile(SALIDA, `${JSON.stringify(contenido, null, 2)}\n`);
+  console.info(`\nDatos crudos guardados en ${SALIDA}`);
+}
+
 // ─────────────────────────────── ejecución ───────────────────────────────
 
 const salud = await llamar('/health');
@@ -552,7 +594,10 @@ if (salud.estado !== 200) {
 }
 
 console.info(`Servidor: ${BASE}`);
-console.info(`Choferes: ${CHOFERES} · Pasajeros: ${PASAJEROS} · Plazo: ${PLAZO_MS / 1000} s`);
+console.info(
+  `Choferes: ${CHOFERES} · Pasajeros: ${PASAJEROS} · ` +
+  `Ventana: ${DURACION_MS / 1000} s · Repeticiones: ${REPETICIONES} · Plazo: ${PLAZO_MS / 1000} s`,
+);
 
 const admin = await llamar('/auth/login', {
   method: 'POST', esperado: 200,
@@ -567,15 +612,27 @@ if (verificacion.estado !== 200) {
   process.exit(1);
 }
 
-console.info(`\nPreparando ${PASAJEROS} pasajeros...`);
-const pasajeros = await enTandas(PASAJEROS, CONCURRENCIA, prepararPasajero);
+const resultados = [];
+for (let repeticion = 1; repeticion <= REPETICIONES; repeticion += 1) {
+  console.info(`\nRepetición ${repeticion} de ${REPETICIONES}`);
 
-console.info(`Preparando ${CHOFERES} choferes (10 peticiones cada uno)...`);
-const comienzoAlta = performance.now();
-const choferes = await enTandas(CHOFERES, CONCURRENCIA, (i) => prepararChofer(adminToken, i));
-console.info(`Listo en ${((performance.now() - comienzoAlta) / 1000).toFixed(1)} s.`);
+  console.info(`Preparando ${PASAJEROS} pasajeros...`);
+  const pasajeros = await enTandas(PASAJEROS, CONCURRENCIA, (i) =>
+    prepararPasajero(i, repeticion));
 
-informar([await rafaga({ adminToken, choferes, pasajeros })]);
+  console.info(`Preparando ${CHOFERES} choferes (10 peticiones cada uno)...`);
+  const comienzoAlta = performance.now();
+  const choferes = await enTandas(CHOFERES, CONCURRENCIA, (i) =>
+    prepararChofer(adminToken, i, repeticion));
+  console.info(`Listo en ${((performance.now() - comienzoAlta) / 1000).toFixed(1)} s.`);
+
+  resultados.push(await rafaga({ adminToken, choferes, pasajeros, repeticion }));
+}
+
+informar(resultados);
+if (SALIDA) {
+  await guardarSalida(resultados);
+}
 
 if (cerrarPropio) {
   console.info('  Con --propio el generador y el servidor comparten event loop, así que parte');

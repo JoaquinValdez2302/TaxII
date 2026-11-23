@@ -12,6 +12,8 @@ export default ts.config(
       '.svelte-kit/',
       'coverage/',
       'node_modules/',
+      'test-results/',
+      'playwright-report/',
       'src/lib/api/tipos.generated.ts'
     ]
   },

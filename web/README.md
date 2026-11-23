@@ -24,6 +24,8 @@ npm run lint         # ESLint flat config
 npm run format       # Prettier
 npm run test         # Vitest + Testing Library + MSW (jsdom)
 npm run test:watch   # Vitest en modo watch
+npm run test:e2e     # Playwright: levanta API en memoria y Vite, o usa PLAYWRIGHT_BASE_URL
+npm run test:e2e:install # instala Chromium y sus dependencias de sistema
 npm run api:types    # regenera src/lib/api/tipos.generated.ts desde ../openapi.yaml
 ```
 
@@ -76,6 +78,14 @@ Vitest corre en jsdom con Testing Library, `jest-dom` y MSW. La suite de F0 cubr
 - normalización de errores del contrato;
 - parser incremental de marcos SSE;
 - render, validación y submit exitoso de la página de login.
+
+Playwright cubre el login por rol, los listados de administrador/operador por API y un viaje
+completo desde la interfaz. Sin variables levant API en memoria (`http://127.0.0.1:3000`) y Vite
+(`http://127.0.0.1:5173`). Para apuntar a contenedores:
+
+```bash
+PLAYWRIGHT_BASE_URL=http://127.0.0.1:4173 TAXII_API_BASE_URL=http://127.0.0.1:3000 npm run test:e2e
+```
 
 ## Auditoría de dependencias
 

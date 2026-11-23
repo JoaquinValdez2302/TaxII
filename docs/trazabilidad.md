@@ -1,4 +1,4 @@
-# Matriz de trazabilidad — Incrementos M3, M4, M5, M6 y M7
+# Matriz de trazabilidad — Incrementos M3, M4, M5, M6, M7 y M8
 
 M1/M2 ya contaban con casos de uso y pruebas. La matriz se extiende en cada incremento;
 los demás módulos se incorporarán durante las siguientes fases.
@@ -152,6 +152,49 @@ dentro de `tarifas.operaciones`.
 | Alta de liquidación con `201`/`200` según la clave de negocio | `POST /admin/tarifas/liquidaciones` | RF-7.8: `creada: true` responde `201`; una clave `(conductor, desde, hasta)` existente responde `200` con `creada: false` y no recalcula |
 | Idempotencia de liquidaciones por actor y por actor+liquidación | `rutas/adminTarifas.js` | `tarifas.liquidacion:{actorId}` y `tarifas.liquidacion-pago:{actorId}:{liquidacionId}` evitan colisiones entre operadores |
 
+## M8 — Notificaciones, documentos y soporte (ADR 12 y ADR 13)
+
+M8 es un consumidor de eventos, no un orquestador: procesa los eventos durables del outbox
+(ADR 12) y pide datos a los módulos dueños por los puertos `ServicioViajesConsulta`,
+`ServicioQrViajes`, `ServicioTarifasConsulta` y `ServicioContactos`. Los estados viven como
+datos en `src/dominio/notificaciones/modelos.js`. Evidencia del incremento: `src/dominio/notificaciones/`,
+migraciones 023 (outbox), 024 (`viajes.qr_tokens`) y 025 (`notificaciones`), `tests/dominio/notificaciones/`,
+`tests/integracion/notificaciones-http.test.js`, `tests/seguridad/notificaciones.test.js`,
+`tests/integracion/cache-ttl-redis.test.js`, `tests/integracion/bus-eventos-redis.test.js`,
+`tests/integracion/mensajeria-rabbit.test.js`, `tests/integracion/consumidor-rabbit.test.js` y
+`tests/integracion/outbox-pg.test.js`.
+
+| Requisito | Operación OpenAPI | Regla / caso de uso | Pruebas |
+|---|---|---|---|
+| RF-8.1 | `procesarEvento` (consumidor del outbox); `GET /notificaciones`, `GET /notificaciones/{id}` | Hitos de viaje desde los eventos `viajes.*` (`VIAJE_CREADO`, `CONDUCTOR_ARRIBO`, `VIAJE_INICIADO`, `VIAJE_FINALIZADO`, `VIAJE_CANCELADO`) y asignación desde `despacho.solicitud_asignada` (`CONDUCTOR_ASIGNADO`), por el canal preferido del cliente con default `email` | `tests/dominio/notificaciones/consumidor.test.js`; `tests/integracion/notificaciones-http.test.js`; `tests/seguridad/notificaciones.test.js` |
+| RF-8.2 | `procesarEvento`; activación desde reserva `POST /despacho/solicitudes/desde-reserva` (M5) | Mecanismo de notificación por eventos ya implementado; los hitos propios de reserva (creación, confirmación, recordatorio) se emitirán cuando M9 los genere y el consumidor ya los admite por el evento de asignación | `tests/dominio/notificaciones/consumidor.test.js` |
+| RF-8.3 | `POST /documentos/qr/viajes/{viajeId}` | `emitirQr`: token opaco de un solo uso emitido por M6 (`ServicioQrViajes.emitirTokenQr`), sólo su hash en `viajes.qr_tokens`, TTL `VIAJES_QR_TTL_MS` y único vigente por índice parcial; el token nunca se persiste en M8 ni se registra | `tests/dominio/notificaciones/servicio.test.js`; `tests/integracion/notificaciones-http.test.js`; `tests/seguridad/notificaciones.test.js` |
+| RF-8.4 | `procesarEvento` (comprobante tras finalización o captura); `POST /documentos/comprobantes/viajes/{viajeId}`, `GET /documentos/comprobantes/{id}` | `GeneradorComprobante` (PDF determinista detrás de puerto, `pdf-lib`): un PDF por `(referencia, usuario, tipo)` con hash SHA-256 verificable; sin código de inicio ni datos de terceros | `tests/dominio/notificaciones/servicio.test.js`; `tests/integracion/notificaciones-http.test.js` |
+| RF-8.5 | `POST /documentos/comprobantes/viajes/{viajeId}` (regenera o devuelve el existente); `POST /notificaciones/{id}/reenviar` | `generarComprobanteViaje` no duplica el PDF; `reenviarNotificacion` crea un intento nuevo sólo sobre una notificación `fallida`, con `Idempotency-Key` | `tests/integracion/notificaciones-http.test.js`; `tests/seguridad/notificaciones.test.js` |
+| RF-8.6 | `GET /notificaciones/{id}/intentos`; trabajo periódico `reintentosNotificaciones` | `listarIntentos` (seguimiento de entregas, número atómico por repositorio) y reintento automático con backoff hasta `NOTIFICACIONES_REINTENTOS_MAXIMOS`; agotado, la notificación queda `fallida` con su historial | `tests/dominio/notificaciones/servicio.test.js`; `tests/integracion/notificaciones-http.test.js` |
+| RF-8.7 | `POST`/`GET /tickets`, `GET /tickets/{id}`, `POST /tickets/{id}/estado` | `abrirTicket` (sólo participante si referencia un viaje), `cambiarEstadoTicket` con `TRANSICIONES_TICKET` y `UPDATE` condicional, historial append-only en `historial_tickets` | `tests/dominio/notificaciones/servicio.test.js`; `tests/integracion/notificaciones-http.test.js`; `tests/seguridad/notificaciones.test.js` |
+| RF-8.8 | Consumidor RabbitMQ (`MENSAJERIA_ADAPTADOR=rabbitmq`) | Cola durable `taxii.m8.notificaciones` con ack sólo tras persistir el efecto, `nack` con reintento (5 fallos → DLQ) y deduplicación por `eventoId`; en memoria el relay entrega en proceso con la misma interfaz | `tests/integracion/mensajeria-rabbit.test.js`; `tests/integracion/consumidor-rabbit.test.js`; `tests/integracion/outbox-pg.test.js` |
+
+### Infraestructura del incremento (RNF-10, RNF-11 y T-022)
+
+| Requisito | Operación / componente | Regla / caso de uso | Pruebas |
+|---|---|---|---|
+| RNF-10 | Exchange `topic` durable `taxii.eventos`, routing key `{modulo}.{tipo}`; tablas `despacho`/`viajes`/`tarifas.outbox_eventos` (migración 023) | Mensajería asíncrona con outbox transaccional: la fila se inserta en la misma transacción que el hecho de negocio y un relay por módulo publica después del commit con `FOR UPDATE SKIP LOCKED` y backoff acotado | `tests/integracion/mensajeria-rabbit.test.js`; `tests/integracion/outbox-pg.test.js` |
+| RNF-11 | `CACHE_ADAPTADOR=redis`; claves `ubicacion:vigente:{id}` y `ubicacion:celda:{geohash}`; canal pub/sub `taxii:viaje:{id}` | Redis administra el estado efímero con TTL e invalidación: `EXPIRE` igual a `UBICACION_TTL_MS`, actualización atómica last-write-wins por script Lua y fanout del SSE por pub/sub con conexión de comandos y conexión suscriptora separadas | `tests/integracion/cache-ttl-redis.test.js`; `tests/integracion/bus-eventos-redis.test.js` |
+| T-022 | Selectores `CACHE_ADAPTADOR` y `MENSAJERIA_ADAPTADOR`; perfil Compose `integraciones` y trabajo de CI `integraciones` | Adaptadores reales sólo con `PERSISTENCIA=postgres`; los defaults `memoria` mantienen `npm run dev:memoria` sin brokers. `/ready` verifica Redis y RabbitMQ con timeout corto; `/health` sigue sin dependencias | `tests/integracion/cache-ttl-redis.test.js`; `tests/integracion/mensajeria-rabbit.test.js`; `tests/observabilidad/salud.test.js` |
+
+### Decisiones de diseño asociadas
+
+| Decisión | Dónde | Por qué |
+|---|---|---|
+| M8 consume eventos, no consulta tablas ajenas | `src/dominio/notificaciones/servicio.js` | ADR 13, decisión 1 |
+| El QR envuelve un token opaco de M6, no el código | `viajes.qr_tokens` + `ServicioQrViajes` | ADR 13, decisión 2 |
+| Reintentos con seguimiento y backoff acotado | `reintentos.js` + `intentos_notificacion` | ADR 13, decisión 3 |
+| Comprobantes PDF y tickets con historial | `comprobantes` + `tickets`/`historial_tickets` | ADR 13, decisión 4 |
+| Estados como datos (`TRANSICIONES_TICKET`) | `src/dominio/notificaciones/modelos.js` | ADR 13, decisión 5 |
+| Outbox transaccional y relay por módulo | `src/infra/mensajeria/` + migración 023 | ADR 12, decisión 2 |
+| Deduplicación por `eventoId` antes de todo efecto | `eventos_procesados` + claves de negocio | ADR 12, decisión 2 |
+
 ## Límite de evidencia
 
 - Las pruebas en memoria y HTTP no sustituyen a las pruebas PostgreSQL. Estas últimas
@@ -192,15 +235,22 @@ dentro de `tarifas.operaciones`.
   implementados**; RF-7.7 cubre órdenes y operaciones (incluido `reintegro`), y las
   liquidaciones de RF-7.8 se consultan en sus propios endpoints, no dentro de
   `tarifas.operaciones`.
-- El **bus de eventos del SSE es en proceso**: con varias instancias, un suscriptor sólo
-  recibe en vivo lo originado en la suya. La recuperación por `Last-Event-ID` lee el
-  historial desde la base y lo compensa.
+- El **bus de eventos del SSE** es en proceso por omisión (`CACHE_ADAPTADOR=memoria`); con
+  `CACHE_ADAPTADOR=redis` el fanout viaja por pub/sub en un canal por viaje
+  (`taxii:viaje:{id}:eventos`), de modo que una instancia que publica retransmite a todas las
+  suscritas (ADR 12, decisión 1). En ambos modos la recuperación por `Last-Event-ID` lee el
+  historial desde la base y no depende del bus.
 - Riesgo residual del ADR 8: si el proceso cae entre la cancelación del viaje y la reapertura
   de la solicitud, queda una solicitud asignada a un conductor liberado hasta que la tarea de
   vencimientos de M5 la cierre.
-- La **tarea pesada** (500 choferes, una posición cada 2 segundos) se mide en la Fase 2
-  con la versión ingenua ya implementada; la versión final depende de esas mediciones (ADR 5).
-- Los endpoints no emiten eventos RabbitMQ todavía; se incorporarán al integrar TP2.
+- La **tarea pesada** (500 choferes, una posición cada 2 segundos) está medida en
+  `docs/mediciones.md` con la versión ingenua y la versión con lotes (ADR 5); la adopción de
+  Redis para la vigencia (ADR 12) obliga a remedirla y comparar la variante Redis contra las
+  dos anteriores.
+- Los módulos emisores publican **eventos durables por RabbitMQ** a través del outbox
+  transaccional (migración 023, relay con `FOR UPDATE SKIP LOCKED`) y M8 los consume desde
+  `taxii.m8.notificaciones` con deduplicación por `eventoId`; los adaptadores reales se
+  verifican en el trabajo de CI `integraciones` (ADR 12).
 
 ## Familia de identificadores
 

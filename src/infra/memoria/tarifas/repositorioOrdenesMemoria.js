@@ -5,6 +5,7 @@ import {
   ESTADO_ORDEN_REINTEGRADA_TOTAL, ESTADOS_ORDEN_LIQUIDABLES, ESTADOS_ORDEN_REINTEGRABLES,
   OperacionPago, OrdenCobro, TIPO_OPERACION_REINTEGRO,
 } from '../../../dominio/tarifas/modelos.js';
+import { nuevoEventoOutbox } from '../../mensajeria/eventoOutbox.js';
 
 /**
  * Adaptador en memoria de `RepositorioOrdenes`. Reproduce la semántica del adaptador
@@ -22,8 +23,15 @@ import {
  * composición pasa el mismo objeto a los dos adaptadores para emular el `UNIQUE (orden_id)` de
  * `tarifas.liquidacion_ordenes`. Sin él, el adaptador de liquidaciones no puede marcar órdenes
  * y el reintegro no ve la restricción; la garantía real sigue siendo la de PostgreSQL.
+ *
+ * `outbox` es opcional: cuando se pasa un repositorio de outbox, cada operación recién
+ * registrada también se encola allí (la repetición idempotente no encola dos veces), con la
+ * misma forma que el adaptador PostgreSQL.
  */
-export function crearRepositorioOrdenesMemoria({ ordenesEnLiquidacion = new Set() } = {}) {
+export function crearRepositorioOrdenesMemoria({
+  ordenesEnLiquidacion = new Set(),
+  outbox = null,
+} = {}) {
   const ordenes = new Map();
   const operaciones = [];
   const clavesOperacion = new Set();
@@ -46,14 +54,30 @@ export function crearRepositorioOrdenesMemoria({ ordenesEnLiquidacion = new Set(
   function registrarSinAwait(operacion) {
     const clave = claveOperacion(operacion);
     if (clavesOperacion.has(clave)) {
-      return clonarOperacion(operaciones.find(
-        (existente) => claveOperacion(existente) === clave,
-      ));
+      return {
+        operacion: clonarOperacion(operaciones.find(
+          (existente) => claveOperacion(existente) === clave,
+        )),
+        insertada: false,
+      };
     }
     const guardada = clonarOperacion(operacion);
     operaciones.push(guardada);
     clavesOperacion.add(clave);
-    return clonarOperacion(guardada);
+    return { operacion: clonarOperacion(guardada), insertada: true };
+  }
+
+  /** Contraparte del outbox del adaptador PostgreSQL: sólo la operación recién insertada. */
+  async function emitirOutbox(operacion) {
+    if (!outbox) {
+      return;
+    }
+    await outbox.guardar(nuevoEventoOutbox({
+      tipo: `tarifas.${operacion.tipo}`,
+      agregadoId: operacion.ordenId,
+      datos: operacion.aPublico(),
+      creadoEn: operacion.ocurridoEn,
+    }));
   }
 
   /** Ventana inclusiva en UTC: `desde` al inicio del día y `hasta` al inicio del siguiente. */
@@ -229,8 +253,15 @@ export function crearRepositorioOrdenesMemoria({ ordenesEnLiquidacion = new Set(
       });
       ordenes.set(actualizada.id, actualizada);
 
+      const recienInsertadas = [];
       for (const operacion of nuevas) {
-        registrarSinAwait(operacion);
+        const { insertada } = registrarSinAwait(operacion);
+        if (insertada) {
+          recienInsertadas.push(operacion);
+        }
+      }
+      for (const operacion of recienInsertadas) {
+        await emitirOutbox(operacion);
       }
       return clonarOrden(actualizada);
     },
@@ -271,7 +302,7 @@ export function crearRepositorioOrdenesMemoria({ ordenesEnLiquidacion = new Set(
       });
       ordenes.set(actualizada.id, actualizada);
 
-      const operacion = registrarSinAwait(new OperacionPago({
+      const { operacion } = registrarSinAwait(new OperacionPago({
         id: randomUUID(),
         ordenId: existente.id,
         tipo: TIPO_OPERACION_REINTEGRO,
@@ -283,12 +314,17 @@ export function crearRepositorioOrdenesMemoria({ ordenesEnLiquidacion = new Set(
         ocurridoEn: ahora,
         actorUsuarioId,
       }));
+      await emitirOutbox(operacion);
 
       return { orden: clonarOrden(actualizada), operacion };
     },
 
     async registrarOperacion(operacion) {
-      return registrarSinAwait(operacion);
+      const { operacion: guardada, insertada } = registrarSinAwait(operacion);
+      if (insertada) {
+        await emitirOutbox(guardada);
+      }
+      return guardada;
     },
 
     async listarOperaciones(ordenId) {
