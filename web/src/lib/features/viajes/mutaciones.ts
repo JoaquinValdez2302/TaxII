@@ -1,8 +1,10 @@
 import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 import { CLAVE_HISTORIAL_VIAJES } from '$lib/features/clientes/queries.js';
+import { CLAVE_OPERADOR } from '$lib/features/operador/queries.js';
 import {
   cancelarViajeCliente,
   cancelarViajeConductor,
+  cancelarViajeOperador,
   crearViaje,
   declararArribo,
   emitirCodigoVerificacion,
@@ -137,6 +139,26 @@ export function usarMutacionCancelarViajeConductor() {
       cliente.setQueryData(CLAVE_VIAJE(respuesta.viaje.id), respuesta.viaje);
       cliente.setQueryData(CLAVE_VIAJE_ACTIVO, null);
       void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE_ACTIVO });
+    }
+  }));
+}
+
+/**
+ * Cancelación asistida por operación. Además del detalle, invalida la cola del panel operativo:
+ * un viaje cancelado deja de pertenecer a `activo` y pasa al filtro `cancelado`.
+ */
+export function usarMutacionCancelarViajeOperador() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ viajeId, datos, claveIdempotencia }: VariablesCancelacion) =>
+      cancelarViajeOperador(viajeId, datos, claveIdempotencia),
+    onSuccess: (respuesta) => {
+      cliente.setQueryData(CLAVE_VIAJE(respuesta.viaje.id), respuesta.viaje);
+      cliente.setQueryData(CLAVE_VIAJE_ACTIVO, null);
+      void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE_ACTIVO });
+      void cliente.invalidateQueries({ queryKey: CLAVE_OPERADOR });
+      void cliente.invalidateQueries({ queryKey: CLAVE_HISTORIAL_VIAJES });
     }
   }));
 }

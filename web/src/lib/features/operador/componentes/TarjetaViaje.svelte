@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ArrowRight } from '@lucide/svelte';
   import { CLASES_ESTADO_VIAJE, ETIQUETAS_ESTADO_VIAJE } from '$lib/features/operador/estado.js';
   import { formatearFecha, idCorto, resumenPunto } from '$lib/features/operador/formato.js';
   import type { Viaje } from '$lib/features/operador/tipos.js';
@@ -75,4 +76,14 @@
       {/if}
     </ul>
   {/if}
+
+  <div class="mt-auto flex justify-end pt-4">
+    <a
+      href={`/operador/viajes/${viaje.id}`}
+      class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border bg-background px-4 py-2 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    >
+      Ver detalle
+      <ArrowRight class="size-4" aria-hidden="true" />
+    </a>
+  </div>
 </article>

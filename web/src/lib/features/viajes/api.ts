@@ -120,3 +120,22 @@ export function cancelarViajeConductor(
     }
   );
 }
+
+/**
+ * Cancelación de operación: admite los tres estados activos, incluso `en_curso`, no genera
+ * cargo y cierra la solicitud en vez de reabrirla.
+ */
+export function cancelarViajeOperador(
+  viajeId: string,
+  datos: DatosCancelacionViaje,
+  claveIdempotencia: string
+): Promise<RespuestaCancelacionViaje> {
+  return solicitar<RespuestaCancelacionViaje>(
+    `/viajes/${encodeURIComponent(viajeId)}/cancelacion-operador`,
+    {
+      method: 'POST',
+      cuerpo: datos,
+      idempotencyKey: claveIdempotencia
+    }
+  );
+}

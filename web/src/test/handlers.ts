@@ -6,6 +6,33 @@ import { http, HttpResponse } from 'msw';
  */
 export const handlers = [
   http.get('*/api/viajes/me/activo', () => HttpResponse.json({ viaje: null })),
+  // Detalle de viaje: por defecto el viaje no existe. Las suites que prueban la pantalla de
+  // detalle instalan su propio handler con `servidor.use(...)`.
+  http.get('*/api/viajes/:viajeId', ({ params }) =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'VIAJE_NO_ENCONTRADO',
+          mensaje: `El viaje ${String(params.viajeId)} no existe.`,
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
+  // Cancelación de operación: mismo valor por defecto que el detalle.
+  http.post('*/api/viajes/:viajeId/cancelacion-operador', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'VIAJE_NO_ENCONTRADO',
+          mensaje: 'El viaje no existe.',
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
   // Colas de operación vacías por defecto. Cada suite las reemplaza con `servidor.use(...)`.
   http.get('*/api/operador/viajes', () =>
     HttpResponse.json({ viajes: [], siguienteCursor: null, total: 0 })

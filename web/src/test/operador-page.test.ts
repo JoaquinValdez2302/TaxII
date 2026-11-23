@@ -154,6 +154,24 @@ describe('panel de operación', () => {
     );
   });
 
+  it('enlaza cada viaje con su detalle desde la tarjeta', async () => {
+    const viaje = crearViaje('00000000-0000-4000-8000-000000000908', {
+      origen: { ...ORIGEN, direccion: 'Origen con detalle' }
+    });
+
+    instalarViajes(() => ({
+      cuerpo: { viajes: [viaje], siguienteCursor: null, total: 1 }
+    }));
+
+    renderPagina();
+
+    const enlace = await screen.findByRole('link', { name: 'Ver detalle' });
+    expect(enlace).toHaveAttribute('href', `/operador/viajes/${viaje.id}`);
+
+    enlace.focus();
+    expect(document.activeElement).toBe(enlace);
+  });
+
   it('consulta las solicitudes con estado=buscando al cambiar de pestaña', async () => {
     instalarViajes(() => ({
       cuerpo: { viajes: [], siguienteCursor: null, total: 0 }
