@@ -43,7 +43,75 @@ describe('página de inicio de sesión', () => {
     expect(screen.getByLabelText('Email')).toBeInTheDocument();
     const contrasena = screen.getByLabelText('Contraseña');
     expect(contrasena).toHaveAttribute('type', 'password');
+    const alternarVisibilidad = screen.getByRole('button', { name: 'Mostrar contraseña' });
+    expect(alternarVisibilidad).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: /ingresar/i })).toBeEnabled();
+  });
+
+  it('alterna la visibilidad de la contraseña sin perder el valor', async () => {
+    const usuario = userEvent.setup();
+    render(LoginPage);
+
+    const contrasena = screen.getByLabelText('Contraseña');
+    await usuario.type(contrasena, 'Secreta123');
+
+    const botonMostrar = screen.getByRole('button', { name: 'Mostrar contraseña' });
+    expect(contrasena).toHaveAttribute('type', 'password');
+    expect(botonMostrar).toHaveAttribute('aria-pressed', 'false');
+    expect(botonMostrar).toHaveAttribute('aria-controls', 'contrasena');
+    expect(botonMostrar).toHaveAttribute('title', 'Mostrar contraseña');
+
+    await usuario.click(botonMostrar);
+
+    expect(screen.getByLabelText('Contraseña')).toHaveAttribute('type', 'text');
+    expect(screen.getByLabelText('Contraseña')).toHaveValue('Secreta123');
+    const botonOcultar = screen.getByRole('button', { name: 'Ocultar contraseña' });
+    expect(botonOcultar).toHaveAttribute('aria-pressed', 'true');
+    expect(botonOcultar).toHaveAttribute('title', 'Ocultar contraseña');
+
+    await usuario.click(botonOcultar);
+
+    expect(screen.getByLabelText('Contraseña')).toHaveAttribute('type', 'password');
+    expect(screen.getByLabelText('Contraseña')).toHaveValue('Secreta123');
+    expect(screen.getByRole('button', { name: 'Mostrar contraseña' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
+  });
+
+  it('el botón de visibilidad no envía el formulario', async () => {
+    const usuario = userEvent.setup();
+    render(LoginPage);
+
+    const email = screen.getByLabelText('Email');
+    await usuario.type(email, 'pasajero@ejemplo.com');
+    await usuario.type(screen.getByLabelText('Contraseña'), 'Secreta123');
+
+    const formulario = screen.getByLabelText('Contraseña').closest('form');
+    expect(formulario).not.toBeNull();
+    const alEnviar = vi.fn();
+    formulario?.addEventListener('submit', alEnviar);
+
+    await usuario.click(screen.getByRole('button', { name: 'Mostrar contraseña' }));
+
+    expect(alEnviar).not.toHaveBeenCalled();
+    expect(mocks.iniciarSesion).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Contraseña')).toHaveAttribute('type', 'text');
+    expect(email).toHaveValue('pasajero@ejemplo.com');
+  });
+
+  it('deshabilita el botón de visibilidad mientras se envía el formulario', async () => {
+    const usuario = userEvent.setup();
+    mocks.iniciarSesion.mockReturnValue(new Promise(() => undefined));
+    render(LoginPage);
+
+    await usuario.type(screen.getByLabelText('Email'), 'pasajero@ejemplo.com');
+    await usuario.type(screen.getByLabelText('Contraseña'), 'Secreta123');
+    await usuario.click(screen.getByRole('button', { name: /ingresar/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Mostrar contraseña' })).toBeDisabled();
+    });
   });
 
   it('valida los campos vacíos antes de llamar al backend', async () => {

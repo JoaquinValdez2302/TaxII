@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { z } from 'zod';
-  import { CarFront, Loader2, LogIn, Route } from '@lucide/svelte';
+  import { CarFront, Eye, EyeOff, Loader2, LogIn, Route } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import {
     Card,
@@ -38,6 +38,11 @@
   let errorGeneral = $state('');
   let referenciaError = $state('');
   let cargando = $state(false);
+  let mostrarContrasena = $state(false);
+
+  const etiquetaVisibilidadContrasena = $derived(
+    mostrarContrasena ? 'Ocultar contraseña' : 'Mostrar contraseña'
+  );
 
   onMount(() => {
     if (sesion.usuario) {
@@ -202,18 +207,37 @@
 
           <div class="space-y-2">
             <Label for="contrasena">Contraseña</Label>
-            <Input
-              id="contrasena"
-              name="contrasena"
-              type="password"
-              autocomplete="current-password"
-              placeholder="Tu contraseña"
-              bind:value={contrasena}
-              disabled={cargando}
-              aria-invalid={Boolean(erroresCampo.contrasena)}
-              aria-describedby={erroresCampo.contrasena ? 'error-contrasena' : undefined}
-              required
-            />
+            <div class="relative">
+              <Input
+                id="contrasena"
+                name="contrasena"
+                type={mostrarContrasena ? 'text' : 'password'}
+                autocomplete="current-password"
+                placeholder="Tu contraseña"
+                class="pr-10"
+                bind:value={contrasena}
+                disabled={cargando}
+                aria-invalid={Boolean(erroresCampo.contrasena)}
+                aria-describedby={erroresCampo.contrasena ? 'error-contrasena' : undefined}
+                required
+              />
+              <button
+                type="button"
+                class="absolute right-0 top-0 flex h-10 w-10 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label={etiquetaVisibilidadContrasena}
+                title={etiquetaVisibilidadContrasena}
+                aria-pressed={mostrarContrasena}
+                aria-controls="contrasena"
+                onclick={() => (mostrarContrasena = !mostrarContrasena)}
+                disabled={cargando}
+              >
+                {#if mostrarContrasena}
+                  <EyeOff class="size-4" aria-hidden="true" />
+                {:else}
+                  <Eye class="size-4" aria-hidden="true" />
+                {/if}
+              </button>
+            </div>
             {#if erroresCampo.contrasena}
               <p id="error-contrasena" class="text-sm text-destructive">
                 {erroresCampo.contrasena}
