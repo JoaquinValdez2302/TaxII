@@ -194,6 +194,9 @@ OTEL_HABILITADO=true npm run dev:memoria
 - `taxii.jobs.runs`
 - `taxii.jobs.duration`
 
+Además, `taxii.process.cpu` es un gauge OTel con el porcentaje de CPU del proceso entre
+recolecciones (no lleva etiquetas). Su primer valor es 0 porque todavía no hay período anterior.
+
 Los cargos de cancelación los calcula M7 con parámetros persistidos y `origen: 'tarifas'`. El
 cobro real sigue pendiente: los paneles no deben presentarlos como pagos ni como operaciones
 financieras confirmadas. La etiqueta `simulado` de las métricas de cancelación queda en `false`.
@@ -248,10 +251,15 @@ convenciones semánticas del SDK; en Explore suelen aparecer como
 `http_server_request_duration_seconds_*`, `db_client_operation_duration_seconds_*`,
 `process_cpu_usage` y `nodejs_*`.
 
-El porcentaje de CPU del proceso se calcula con `process.cpuUsage()` y se expone en `GET
-/metricas` (requiere rol administrador u operador). No se envía por OTLP: para graficarlo hace falta
-un datasource JSON/Infinity que consulte ese endpoint o un exportador propio. Es la serie usada en
-`docs/mediciones.md` para comparar la ingesta ingenua contra la versión por lotes.
+El porcentaje de CPU del proceso se calcula con `process.cpuUsage()` y sale por OTLP como
+`taxii.process.cpu` (en Prometheus/Grafana: `taxii_process_cpu`), con muestreo propio e independiente
+del endpoint local. El panel sugerido es `taxii_process_cpu{service_name="taxii"}` — u
+`avg(taxii_process_cpu)` si hay varias réplicas.
+
+`GET /metricas` (requiere rol administrador u operador) sigue exponiendo la misma magnitud para las
+mediciones locales de `docs/mediciones.md`, donde se compara la ingesta ingenua contra la versión por
+lotes. Ya no hace falta un datasource JSON/Infinity en Grafana: la serie de CPU está junto a las
+demás métricas en el mismo datasource de Grafana Cloud.
 
 Alertas mínimas:
 

@@ -13,6 +13,7 @@ import {
   marcarTelemetriaHabilitada,
   registrarApagadoTelemetria,
 } from './cicloTelemetria.js';
+import { registrarMetricasProceso } from './metricas.js';
 
 const PARAMETROS_QUERY_SENSIBLES = [
   'token',
@@ -115,6 +116,7 @@ export async function iniciarTelemetria(config) {
   });
 
   nuevoSdk.start();
+  registrarMetricasProceso();
   sdk = nuevoSdk;
   marcarTelemetriaHabilitada(true);
   registrarApagadoTelemetria(async () => {
