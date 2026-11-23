@@ -24,16 +24,29 @@ test('el panel del administrador muestra su identidad y las acciones previstas',
   await expect(page.getByRole('complementary').getByText('Pronto').first()).toBeVisible();
 });
 
-test('el panel del operador muestra su identidad y las acciones previstas', async ({ page }) => {
+test('el panel del operador muestra las colas de operación', async ({ page }) => {
   await iniciarSesion(page, OPERADOR_EMAIL, OPERADOR_PASSWORD);
   await expect(page).toHaveURL(/\/operador(?:\?|$)/);
-  await expect(page.getByText('Operación de viajes')).toBeVisible();
-  await expect(page.getByText('Hola, Operador')).toBeVisible();
-  await expect(page.getByText('Ingresaste como Operador.')).toBeVisible();
-  await expect(page.locator('#contenido-principal').getByText(OPERADOR_EMAIL)).toBeVisible();
-  await expect(page.getByText('Consultar viajes activos y su estado.')).toBeVisible();
-  await expect(page.getByText('Revisar el historial de transiciones.')).toBeVisible();
-  await expect(page.getByText('Atender cancelaciones que requieran intervención.')).toBeVisible();
+
+  await expect(page.getByRole('heading', { name: 'Operación de viajes' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Colas de operación' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Viajes' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Solicitudes' })).toBeVisible();
+  await expect(page.getByLabel('Estado del viaje')).toHaveValue('activo');
+  await expect(page.getByRole('button', { name: /Actualiz/ })).toBeVisible();
+  await expect(page.locator('summary').filter({ hasText: 'Filtros avanzados' })).toBeVisible();
+
+  // La cola llega a su estado final sin depender de viajes sembrados por otras pruebas.
+  await expect(page.getByText(/Mostrando \d+ de \d+ viajes|No hay viajes/)).toBeVisible({
+    timeout: 30_000
+  });
+
+  await page.getByRole('tab', { name: 'Solicitudes' }).click();
+  await expect(page.getByLabel('Estado de la solicitud')).toHaveValue('buscando');
+  await expect(page.getByLabel('Usuario cliente (UUID, opcional)')).toBeVisible();
+  await expect(page.getByText(/Mostrando \d+ de \d+ solicitudes|No hay solicitudes/)).toBeVisible({
+    timeout: 30_000
+  });
 });
 
 test('el guardián de rutas devuelve a cada rol a su panel', async ({ browser }) => {

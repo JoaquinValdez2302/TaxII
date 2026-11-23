@@ -6,6 +6,13 @@ import { http, HttpResponse } from 'msw';
  */
 export const handlers = [
   http.get('*/api/viajes/me/activo', () => HttpResponse.json({ viaje: null })),
+  // Colas de operación vacías por defecto. Cada suite las reemplaza con `servidor.use(...)`.
+  http.get('*/api/operador/viajes', () =>
+    HttpResponse.json({ viajes: [], siguienteCursor: null, total: 0 })
+  ),
+  http.get('*/api/operador/solicitudes', () =>
+    HttpResponse.json({ solicitudes: [], siguienteCursor: null, total: 0 })
+  ),
   http.post('*/api/auth/login', async ({ request }) => {
     const cuerpo = (await request.json()) as { email?: string; contrasena?: string };
     if (!cuerpo.email || !cuerpo.contrasena) {
