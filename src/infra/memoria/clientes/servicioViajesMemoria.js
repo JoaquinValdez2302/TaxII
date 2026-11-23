@@ -60,12 +60,6 @@ export function crearServicioViajesMemoria(viajes = []) {
       };
     },
 
-    // La emisión de tokens QR vive en el caso de dominio de M6; este doble de M2/M3 no la
-    // necesita y no puede emitir: responde `null` como un viaje inexistente.
-    async emitirTokenQr() {
-      return null;
-    },
-
     agregarViaje(viaje) {
       registrados.push(viaje);
     },

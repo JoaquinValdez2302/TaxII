@@ -1,8 +1,7 @@
-# API — Módulos M1 (Identidad), M2 (Clientes), M3 (Conductores), M4 (Ubicación), M5 (Despacho), M6 (Viajes), M7 (Tarifas) y M8 (Notificaciones, documentos y soporte)
+# API — Módulos M1 (Identidad), M2 (Clientes), M3 (Conductores) y M4 (Ubicación)
 
 Base URL local: `http://localhost:3000`.
-Todas las respuestas son `application/json`, salvo `204 No Content` y el PDF de los
-comprobantes (`application/pdf`).
+Todas las respuestas son `application/json`, salvo `204 No Content`.
 El contrato completo de estos módulos está en [`openapi.yaml`](../openapi.yaml).
 
 ## Autenticación
@@ -51,10 +50,6 @@ Idempotency-Key: <clave única por intención>
 - Clave inválida → `400 CLAVE_IDEMPOTENCIA_INVALIDA`.
 
 Las claves se guardan por `alcance + clave` durante 24 horas por defecto (`IDEMPOTENCIA_TTL_MS`).
-
-Excepción deliberada: `POST /documentos/qr/viajes/{viajeId}` **no** acepta `Idempotency-Key`
-porque cada llamada emite un token QR nuevo de un solo uso y la idempotencia persistiría la
-imagen derivada del secreto para devolverla en cada replay (ADR 13, decisión 2; ver M8).
 
 ## Endpoints
 
@@ -1208,7 +1203,7 @@ Las decisiones de diseño están en el
 | Desde | Hacia | Quién | Condición |
 |---|---|---|---|
 | `asignado` | `arribado` | conductor asignado | — |
-| `arribado` | `en_curso` | conductor asignado | código emitido por el cliente y válido, o token QR vigente |
+| `arribado` | `en_curso` | conductor asignado | código emitido por el cliente y válido |
 | `en_curso` | `finalizado` | conductor asignado | distancia informada |
 | `asignado`, `arribado` | `cancelado` | cliente, conductor u operador | motivo obligatorio |
 | `en_curso` | `cancelado` | **sólo operador** | motivo obligatorio |
@@ -1244,10 +1239,8 @@ M5 no notifica a M6 al asignar; es M6 quien lee la asignación. El motivo está 
 - `GET /viajes/{viajeId}/transiciones`: historial completo (RF-6.8), con
   `?desdeSecuencia=N` para traer sólo lo posterior.
 
-El código de verificación **no aparece** en ninguna de estas respuestas, y el token QR
-tampoco: ninguno se guarda en claro, así que no existe operación que los devuelva después de
-su única entrega. Sí aparecen `codigoEmitido` e `inicioBloqueado`, que son estado del viaje y
-no secretos.
+El código de verificación **no aparece** en ninguna de estas respuestas. Sí aparecen
+`codigoEmitido` e `inicioBloqueado`, que son estado del viaje y no secretos.
 
 ### Arribo e inicio verificado
 
@@ -1258,11 +1251,8 @@ El inicio tiene dos pasos y dos actores distintos:
 
 1. `POST /viajes/{viajeId}/codigo-verificacion`, **sólo el pasajero**. Responde
    `201 { "viaje", "codigoVerificacion" }` con un código de seis dígitos.
-2. `POST /viajes/{viajeId}/inicio`, **sólo el conductor asignado**, con exactamente una de las
-   dos pruebas:
-   - `{ "codigoVerificacion": "482913" }`, o
-   - `{ "qrToken": "…43 caracteres base64url…" }`, el token QR opaco que el pasajero mostró
-     al escanear (RF-8.3, ADR 13, decisión 2).
+2. `POST /viajes/{viajeId}/inicio`, **sólo el conductor asignado**, con
+   `{ "codigoVerificacion": "482913" }`.
 
 El código se guarda únicamente como hash SHA-256, de modo que la respuesta del paso 1 es la
 única vez que existe en claro: no hay ninguna operación que permita volver a leerlo. Cada
@@ -1270,21 +1260,12 @@ emisión invalida la anterior y reinicia el contador de intentos, así que es el
 el conductor ni un operador— quien desbloquea un inicio bloqueado. Emitir el código es, en
 los hechos, el consentimiento del pasajero para que el viaje arranque.
 
-El token QR sigue la misma regla: M6 lo entrega en claro una única vez al pasajero (por el
-puerto `ServicioViajes.emitirTokenQr`, que M8 expone como QR) y guarda sólo su hash en
-`viajes.qr_tokens` con expiración. Es de un solo uso y no es el código de seis dígitos: su
-entropía es mucho mayor. El consumo es atómico; el token no exige `codigoEmitido` ni suma
-intentos del código, pero un inicio bloqueado sigue bloqueado también para el QR, hasta que
-el pasajero emita un código nuevo. La emisión del QR no usa `Idempotency-Key`: la idempotencia
-persiste el cuerpo de la respuesta y el token no puede repetirse.
-
 Errores del inicio:
 
 | Código | Estado | Cuándo |
 |---|---:|---|
-| `CODIGO_NO_EMITIDO` | 409 | El pasajero todavía no emitió ningún código (sólo con `codigoVerificacion`) |
+| `CODIGO_NO_EMITIDO` | 409 | El pasajero todavía no emitió ningún código |
 | `CODIGO_VERIFICACION_INVALIDO` | 409 | Código incorrecto; el mensaje informa los intentos restantes |
-| `QR_NO_VALIDO` | 400 | El token QR venció, ya fue usado o no existe |
 | `INICIO_BLOQUEADO` | 409 | Se agotaron los intentos; el pasajero debe emitir uno nuevo |
 | `TRANSICION_NO_PERMITIDA` | 409 | El viaje no está en `arribado` |
 
@@ -2549,398 +2530,6 @@ RF-7.7 queda implementado en su alcance enumerado (órdenes, autorizaciones, cap
 cargos y reintegros); las liquidaciones de RF-7.8 se consultan por sus propios endpoints, no
 dentro de `tarifas.operaciones`.
 
-## Módulo M8: Notificaciones, documentos y soporte
-
-M8 es propietario del esquema `notificaciones` y un **consumidor de eventos**, no un
-orquestador (ADR 13, decisión 1): no consulta tablas de otros módulos. El relay drena el outbox
-transaccional (ADR 12) y por cada evento decide qué notificación, comprobante o ticket
-corresponde, pidiendo los datos a los módulos dueños por puertos (`ServicioViajesConsulta`,
-`ServicioQrViajes`, `ServicioTarifasConsulta` y `ServicioContactos`). Un redelivery no duplica
-nada: la deduplicación por `eventoId` y las claves de negocio por
-`(evento, destinatario, tipo)` y `(referencia, tipo, usuario)` lo garantizan.
-
-Las decisiones de diseño están en el
-[ADR 13](<adr/ADR 13_ Notificaciones, QR de verificación y comprobantes.md>).
-
-### Notificaciones y seguimiento de entregas
-
-Los hitos del viaje y de los pagos generan una notificación por destinatario. Los tipos, los
-canales y los estados:
-
-| Tipo | Cuándo se emite | Destinatario |
-|---|---|---|
-| `VIAJE_CREADO` | el conductor abre el viaje | pasajero |
-| `CONDUCTOR_ASIGNADO` | M5 asigna el conductor | pasajero |
-| `CONDUCTOR_ARRIBO` | el conductor declara el arribo | pasajero |
-| `VIAJE_INICIADO` | el viaje comienza | pasajero |
-| `VIAJE_FINALIZADO` | el viaje finaliza | pasajero y conductor |
-| `VIAJE_CANCELADO` | el viaje se cancela | pasajero |
-| `PAGO_CAPTURADO` | M7 captura un pago | pagador |
-| `PAGO_RECHAZADO` | la pasarela simulada rechaza | pagador |
-| `REINTEGRO_EMITIDO` | M7 registra un reintegro | pagador |
-| `COMPROBANTE` | hay un comprobante nuevo disponible | pagador o pasajero |
-
-| Canal | Origen |
-|---|---|
-| `email` | preferencia del cliente; por omisión para todos los roles |
-| `push` | preferencia del cliente |
-| `sms` | preferencia del cliente |
-
-| Estado | Significado |
-|---|---|
-| `pendiente` | creada, todavía no enviada |
-| `enviada` | el canal confirmó el envío |
-| `fallida` | el envío falló; `reintentos` acumula los intentos y el backoff exponencial acotado los reanuda hasta `NOTIFICACIONES_REINTENTOS_MAXIMOS` |
-
-#### `GET /notificaciones`
-
-Cualquier rol autenticado. Devuelve las notificaciones del destinatario autenticado, en orden
-`creadoEn DESC, id DESC`, con paginación hacia atrás por cursor de instante:
-
-```text
-GET /notificaciones?limite=20&antesDe=2026-11-22T12%3A00%3A00.000Z
-Authorization: Bearer <token>
-```
-
-| Parámetro | Regla |
-|---|---|
-| `limite` | Entero de 1 a 100; por omisión 20 |
-| `antesDe` | Datetime ISO; sólo notificaciones con `creadoEn` **estrictamente anterior** |
-
-```json
-{
-  "notificaciones": [
-    {
-      "id": "uuid",
-      "eventoId": "uuid-del-evento-del-outbox",
-      "destinatarioUsuarioId": "uuid-del-destinatario",
-      "tipo": "VIAJE_FINALIZADO",
-      "canal": "email",
-      "estado": "enviada",
-      "reintentos": 0,
-      "creadoEn": "2026-11-22T12:10:00.000Z",
-      "actualizadoEn": "2026-11-22T12:10:00.000Z",
-      "enviadoEn": "2026-11-22T12:10:00.500Z"
-    }
-  ]
-}
-```
-
-| Código | Descripción |
-|---|---|
-| `200` | `{ "notificaciones": [...] }` |
-| `400` | `DATOS_INVALIDOS` si `limite` sale del rango o `antesDe` no es un datetime ISO |
-| `401` | Token ausente, inválido o sesión revocada |
-
-#### `GET /notificaciones/:id`
-
-Cualquier rol autenticado, pero **sólo el destinatario** de la notificación. Responde
-`{ "notificacion": { ... } }`.
-
-| Código | Descripción |
-|---|---|
-| `200` | Notificación propia |
-| `400` | `DATOS_INVALIDOS` si `id` no es un UUID |
-| `403` | `NOTIFICACION_AJENA` si pertenece a otro usuario |
-| `404` | `NOTIFICACION_NO_ENCONTRADA` |
-
-#### `GET /notificaciones/:id/intentos`
-
-RF-8.6. Seguimiento de entregas: los intentos de envío de la notificación, en orden
-`numero ASC`, con la misma autorización que la notificación dueña. Cada intento registra
-`estado` (`enviado` | `fallido`), `errorCodigo` (nulo en los enviados) y `creadoEn`:
-
-```json
-{
-  "intentos": [
-    {
-      "id": "uuid",
-      "notificacionId": "uuid-de-la-notificacion",
-      "numero": 1,
-      "estado": "fallido",
-      "errorCodigo": "ENVIO_FALLIDO_SIMULADO",
-      "creadoEn": "2026-11-22T12:10:00.500Z"
-    },
-    {
-      "id": "uuid",
-      "notificacionId": "uuid-de-la-notificacion",
-      "numero": 2,
-      "estado": "enviado",
-      "errorCodigo": null,
-      "creadoEn": "2026-11-22T12:15:00.000Z"
-    }
-  ]
-}
-```
-
-| Código | Descripción |
-|---|---|
-| `200` | `{ "intentos": [...] }` |
-| `400` | `DATOS_INVALIDOS` si `id` no es un UUID |
-| `403` | `NOTIFICACION_AJENA` |
-| `404` | `NOTIFICACION_NO_ENCONTRADA` |
-
-#### `POST /notificaciones/:id/reenviar`
-
-Sólo el **destinatario**, y sólo una notificación en estado `fallida`. Crea un intento de envío
-nuevo —sin duplicar la notificación— y devuelve `{ "notificacion": { ... } }` con su estado
-actualizado. El cuerpo no lleva datos (`{}`). Acepta `Idempotency-Key` con alcance
-`notificaciones.reenviar:{actorId}:{notificacionId}`: con la misma clave y el mismo cuerpo se
-devuelve la respuesta guardada con `idempotent-replayed: true` y **no** se registra un segundo
-intento.
-
-| Código | Descripción |
-|---|---|
-| `200` | Notificación reenviada |
-| `400` | `DATOS_INVALIDOS`, `CLAVE_IDEMPOTENCIA_INVALIDA` |
-| `403` | `NOTIFICACION_AJENA` |
-| `404` | `NOTIFICACION_NO_ENCONTRADA` |
-| `409` | `NOTIFICACION_NO_REENVIABLE` (no está `fallida`), `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
-
-### Documentos: comprobantes PDF y QR de verificación
-
-#### `GET /documentos/comprobantes`
-
-Cualquier rol autenticado. Comprobantes del actor, orden `creadoEn DESC, id DESC`, con
-`?limite=` (1..100, por omisión 20):
-
-```json
-{
-  "comprobantes": [
-    {
-      "id": "uuid-del-comprobante",
-      "referenciaTipo": "VIAJE",
-      "referenciaId": "uuid-del-viaje",
-      "usuarioId": "uuid-del-pasajero",
-      "hashPdf": "sha256-hex-de-64-caracteres",
-      "creadoEn": "2026-11-22T12:10:00.000Z"
-    }
-  ]
-}
-```
-
-| Código | Descripción |
-|---|---|
-| `200` | `{ "comprobantes": [...] }` |
-| `400` | `DATOS_INVALIDOS` si `limite` sale del rango |
-| `401` | Token ausente, inválido o sesión revocada |
-
-#### `POST /documentos/comprobantes/viajes/:viajeId`
-
-Sólo rol `pasajero` y sólo el pasajero principal del viaje (lo verifica M6 por el puerto
-`ServicioViajesConsulta`). Genera el comprobante del viaje **una única vez** por
-`(VIAJE, viajeId, usuarioId)`: repetir la operación devuelve el comprobante existente, sin
-regenerar el PDF. Acepta `Idempotency-Key` con alcance
-`documentos.comprobante.viaje:{actorId}:{viajeId}`. Responde `201`:
-
-```json
-{
-  "id": "uuid-del-comprobante",
-  "referenciaTipo": "VIAJE",
-  "referenciaId": "uuid-del-viaje",
-  "creadoEn": "2026-11-22T12:10:00.000Z"
-}
-```
-
-| Código | Descripción |
-|---|---|
-| `201` | Comprobante generado, o el ya existente para la clave de negocio |
-| `400` | `DATOS_INVALIDOS` si `viajeId` no es un UUID; `CLAVE_IDEMPOTENCIA_INVALIDA` |
-| `401` | Token ausente, inválido o sesión revocada |
-| `403` | `ROL_INSUFICIENTE` si el rol no es `pasajero`; `COMPROBANTE_AJENO` si el viaje no es suyo |
-| `404` | `COMPROBANTE_NO_DISPONIBLE` |
-| `409` | `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
-
-#### `GET /documentos/comprobantes/:id`
-
-Cualquier rol autenticado, pero **sólo el dueño**. Entrega los bytes del PDF con
-`Content-Type: application/pdf` —nunca JSON—, para descargarlo o reenviarlo (RF-8.5):
-
-```text
-GET /documentos/comprobantes/<uuid>    → 200, application/pdf, body "%PDF-..."
-Authorization: Bearer <token>
-```
-
-| Código | Descripción |
-|---|---|
-| `200` | `application/pdf` con los bytes guardados |
-| `400` | `DATOS_INVALIDOS` si `id` no es un UUID |
-| `403` | `COMPROBANTE_AJENO` |
-| `404` | `COMPROBANTE_NO_DISPONIBLE` |
-
-#### `POST /documentos/qr/viajes/:viajeId`
-
-RF-8.3, ADR 13 (decisión 2). Sólo el pasajero principal, con el viaje en `asignado` o
-`arribado`. M6 entrega un token QR opaco de un solo uso que M8 codifica como imagen y **nunca
-persiste**: la respuesta lleva `tokenId` —la referencia guardada— y el data URL de la imagen,
-no el token. Cada emisión invalida el token anterior.
-
-```json
-{
-  "id": "uuid-de-la-emision",
-  "viajeId": "uuid-del-viaje",
-  "tokenId": "uuid-del-token-de-m6",
-  "expiraEn": "2026-11-22T12:15:00.000Z",
-  "qrDataUrl": "data:image/png;base64,..."
-}
-```
-
-**Por qué no acepta `Idempotency-Key`:** cada llamada debe emitir un token nuevo de un solo
-uso, y la idempotencia persistiría el cuerpo de la respuesta —que incluye la imagen derivada
-del secreto— en `identidad.idempotencia` para devolverla en cada replay. Reenviar la misma
-clave devuelve, entonces, un QR distinto, sin encabezado `idempotent-replayed`.
-
-| Código | Descripción |
-|---|---|
-| `201` | QR emitido con su data URL |
-| `400` | `DATOS_INVALIDOS` si `viajeId` no es un UUID |
-| `401` | Token ausente, inválido o sesión revocada |
-| `403` | `ROL_INSUFICIENTE` si el rol no es `pasajero`; `VIAJE_AJENO` si el viaje no es suyo |
-| `404` | `VIAJE_NO_ENCONTRADO` |
-| `409` | `QR_NO_DISPONIBLE` o `TRANSICION_NO_PERMITIDA` si el estado del viaje no admite QR |
-
-### Soporte: tickets
-
-RF-8.7, ADR 13 (decisión 5). Un pasajero o un chofer abre y consulta sus propios tickets; el
-personal de operación lista todos y mueve el estado. La máquina de estados vive como dato:
-
-| Transición | Desde | Hacia |
-|---|---|---|
-| `atender` | `abierto` | `en_proceso` (asigna al responsable; por omisión, el actor) |
-| `resolver` | `en_proceso` | `resuelto` |
-| `cerrar` | `abierto`, `en_proceso` | `cerrado` (terminal) |
-| `reabrir` | `resuelto` | `en_proceso` |
-
-Cada cambio queda en el historial inmutable del ticket.
-
-#### `GET /tickets` y `GET /tickets/:id`
-
-`GET /tickets` devuelve los propios —o todos, para el personal— en orden
-`creadoEn DESC, id DESC`, con `?limite=` (1..100, por omisión 20). `GET /tickets/:id` lo
-consultan su creador, los participantes del viaje referenciado y el personal:
-
-```json
-{
-  "ticket": {
-    "id": "uuid-del-ticket",
-    "referenciaTipo": "viaje",
-    "referenciaId": "uuid-del-viaje",
-    "motivo": "PROBLEMA_VIAJE",
-    "descripcion": "El conductor se desvió de la ruta acordada.",
-    "estado": "abierto",
-    "creadoPorUsuarioId": "uuid-del-pasajero",
-    "asignadoAUsuarioId": null,
-    "creadoEn": "2026-11-22T12:10:00.000Z",
-    "actualizadoEn": "2026-11-22T12:10:00.000Z",
-    "cerradoEn": null
-  }
-}
-```
-
-| Código | Descripción |
-|---|---|
-| `200` | Ticket o listado de tickets |
-| `400` | `DATOS_INVALIDOS` si `id` no es un UUID o `limite` sale del rango |
-| `401` | Token ausente, inválido o sesión revocada |
-| `403` | `TICKET_AJENO` |
-| `404` | `TICKET_NO_ENCONTRADO` |
-
-#### `POST /tickets`
-
-Cualquier rol autenticado. Abre un ticket general o asociado a un viaje en el que participa:
-
-```json
-{
-  "referenciaTipo": "viaje",
-  "referenciaId": "uuid-del-viaje",
-  "motivo": "PROBLEMA_VIAJE",
-  "descripcion": "El conductor se desvió de la ruta acordada."
-}
-```
-
-- `referenciaTipo`: `viaje` o `general`. Con `viaje`, `referenciaId` es obligatorio y el
-  solicitante debe ser participante del viaje; `general` no lleva referencia.
-- `motivo`: `PROBLEMA_VIAJE`, `PROBLEMA_PAGO`, `CONSULTA` u `OTRO`.
-- `descripcion`: de 1 a 1000 caracteres. No se aceptan identificadores de usuario ni de
-  estado: el creador sale del token y el ticket nace `abierto`.
-
-Acepta `Idempotency-Key` con alcance
-`tickets.abrir:{actorId}:{referenciaTipo}:{referenciaId|general}`; con la misma clave y el
-mismo cuerpo se devuelve la respuesta guardada con `idempotent-replayed: true` y no se abre un
-segundo ticket. Responde `201`:
-
-```json
-{
-  "ticket": { "id": "uuid", "referenciaTipo": "viaje", "referenciaId": "uuid-del-viaje",
-    "motivo": "PROBLEMA_VIAJE", "descripcion": "...", "estado": "abierto",
-    "creadoPorUsuarioId": "uuid", "asignadoAUsuarioId": null, "creadoEn": "...",
-    "actualizadoEn": "...", "cerradoEn": null }
-}
-```
-
-| Código | Descripción |
-|---|---|
-| `201` | Ticket abierto |
-| `400` | `DATOS_INVALIDOS`, `CLAVE_IDEMPOTENCIA_INVALIDA` |
-| `401` | Token ausente, inválido o sesión revocada |
-| `403` | `TICKET_AJENO` si referencia un viaje en el que no participa |
-| `409` | `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
-
-#### `PATCH /tickets/:id/estado`
-
-Sólo roles `operador` y `administrador`:
-
-```json
-{ "transicion": "atender", "asignadoAUsuarioId": "uuid-del-responsable" }
-```
-
-`asignadoAUsuarioId` sólo aplica a `atender`; si se omite, queda asignado el actor. Acepta
-`Idempotency-Key` con alcance `tickets.estado:{actorId}:{ticketId}:{transicion}`: con la misma
-clave y el mismo cuerpo se devuelve la respuesta guardada con `idempotent-replayed: true`.
-Responde `200` con `{ "ticket": { ... } }`.
-
-| Código | Descripción |
-|---|---|
-| `200` | Ticket con su nuevo estado |
-| `400` | `DATOS_INVALIDOS`, `CLAVE_IDEMPOTENCIA_INVALIDA` |
-| `401` | Token ausente, inválido o sesión revocada |
-| `403` | `ROL_INSUFICIENTE` si el rol no es `operador` ni `administrador` |
-| `404` | `TICKET_NO_ENCONTRADO` |
-| `409` | `TRANSICION_TICKET_NO_PERMITIDA`, `CLAVE_IDEMPOTENCIA_REUTILIZADA`, `OPERACION_EN_PROCESO` |
-
-### Roles y permisos de M8
-
-| Operación | Pasajero | Chofer | Operador | Administrador |
-|---|---:|---:|---:|---:|
-| `GET /notificaciones`, `GET /notificaciones/{id}`, `/intentos` | ✅ (propia) | ✅ (propia) | ✅ (propias) | ✅ (propias) |
-| `POST /notificaciones/{id}/reenviar` | ✅ (propia fallida) | ✅ (propia fallida) | ✅ (propia fallida) | ✅ (propia fallida) |
-| `GET /documentos/comprobantes` | ✅ (propios) | ✅ (propios) | ✅ (propios) | ✅ (propios) |
-| `POST /documentos/comprobantes/viajes/{viajeId}` | ✅ (propio viaje) | ❌ | ❌ | ❌ |
-| `GET /documentos/comprobantes/{id}` | ✅ (propio) | ✅ (propio) | ✅ (propio) | ✅ (propio) |
-| `POST /documentos/qr/viajes/{viajeId}` | ✅ (propio viaje) | ❌ | ❌ | ❌ |
-| `GET /tickets`, `GET /tickets/{id}` | ✅ (propios) | ✅ (propios) | ✅ (todos) | ✅ (todos) |
-| `POST /tickets` | ✅ | ✅ | ✅ | ✅ |
-| `PATCH /tickets/{id}/estado` | ❌ | ❌ | ✅ | ✅ |
-
-El rol nunca alcanza por sí solo: la notificación, el comprobante y el ticket se resuelven por
-su identificador contra el actor autenticado —o contra la participación en el viaje
-referenciado—, nunca contra un dato del cuerpo o de la URL. Ningún endpoint publica el token
-QR, el código de inicio, emails de terceros ni datos de otros participantes.
-
-### Errores propios de M8
-
-| Código | Estado | Cuándo |
-|---|---:|---|
-| `NOTIFICACION_NO_ENCONTRADA` | 404 | La notificación no existe |
-| `NOTIFICACION_AJENA` | 403 | La notificación es de otro destinatario |
-| `NOTIFICACION_NO_REENVIABLE` | 409 | Sólo se reenvía una notificación `fallida` |
-| `QR_NO_DISPONIBLE` | 409 | El viaje no admite emitir un QR |
-| `COMPROBANTE_NO_DISPONIBLE` | 404 | El comprobante o su PDF no existe |
-| `COMPROBANTE_AJENO` | 403 | El comprobante es de otro usuario |
-| `TICKET_NO_ENCONTRADO` | 404 | El ticket no existe |
-| `TICKET_AJENO` | 403 | Sin acceso a este ticket |
-| `TRANSICION_TICKET_NO_PERMITIDA` | 409 | El estado actual no admite la transición |
-
 ## Variables relevantes
 
 | Variable | Uso |
@@ -2965,7 +2554,6 @@ QR, el código de inicio, emails de terceros ni datos de otros participantes.
 | `DESPACHO_VENCIMIENTOS_INTERVALO_MS` | Frecuencia de la tarea de vencimientos (por defecto 5000) |
 | `VIAJES_GRACIA_CANCELACION_MS` | Ventana sin cargo desde la creación del viaje (por defecto 120000) |
 | `VIAJES_INTENTOS_CODIGO_MAXIMOS` | Intentos fallidos de código admitidos antes de bloquear el inicio (por defecto 5) |
-| `VIAJES_QR_TTL_MS` | Vigencia del token QR de inicio en milisegundos (por defecto 300000) |
 | `TARIFAS_CARGO_CANCELACION_BASE` | Base del cargo de cancelación en pesos; valor por omisión del adaptador en memoria (por defecto 500) |
 | `TARIFAS_CARGO_CANCELACION_POR_KM` | Cargo por kilómetro estimado en pesos; valor por omisión en memoria (por defecto 50) |
 | `TARIFAS_CARGO_CANCELACION_MAXIMO` | Tope del cargo de cancelación en pesos; valor por omisión en memoria (por defecto 3000) |

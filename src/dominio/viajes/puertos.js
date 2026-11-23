@@ -22,9 +22,7 @@
  *
  * El código de inicio se guarda **sólo como hash SHA-256**. No existe ninguna operación que
  * lo devuelva en claro: el cliente lo recibe una única vez, como valor de retorno de
- * `emitirCodigo` (RF-6.4, ADR 8, decisión 2). El token QR (RF-8.3, ADR 13, decisión 2) sigue
- * la misma regla en `viajes.qr_tokens`: M6 entrega el token en claro una única vez al
- * emitirlo y en la base sólo queda su hash.
+ * `emitirCodigo` (RF-6.4, ADR 8, decisión 2).
  *
  * @typedef {Object} RepositorioViajes
  * @property {(viaje: object) => Promise<object|null>} crear
@@ -52,15 +50,6 @@
  *   `codigo` ya llega hasheado: el repositorio nunca ve el código en claro.
  * @property {(datos: {viajeId: string, codigoHash: string, ahora: Date}) => Promise<object|null>} emitirCodigo
  *   Reemplaza el hash, marca `codigoEmitido`, y reinicia intentos y bloqueo.
- * @property {(datos: {viajeId: string, tokenHash: string, emitidoEn: Date, expiraEn: Date, creadoPor: string}) => Promise<{id: string, viajeId: string, expiraEn: Date}|null>} guardarTokenQr
- *   Emisión de un token QR (RF-8.3, ADR 13, decisión 2): invalida el token vigente anterior
- *   del viaje (`consumido_en` = `emitidoEn` del nuevo) e inserta la fila nueva, de forma
- *   atómica. Sólo recibe el hash; el token en claro nunca toca el repositorio. El índice
- *   único parcial «un token vigente por viaje» es la última defensa de la invariante.
- *   Devuelve `null` si el viaje no existe.
- * @property {(datos: {viajeId: string, tokenHash: string, ahora: Date}) => Promise<boolean>} consumirTokenQr
- *   Consumo atómico de un solo uso: sólo si hay un token con ese hash, `consumido_en IS NULL`
- *   y `expira_en > ahora`. Devuelve `true` únicamente al ganador de la carrera.
  * @property {(transicion: object) => Promise<object>} registrarTransicion
  *   Asigna la secuencia monótona por viaje que alimenta `Last-Event-ID` del SSE.
  * @property {(datos: {viajeId: string, desdeSecuencia?: number}) => Promise<object[]>} listarTransiciones
@@ -111,7 +100,5 @@
  * @property {number} intentosCodigoMaximos Intentos fallidos admitidos antes de bloquear.
  * @property {number} compartidoDesvioMaximoM Desvío máximo admitido para incorporar (ADR 9).
  * @property {number} compartidoDemoraMaximaS Demora máxima admitida para incorporar (ADR 9).
- * @property {number} [ttlQrMs] Vigencia del token QR emitido para iniciar el viaje (RF-8.3).
- *   Opcional: si el armado no la pasa, el servicio usa 300000 ms (`VIAJES_QR_TTL_MS`).
  */
 export {};

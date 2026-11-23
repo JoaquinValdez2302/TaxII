@@ -133,14 +133,3 @@ saturación de conexiones, no los `COMMIT` de M4.
 Se conserva la versión ingenua como configuración por defecto. El modo lotes queda como una
 alternativa instrumentada para nuevas mediciones; no se adopta como optimización hasta que un
 cambio en el despacho permita medir el efecto de la ingesta sin que la ráfaga entera expire.
-
-## Actualización (Fase 2, ADR 12)
-
-Con el ADR 12, la posición vigente y su TTL pasan a vivir en Redis
-(`CACHE_ADAPTADOR=redis`): es la fuente de verdad de `ubicacion:vigente:{id}` (con `EXPIRE`
-igual a `UBICACION_TTL_MS`) y de las celdas `ubicacion:celda:{geohash}`, con la misma semántica
-last-write-wins que este ADR fijó para PostgreSQL. El historial y la retención
-(`UBICACION_RETENCION_DIAS`) siguen en PostgreSQL. Las mediciones que siguen en
-`docs/mediciones.md` comparan la variante Redis contra las dos variantes de este ADR; las
-conclusiones de las secciones anteriores describen la variante PostgreSQL y deben leerse con
-ese contexto.

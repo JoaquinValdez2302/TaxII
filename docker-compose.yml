@@ -16,38 +16,6 @@ services:
       timeout: 3s
       retries: 10
 
-  redis:
-    image: redis:7-alpine
-    container_name: taxii-redis
-    profiles: ["integraciones"]
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
-    volumes:
-      - taxii-redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
-  rabbitmq:
-    image: rabbitmq:3-management-alpine
-    container_name: taxii-rabbitmq
-    profiles: ["integraciones"]
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-taxii}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-taxii}
-    ports:
-      - "${RABBITMQ_PORT:-5672}:5672"
-      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
-    volumes:
-      - taxii-rabbitmq-data:/var/lib/rabbitmq
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-
   api:
     build: .
     container_name: taxii-api
@@ -69,12 +37,6 @@ services:
       UBICACION_INGESTA: "${UBICACION_INGESTA:-ingenua}"
       UBICACION_LOTE_MAXIMO: "${UBICACION_LOTE_MAXIMO:-200}"
       UBICACION_LOTE_ESPERA_MS: "${UBICACION_LOTE_ESPERA_MS:-100}"
-      CACHE_ADAPTADOR: "${CACHE_ADAPTADOR:-memoria}"
-      REDIS_URL: "${REDIS_URL:-redis://redis:6379}"
-      MENSAJERIA_ADAPTADOR: "${MENSAJERIA_ADAPTADOR:-memoria}"
-      RABBITMQ_URL: "${RABBITMQ_URL:-amqp://taxii:taxii@rabbitmq:5672}"
-      RABBITMQ_EXCHANGE: "${RABBITMQ_EXCHANGE:-taxii.eventos}"
-      RABBITMQ_QUEUE: "${RABBITMQ_QUEUE:-taxii.m8.notificaciones}"
       LOG_LEVEL: "info"
       OTEL_HABILITADO: "false"
       OTEL_SDK_DISABLED: "true"
@@ -92,5 +54,3 @@ services:
 
 volumes:
   taxii-db-data:
-  taxii-redis-data:
-  taxii-rabbitmq-data:

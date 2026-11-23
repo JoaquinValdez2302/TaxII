@@ -36,21 +36,6 @@ const esquemaEntorno = z
     UBICACION_LOTE_MAXIMO: z.coerce.number().int().min(1).max(1000).default(200),
     UBICACION_LOTE_ESPERA_MS: z.coerce.number().int().min(1).max(5000).default(100),
     GEOHASH_PRECISION: z.coerce.number().int().min(3).max(8).default(6),
-    CACHE_ADAPTADOR: z.enum(['memoria', 'redis']).default('memoria'),
-    REDIS_URL: z.string().min(1).optional(),
-    REDIS_PING_TIMEOUT_MS: z.coerce.number().int().positive().default(1_000),
-    MENSAJERIA_ADAPTADOR: z.enum(['memoria', 'rabbitmq']).default('memoria'),
-    RABBITMQ_URL: z.string().min(1).optional(),
-    RABBITMQ_EXCHANGE: z.string().min(1).default('taxii.eventos'),
-    RABBITMQ_QUEUE: z.string().min(1).default('taxii.m8.notificaciones'),
-    RABBITMQ_PREFETCH: z.coerce.number().int().min(1).max(200).default(10),
-    RABBITMQ_RECONEXION_MS: z.coerce.number().int().positive().default(2_000),
-    OUTBOX_INTERVALO_MS: z.coerce.number().int().positive().default(1_000),
-    OUTBOX_LOTE: z.coerce.number().int().min(1).max(1_000).default(100),
-    OUTBOX_REINTENTOS_MAXIMOS: z.coerce.number().int().min(1).max(100).default(10),
-    NOTIFICACIONES_REINTENTOS_MAXIMOS: z.coerce.number().int().min(1).max(20).default(3),
-    NOTIFICACIONES_REINTENTO_BASE_MS: z.coerce.number().int().positive().default(2_000),
-    VIAJES_QR_TTL_MS: z.coerce.number().int().positive().default(300_000),
     ETA_VELOCIDAD_PROMEDIO_KMH: z.coerce.number().positive().default(25),
     MAPAS_ADAPTADOR: z.enum(['haversine', 'falso']).default('haversine'),
     DESPACHO_OFERTA_TTL_MS: z.coerce.number().int().positive().default(30_000),
@@ -87,30 +72,6 @@ const esquemaEntorno = z
         code: 'custom',
         path: ['DESPACHO_OFERTA_TTL_MS'],
         message: 'La vigencia de una oferta no puede superar la ventana de búsqueda',
-      });
-    }
-
-    if (valor.CACHE_ADAPTADOR === 'redis' && !valor.REDIS_URL) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['REDIS_URL'],
-        message: 'REDIS_URL es obligatoria cuando CACHE_ADAPTADOR=redis',
-      });
-    }
-
-    if (valor.MENSAJERIA_ADAPTADOR === 'rabbitmq' && !valor.RABBITMQ_URL) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['RABBITMQ_URL'],
-        message: 'RABBITMQ_URL es obligatoria cuando MENSAJERIA_ADAPTADOR=rabbitmq',
-      });
-    }
-
-    if (valor.PERSISTENCIA === 'memoria' && (valor.CACHE_ADAPTADOR === 'redis' || valor.MENSAJERIA_ADAPTADOR === 'rabbitmq')) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['PERSISTENCIA'],
-        message: 'Los adaptadores reales de Redis/RabbitMQ requieren PERSISTENCIA=postgres',
       });
     }
 

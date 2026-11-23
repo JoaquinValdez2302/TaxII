@@ -23,8 +23,5 @@ export function crearServicioViajesNoDisponible() {
     async obtenerParticipantesViaje() {
       noDisponible();
     },
-    async emitirTokenQr() {
-      noDisponible();
-    },
   };
 }

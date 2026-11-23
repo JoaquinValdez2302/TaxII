@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: TaxII API — Identidad, clientes, conductores, viajes y tarifas
-  version: 0.16.0
+  version: 0.15.0
   description: |
     Contrato de los módulos M1 (identidad, autenticación, roles, sesiones y recuperación)
     M2 (perfil de cliente, direcciones frecuentes, preferencias, historial y calificaciones)
@@ -34,15 +34,6 @@ info:
     `POST /admin/tarifas/liquidaciones/{liquidacionId}/pago` (operadores y administradores,
     con `Idempotency-Key`). El alta responde `201` al crear y `200` al repetir la clave de
     negocio; el pago es **simulado** (`sim-liq-<id>`), sin transferencia ni datos bancarios.
-    M8 (notificaciones, documentos y soporte) consume los eventos del outbox (ADR 12) y
-    expone las notificaciones del destinatario (`GET /notificaciones`,
-    `GET /notificaciones/{id}`, `GET /notificaciones/{id}/intentos` y
-    `POST /notificaciones/{id}/reenviar`), el QR de verificación de un solo uso
-    (`POST /documentos/qr/viajes/{viajeId}`, **sin** `Idempotency-Key` por el ADR 13,
-    decisión 2), los comprobantes PDF (`GET /documentos/comprobantes`,
-    `POST /documentos/comprobantes/viajes/{viajeId}` y
-    `GET /documentos/comprobantes/{id}` con `Content-Type: application/pdf`) y los tickets de
-    soporte (`GET`/`POST /tickets`, `GET /tickets/{id}` y `PATCH /tickets/{id}/estado`).
     Ningún endpoint publica tokens, PAN, CVV, `detalle` ni `actorUsuarioId`.
   license:
     name: Uso académico
@@ -75,18 +66,6 @@ tags:
     description: >-
       Cotizaciones, parámetros versionados, medios de pago y cobros simulados, reintegros y
       liquidaciones al conductor (M7). No captura pagos ni llama a una pasarela real.
-  - name: Notificaciones
-    description: >-
-      Notificaciones del destinatario generadas desde los eventos del outbox, con seguimiento
-      de entregas y reenvío manual de las fallidas (M8, RF-8.1 y RF-8.6).
-  - name: Documentos
-    description: >-
-      QR de verificación de un solo uso y comprobantes PDF del viaje del pasajero (M8,
-      RF-8.3, RF-8.4 y RF-8.5). El PDF se entrega como `application/pdf`.
-  - name: Soporte
-    description: >-
-      Tickets de soporte asociados a un viaje o generales, con su máquina de estados para el
-      personal de operación (M8, RF-8.7).
 components:
   securitySchemes:
     bearerAuth:
@@ -339,30 +318,6 @@ components:
         Desplazamiento en texto (`0`, `20`, `40`...). El cursor se devuelve en
         `siguienteCursor`; si no es un entero no negativo responde CURSOR_INVALIDO.
       schema: {type: string, pattern: '^[0-9]+$'}
-    NotificacionId:
-      name: id
-      in: path
-      required: true
-      description: Notificación del destinatario autenticado.
-      schema: {type: string, format: uuid}
-    ComprobanteId:
-      name: id
-      in: path
-      required: true
-      description: Comprobante del actor autenticado.
-      schema: {type: string, format: uuid}
-    TicketId:
-      name: id
-      in: path
-      required: true
-      description: Ticket de soporte.
-      schema: {type: string, format: uuid}
-    ViajeDocumentoId:
-      name: viajeId
-      in: path
-      required: true
-      description: Viaje del pasajero cuyo QR o comprobante se emite.
-      schema: {type: string, format: uuid}
   schemas:
     Rol:
       type: string
@@ -1652,19 +1607,9 @@ components:
     InicioViajeEntrada:
       type: object
       additionalProperties: false
-      oneOf:
-        - required: [codigoVerificacion]
-        - required: [qrToken]
+      required: [codigoVerificacion]
       properties:
         codigoVerificacion: {type: string, pattern: '^[0-9]{6}$', example: '482913'}
-        qrToken:
-          type: string
-          pattern: '^[A-Za-z0-9_-]{43}$'
-          description: >-
-            Token QR opaco de un solo uso emitido por el pasajero (RF-8.3, ADR 13). Alternativa
-            al código de seis dígitos: se envía exactamente uno de los dos. El token se consume
-            al primer uso y expira; un token vencido, usado o inexistente responde
-            400 `QR_NO_VALIDO`.
     FinalizacionViajeEntrada:
       type: object
       additionalProperties: false
@@ -2271,201 +2216,6 @@ components:
       required: [liquidacion]
       properties:
         liquidacion: {$ref: '#/components/schemas/Liquidacion'}
-    Notificacion:
-      type: object
-      description: >-
-        Notificación generada a partir de un evento del outbox (ADR 13, decisión 3). La clave
-        de negocio `(eventoId, destinatarioUsuarioId, tipo)` la hace idempotente frente a
-        redeliveries. `errorCodigo` no forma parte de la notificación: queda en el intento.
-      required:
-        [id, eventoId, destinatarioUsuarioId, tipo, canal, estado, reintentos, creadoEn,
-         actualizadoEn, enviadoEn]
-      properties:
-        id: {type: string, format: uuid}
-        eventoId: {type: string, format: uuid}
-        destinatarioUsuarioId: {type: string, format: uuid}
-        tipo:
-          type: string
-          enum:
-            [VIAJE_CREADO, CONDUCTOR_ASIGNADO, CONDUCTOR_ARRIBO, VIAJE_INICIADO,
-             VIAJE_FINALIZADO, VIAJE_CANCELADO, PAGO_CAPTURADO, PAGO_RECHAZADO,
-             REINTEGRO_EMITIDO, COMPROBANTE]
-        canal: {type: string, enum: [email, push, sms]}
-        estado: {type: string, enum: [pendiente, enviada, fallida]}
-        reintentos: {type: integer, minimum: 0, example: 0}
-        creadoEn: {type: string, format: date-time}
-        actualizadoEn: {type: string, format: date-time}
-        enviadoEn: {type: [string, 'null'], format: date-time}
-    IntentoNotificacion:
-      type: object
-      description: >-
-        Intento de envío de una notificación (RF-8.6). El `numero` lo asigna el repositorio de
-        forma atómica y `errorCodigo` informa la causa del fallo; es `null` en los enviados.
-      required: [id, notificacionId, numero, estado, errorCodigo, creadoEn]
-      properties:
-        id: {type: string, format: uuid}
-        notificacionId: {type: string, format: uuid}
-        numero: {type: integer, minimum: 1, example: 1}
-        estado: {type: string, enum: [enviado, fallido]}
-        errorCodigo: {type: [string, 'null'], example: ENVIO_FALLIDO_SIMULADO}
-        creadoEn: {type: string, format: date-time}
-    RespuestaNotificacion:
-      type: object
-      required: [notificacion]
-      properties:
-        notificacion: {$ref: '#/components/schemas/Notificacion'}
-    RespuestaListaNotificaciones:
-      type: object
-      description: >-
-        Notificaciones propias del destinatario autenticado, orden `creadoEn DESC, id DESC`.
-      required: [notificaciones]
-      properties:
-        notificaciones:
-          type: array
-          items: {$ref: '#/components/schemas/Notificacion'}
-    RespuestaIntentosNotificacion:
-      type: object
-      description: Intentos de una notificación en orden `numero ASC` (seguimiento de entregas).
-      required: [intentos]
-      properties:
-        intentos:
-          type: array
-          items: {$ref: '#/components/schemas/IntentoNotificacion'}
-    QrVerificacion:
-      type: object
-      description: >-
-        Emisión de un QR de verificación (RF-8.3, ADR 13, decisión 2). El QR envuelve un token
-        opaco de un solo uso que M6 entrega una única vez; la respuesta publica `tokenId` —la
-        referencia persistida en M8— y el data URL de la imagen, **nunca el token en claro**.
-        Cada emisión invalida la anterior y reemplaza el token vigente.
-      required: [id, viajeId, tokenId, expiraEn, qrDataUrl]
-      properties:
-        id: {type: string, format: uuid}
-        viajeId: {type: string, format: uuid}
-        tokenId: {type: string, format: uuid}
-        expiraEn: {type: string, format: date-time}
-        qrDataUrl:
-          type: string
-          example: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA...
-          description: Imagen PNG del QR como data URL.
-    Comprobante:
-      type: object
-      description: >-
-        Comprobante PDF de un viaje, pago o reintegro (RF-8.4). Los bytes del PDF viven en el
-        repositorio y no forman parte de la vista pública; `hashPdf` permite verificar la
-        copia entregada contra la guardada. No incluye el código de inicio ni datos de otros
-        participantes.
-      required: [id, referenciaTipo, referenciaId, usuarioId, hashPdf, creadoEn]
-      properties:
-        id: {type: string, format: uuid}
-        referenciaTipo: {type: string, enum: [VIAJE, PAGO, REINTEGRO]}
-        referenciaId: {type: string, format: uuid}
-        usuarioId: {type: string, format: uuid}
-        hashPdf: {type: string, pattern: '^[0-9a-f]{64}$'}
-        creadoEn: {type: string, format: date-time}
-    RespuestaComprobanteViaje:
-      type: object
-      description: >-
-        Resultado de generar el comprobante del viaje del pasajero. Es idempotente por la clave
-        de negocio `(VIAJE, viajeId, usuarioId)`: si ya existía se devuelve el mismo
-        comprobante, sin regenerar el PDF.
-      required: [id, referenciaTipo, referenciaId, creadoEn]
-      properties:
-        id: {type: string, format: uuid}
-        referenciaTipo: {type: string, enum: [VIAJE, PAGO, REINTEGRO]}
-        referenciaId: {type: string, format: uuid}
-        creadoEn: {type: string, format: date-time}
-    RespuestaListaComprobantes:
-      type: object
-      description: Comprobantes propios del actor autenticado, orden `creadoEn DESC, id DESC`.
-      required: [comprobantes]
-      properties:
-        comprobantes:
-          type: array
-          items: {$ref: '#/components/schemas/Comprobante'}
-    Ticket:
-      type: object
-      description: >-
-        Ticket de soporte (RF-8.7, ADR 13, decisión 5). La máquina de estados vive como dato:
-        `atender` (abierto → en_proceso), `resolver` (en_proceso → resuelto), `cerrar`
-        (abierto o en_proceso → cerrado) y `reabrir` (resuelto → en_proceso). Cada cambio queda
-        en el historial inmutable del ticket.
-      required:
-        [id, referenciaTipo, referenciaId, motivo, descripcion, estado, creadoPorUsuarioId,
-         asignadoAUsuarioId, creadoEn, actualizadoEn, cerradoEn]
-      properties:
-        id: {type: string, format: uuid}
-        referenciaTipo: {type: string, enum: [viaje, general]}
-        referenciaId: {type: [string, 'null'], format: uuid}
-        motivo:
-          type: string
-          enum: [PROBLEMA_VIAJE, PROBLEMA_PAGO, CONSULTA, OTRO]
-        descripcion: {type: string, maxLength: 1000}
-        estado: {type: string, enum: [abierto, en_proceso, resuelto, cerrado]}
-        creadoPorUsuarioId: {type: string, format: uuid}
-        asignadoAUsuarioId: {type: [string, 'null'], format: uuid}
-        creadoEn: {type: string, format: date-time}
-        actualizadoEn: {type: string, format: date-time}
-        cerradoEn: {type: [string, 'null'], format: date-time}
-    RespuestaTicket:
-      type: object
-      required: [ticket]
-      properties:
-        ticket: {$ref: '#/components/schemas/Ticket'}
-    RespuestaListaTickets:
-      type: object
-      description: >-
-        Tickets propios del actor autenticado —o todos, para el personal de operación—, en
-        orden `creadoEn DESC, id DESC`.
-      required: [tickets]
-      properties:
-        tickets:
-          type: array
-          items: {$ref: '#/components/schemas/Ticket'}
-    AbrirTicketEntrada:
-      type: object
-      additionalProperties: false
-      description: >-
-        Apertura de un ticket de soporte (RF-8.7). Con `referenciaTipo: viaje`, `referenciaId`
-        es obligatorio y el solicitante debe ser participante del viaje; `general` no lleva
-        referencia. No se aceptan identificadores de usuario ni de estado: el creador sale del
-        token y el ticket nace `abierto`.
-      required: [referenciaTipo, motivo, descripcion]
-      properties:
-        referenciaTipo:
-          type: string
-          enum: [viaje, general]
-          example: viaje
-        referenciaId:
-          type: string
-          format: uuid
-          description: Obligatorio cuando `referenciaTipo` es `viaje`.
-        motivo:
-          type: string
-          enum: [PROBLEMA_VIAJE, PROBLEMA_PAGO, CONSULTA, OTRO]
-          example: PROBLEMA_VIAJE
-        descripcion:
-          type: string
-          minLength: 1
-          maxLength: 1000
-          example: El conductor se desvió de la ruta acordada.
-    CambiarEstadoTicketEntrada:
-      type: object
-      additionalProperties: false
-      description: >-
-        Transición de un ticket por el personal de operación (ADRs 13, decisión 5).
-        `asignadoAUsuarioId` sólo aplica a `atender`; si se omite queda asignado el actor. El
-        actor sale del token: no se acepta ningún otro identificador.
-      required: [transicion]
-      properties:
-        transicion:
-          type: string
-          enum: [atender, resolver, cerrar, reabrir]
-          example: atender
-        asignadoAUsuarioId:
-          type: string
-          format: uuid
-          description: 'Responsable de la atención; sólo con `transicion: atender`.'
   responses:
     Conductor200:
       description: Perfil e identidad del conductor
@@ -2709,64 +2459,6 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/RespuestaPagoLiquidacion'}
-    Notificaciones200:
-      description: Notificaciones propias del destinatario autenticado
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/RespuestaListaNotificaciones'}
-    Notificacion200:
-      description: Notificación del destinatario autenticado
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/RespuestaNotificacion'}
-    IntentosNotificacion200:
-      description: Intentos de envío de la notificación en orden de número
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/RespuestaIntentosNotificacion'}
-    ReenviarNotificacion200:
-      description: Notificación reenviada con su estado actualizado
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/RespuestaNotificacion'}
-    Comprobantes200:
-      description: Comprobantes propios del actor autenticado
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/RespuestaListaComprobantes'}
-    ComprobanteViaje201:
-      description: Comprobante del viaje generado, o el ya existente para la clave de negocio
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/RespuestaComprobanteViaje'}
-    ComprobantePdf200:
-      description: Bytes del PDF del comprobante; nunca JSON
-      headers:
-        Content-Type:
-          schema: {type: string, example: application/pdf}
-      content:
-        application/pdf:
-          schema: {type: string, format: binary}
-    QrVerificacion201:
-      description: QR emitido con su data URL; el token en claro nunca se devuelve
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/QrVerificacion'}
-    Tickets200:
-      description: Tickets propios, o todos para el personal de operación
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/RespuestaListaTickets'}
-    Ticket200:
-      description: Ticket del actor o del personal de operación
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/RespuestaTicket'}
-    Ticket201:
-      description: Ticket abierto
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/RespuestaTicket'}
 paths:
   /health:
     get:
@@ -4465,13 +4157,12 @@ paths:
     post:
       operationId: iniciarViaje
       tags: [Viajes]
-      summary: Iniciar el viaje con el código del pasajero o con su token QR
+      summary: Iniciar el viaje con el código del pasajero
       description: >-
-        RF-6.4 y RF-8.3. Exige el estado `arribado` y exactamente una prueba: el código de
-        seis dígitos o el token QR de un solo uso emitido por el pasajero (ADR 13, decisión 2).
-        Errores posibles: 409 `CODIGO_NO_EMITIDO` si el pasajero todavía no generó un código,
-        409 `CODIGO_VERIFICACION_INVALIDO` con los intentos restantes, 409 `INICIO_BLOQUEADO`
-        al agotarlos, y 400 `QR_NO_VALIDO` si el token QR venció, ya fue usado o no existe.
+        RF-6.4. Exige el estado `arribado` y un código emitido y vigente. Errores posibles:
+        409 `CODIGO_NO_EMITIDO` si el pasajero todavía no lo generó,
+        409 `CODIGO_VERIFICACION_INVALIDO` con los intentos restantes, y
+        409 `INICIO_BLOQUEADO` al agotarlos.
       security: [{bearerAuth: []}]
       parameters:
         - name: viajeId
@@ -5231,275 +4922,3 @@ paths:
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
         '404': {$ref: '#/components/responses/Error404'}
-  /notificaciones:
-    get:
-      operationId: listarNotificaciones
-      tags: [Notificaciones]
-      summary: Listar las notificaciones propias
-      description: >-
-        RF-8.1 y RF-8.6. Notificaciones generadas por M8 a partir de los eventos del outbox
-        (ADR 12), del destinatario autenticado, en orden `creadoEn DESC, id DESC`. `antesDe`
-        es un cursor de instante exclusivo (ISO datetime) para paginar hacia atrás. Es una
-        lectura y no usa `Idempotency-Key`. Errores posibles: 400 `DATOS_INVALIDOS` cuando
-        `limite` sale del rango 1..100 o `antesDe` no es un datetime ISO.
-      security: [{bearerAuth: []}]
-      parameters:
-        - name: limite
-          in: query
-          required: false
-          description: Cantidad de notificaciones por página, de 1 a 100; por omisión 20.
-          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
-        - name: antesDe
-          in: query
-          required: false
-          description: >-
-            Cursor de instante exclusivo: sólo las notificaciones con `creadoEn` estrictamente
-            anterior.
-          schema: {type: string, format: date-time}
-      responses:
-        '200': {$ref: '#/components/responses/Notificaciones200'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-  /notificaciones/{id}:
-    get:
-      operationId: obtenerNotificacion
-      tags: [Notificaciones]
-      summary: Consultar una notificación propia
-      description: >-
-        Una notificación de otro destinatario responde `403 NOTIFICACION_AJENA` y una
-        inexistente `404 NOTIFICACION_NO_ENCONTRADA`. Lectura sin `Idempotency-Key`.
-      security: [{bearerAuth: []}]
-      parameters:
-        - $ref: '#/components/parameters/NotificacionId'
-      responses:
-        '200': {$ref: '#/components/responses/Notificacion200'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-        '404': {$ref: '#/components/responses/Error404'}
-  /notificaciones/{id}/intentos:
-    get:
-      operationId: listarIntentosNotificacion
-      tags: [Notificaciones]
-      summary: Consultar los intentos de envío de una notificación
-      description: >-
-        RF-8.6. Seguimiento de entregas en orden `numero ASC`, con la misma autorización que
-        la notificación dueña. Lectura sin `Idempotency-Key`.
-      security: [{bearerAuth: []}]
-      parameters:
-        - $ref: '#/components/parameters/NotificacionId'
-      responses:
-        '200': {$ref: '#/components/responses/IntentosNotificacion200'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-        '404': {$ref: '#/components/responses/Error404'}
-  /notificaciones/{id}/reenviar:
-    post:
-      operationId: reenviarNotificacion
-      tags: [Notificaciones]
-      summary: Reenviar una notificación fallida
-      description: >-
-        RF-8.6. Sólo el destinatario, y sólo una notificación en estado `fallida`; en otro
-        caso responde `409 NOTIFICACION_NO_REENVIABLE`. Crea un intento de envío nuevo sin
-        duplicar la notificación. Acepta `Idempotency-Key` con alcance
-        `notificaciones.reenviar:{actorId}:{notificacionId}`: un reintento idéntico devuelve
-        la respuesta guardada con `idempotent-replayed: true` y no registra un segundo
-        intento. El cuerpo no lleva datos.
-      security: [{bearerAuth: []}]
-      parameters:
-        - $ref: '#/components/parameters/NotificacionId'
-        - $ref: '#/components/parameters/IdempotencyKey'
-      responses:
-        '200': {$ref: '#/components/responses/ReenviarNotificacion200'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-        '404': {$ref: '#/components/responses/Error404'}
-        '409': {$ref: '#/components/responses/Error409'}
-  /documentos/comprobantes:
-    get:
-      operationId: listarComprobantes
-      tags: [Documentos]
-      summary: Listar los comprobantes propios
-      description: >-
-        RF-8.5. Comprobantes del actor autenticado, orden `creadoEn DESC, id DESC`. Lectura
-        sin `Idempotency-Key`.
-      security: [{bearerAuth: []}]
-      parameters:
-        - name: limite
-          in: query
-          required: false
-          description: Cantidad de comprobantes por página, de 1 a 100; por omisión 20.
-          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
-      responses:
-        '200': {$ref: '#/components/responses/Comprobantes200'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-  /documentos/comprobantes/viajes/{viajeId}:
-    post:
-      operationId: generarComprobanteViaje
-      tags: [Documentos]
-      summary: Generar el comprobante del viaje del pasajero
-      description: >-
-        RF-8.4. Sólo rol `pasajero` y sólo el pasajero principal del viaje, verificado por M6
-        a través del puerto `ServicioViajesConsulta`; un no pasajero recibe
-        `403 COMPROBANTE_AJENO` y un viaje inexistente `404 COMPROBANTE_NO_DISPONIBLE`. El
-        PDF se genera una única vez por `(VIAJE, viajeId, usuarioId)` —el repositorio
-        deduplica la clave de negocio—, de modo que repetir la operación devuelve el
-        comprobante existente sin regenerarlo. Acepta `Idempotency-Key` con alcance
-        `documentos.comprobante.viaje:{actorId}:{viajeId}`.
-      security: [{bearerAuth: []}]
-      parameters:
-        - $ref: '#/components/parameters/ViajeDocumentoId'
-        - $ref: '#/components/parameters/IdempotencyKey'
-      responses:
-        '201': {$ref: '#/components/responses/ComprobanteViaje201'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-        '404': {$ref: '#/components/responses/Error404'}
-  /documentos/qr/viajes/{viajeId}:
-    post:
-      operationId: emitirQrVerificacion
-      tags: [Documentos]
-      summary: Emitir el QR de verificación del viaje
-      description: >-
-        RF-8.3, ADR 13 (decisión 2). Sólo el pasajero principal del viaje, admitido en los
-        estados `asignado` y `arribado`. Pide a M6 un token QR opaco de un solo uso, lo
-        codifica como imagen y guarda únicamente la referencia `tokenId`; el token en claro
-        viaja una sola vez hacia el proveedor del QR y **nunca** se persiste, se devuelve ni
-        se registra. Cada emisión invalida el token anterior. Un viaje que no admite QR
-        responde `409 QR_NO_DISPONIBLE`.
-
-        Este endpoint **no acepta `Idempotency-Key` a propósito**: cada llamada debe emitir un
-        token nuevo de un solo uso, y la idempotencia persistiría el cuerpo de la respuesta
-        —que incluye la imagen derivada del secreto— para devolverla en cada replay.
-      security: [{bearerAuth: []}]
-      parameters:
-        - $ref: '#/components/parameters/ViajeDocumentoId'
-      responses:
-        '201': {$ref: '#/components/responses/QrVerificacion201'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-        '404': {$ref: '#/components/responses/Error404'}
-        '409': {$ref: '#/components/responses/Error409'}
-  /documentos/comprobantes/{id}:
-    get:
-      operationId: obtenerComprobantePdf
-      tags: [Documentos]
-      summary: Descargar el PDF de un comprobante
-      description: >-
-        RF-8.4 y RF-8.5. Entrega los bytes del PDF con `Content-Type: application/pdf`, sólo
-        a su dueño; un comprobante ajeno responde `403 COMPROBANTE_AJENO` y uno inexistente
-        `404 COMPROBANTE_NO_DISPONIBLE`. Nunca responde JSON. Lectura sin `Idempotency-Key`.
-      security: [{bearerAuth: []}]
-      parameters:
-        - $ref: '#/components/parameters/ComprobanteId'
-      responses:
-        '200': {$ref: '#/components/responses/ComprobantePdf200'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-        '404': {$ref: '#/components/responses/Error404'}
-  /tickets:
-    get:
-      operationId: listarTickets
-      tags: [Soporte]
-      summary: Listar los tickets propios (o todos, para el personal)
-      description: >-
-        RF-8.7. Un pasajero o un chofer ve sus propios tickets; el personal de operación ve
-        todos, en orden `creadoEn DESC, id DESC`. Lectura sin `Idempotency-Key`.
-      security: [{bearerAuth: []}]
-      parameters:
-        - name: limite
-          in: query
-          required: false
-          description: Cantidad de tickets por página, de 1 a 100; por omisión 20.
-          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
-      responses:
-        '200': {$ref: '#/components/responses/Tickets200'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-    post:
-      operationId: abrirTicket
-      tags: [Soporte]
-      summary: Abrir un ticket de soporte
-      description: >-
-        RF-8.7. Un pasajero o un chofer abre un ticket general o asociado a un viaje en el que
-        participa; un viaje ajeno responde `403 TICKET_AJENO`. El ticket nace en `abierto` y
-        el creador sale del token: no se aceptan identificadores de usuario ni de estado.
-        Acepta `Idempotency-Key` con alcance
-        `tickets.abrir:{actorId}:{referenciaTipo}:{referenciaId|general}`: un reintento
-        idéntico devuelve la respuesta guardada con `idempotent-replayed: true` y no abre un
-        segundo ticket; un cuerpo distinto con la misma clave responde
-        `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`.
-      security: [{bearerAuth: []}]
-      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/AbrirTicketEntrada'}
-      responses:
-        '201': {$ref: '#/components/responses/Ticket201'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-        '409': {$ref: '#/components/responses/Error409'}
-  /tickets/{id}:
-    get:
-      operationId: obtenerTicket
-      tags: [Soporte]
-      summary: Consultar un ticket
-      description: >-
-        RF-8.7. Lo consultan su creador, los participantes del viaje referenciado y el
-        personal de operación. Un ticket ajeno responde `403 TICKET_AJENO` y uno inexistente
-        `404 TICKET_NO_ENCONTRADO`. Lectura sin `Idempotency-Key`.
-      security: [{bearerAuth: []}]
-      parameters:
-        - $ref: '#/components/parameters/TicketId'
-      responses:
-        '200': {$ref: '#/components/responses/Ticket200'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-        '404': {$ref: '#/components/responses/Error404'}
-  /tickets/{id}/estado:
-    patch:
-      operationId: cambiarEstadoTicket
-      tags: [Soporte]
-      summary: Cambiar el estado de un ticket
-      description: >-
-        RF-8.7, ADR 13 (decisión 5). Sólo roles `operador` y `administrador`; la máquina de
-        estados vive como dato y una transición que el estado actual no admite responde
-        `409 TRANSICION_TICKET_NO_PERMITIDA`. `atender` asigna el ticket —al
-        `asignadoAUsuarioId` del cuerpo o, si se omite, al actor— y pasa `abierto` a
-        `en_proceso`; `resolver` lo lleva a `resuelto`; `cerrar` es terminal y `reabrir`
-        devuelve un `resuelto` a `en_proceso`. Cada cambio queda en el historial inmutable.
-        Un ticket inexistente responde `404 TICKET_NO_ENCONTRADO`.
-
-        Acepta `Idempotency-Key` con alcance
-        `tickets.estado:{actorId}:{ticketId}:{transicion}`: un reintento idéntico devuelve la
-        respuesta guardada con `idempotent-replayed: true`; un cuerpo distinto con la misma
-        clave responde `409 CLAVE_IDEMPOTENCIA_REUTILIZADA`.
-      security: [{bearerAuth: []}]
-      parameters:
-        - $ref: '#/components/parameters/TicketId'
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/CambiarEstadoTicketEntrada'}
-      responses:
-        '200': {$ref: '#/components/responses/Ticket200'}
-        '400': {$ref: '#/components/responses/Error400'}
-        '401': {$ref: '#/components/responses/Error401'}
-        '403': {$ref: '#/components/responses/Error403'}
-        '404': {$ref: '#/components/responses/Error404'}
-        '409': {$ref: '#/components/responses/Error409'}

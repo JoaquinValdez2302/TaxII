@@ -5,8 +5,6 @@ import {
   ESTADO_ORDEN_REINTEGRADA_TOTAL, ESTADOS_ORDEN_REINTEGRABLES, OperacionPago, OrdenCobro,
   TIPO_OPERACION_REINTEGRO,
 } from '../../../dominio/tarifas/modelos.js';
-import { crearRepositorioOutboxPg } from '../../mensajeria/repositorioOutboxPg.js';
-import { nuevoEventoOutbox } from '../../mensajeria/eventoOutbox.js';
 
 export const ORDEN = `id, usuario_id, conductor_usuario_id, viaje_id, reserva_id, cotizacion_id,
   tipo, estado, importe_centavos, moneda, comision_centavos, neto_centavos,
@@ -71,7 +69,7 @@ async function transaccion(pool, ejecutar) {
   }
 }
 
-async function insertarOperacion(cliente, operacion, outbox) {
+async function insertarOperacion(cliente, operacion) {
   const { rows } = await cliente.query(
     `INSERT INTO tarifas.operaciones
        (id, orden_id, tipo, estado, importe_centavos, moneda, referencia, datos,
@@ -92,19 +90,7 @@ async function insertarOperacion(cliente, operacion, outbox) {
       operacion.actorUsuarioId ?? null,
     ],
   );
-  if (rows[0]) {
-    // Sólo la operación recién insertada genera su evento de outbox: el replay idempotente
-    // de la misma `(orden_id, tipo, referencia)` no debe notificar dos veces. La fila va en
-    // la misma transacción que la operación (ADR 12, decisión 2) y `datos` lleva la vista
-    // pública de la operación (estados e identificadores; nunca `datos` internos ni tarjetas).
-    await outbox.guardar(nuevoEventoOutbox({
-      tipo: `tarifas.${operacion.tipo}`,
-      agregadoId: operacion.ordenId,
-      datos: operacion.aPublico(),
-      creadoEn: operacion.ocurridoEn,
-    }), cliente);
-    return mapearOperacion(rows[0]);
-  }
+  if (rows[0]) return mapearOperacion(rows[0]);
 
   // La misma `(orden_id, tipo, referencia)` ya existía: se devuelve el evento guardado para
   // que el llamador no lo cuente dos veces.
@@ -128,8 +114,6 @@ async function insertarOperacion(cliente, operacion, outbox) {
  * `SELECT ... FOR UPDATE` y revalidan estado y saldo antes de escribir el acumulado.
  */
 export function crearRepositorioOrdenesPg(pool) {
-  const outbox = crearRepositorioOutboxPg(pool, { esquema: 'tarifas' });
-
   return {
     async crearSiFalta(orden) {
       const { rows } = await pool.query(
@@ -344,7 +328,7 @@ export function crearRepositorioOrdenesPg(pool) {
         if (!rows[0]) return null;
 
         for (const operacion of operaciones) {
-          await insertarOperacion(cliente, operacion, outbox);
+          await insertarOperacion(cliente, operacion);
         }
         return mapearOrden(rows[0]);
       });
@@ -420,16 +404,41 @@ export function crearRepositorioOrdenesPg(pool) {
           datos: { motivo },
           ocurridoEn: ahora,
           actorUsuarioId,
-        }), outbox);
+        }));
 
         return { orden: mapearOrden(actualizadas[0]), operacion };
       });
     },
 
     async registrarOperacion(operacion) {
-      // Misma transacción que el `insertarOperacion` interno: la fila de outbox se confirma
-      // junto con la operación de negocio (ADR 12, decisión 2).
-      return transaccion(pool, (cliente) => insertarOperacion(cliente, operacion, outbox));
+      const { rows } = await pool.query(
+        `INSERT INTO tarifas.operaciones
+           (id, orden_id, tipo, estado, importe_centavos, moneda, referencia, datos,
+            ocurrido_en, actor_usuario_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         ON CONFLICT (orden_id, tipo, referencia) DO NOTHING
+         RETURNING ${OPERACION}`,
+        [
+          operacion.id,
+          operacion.ordenId,
+          operacion.tipo,
+          operacion.estado,
+          operacion.importeCentavos,
+          operacion.moneda,
+          operacion.referencia,
+          JSON.stringify(operacion.datos ?? {}),
+          operacion.ocurridoEn,
+          operacion.actorUsuarioId ?? null,
+        ],
+      );
+      if (rows[0]) return mapearOperacion(rows[0]);
+
+      const { rows: existentes } = await pool.query(
+        `SELECT ${OPERACION} FROM tarifas.operaciones
+          WHERE orden_id = $1 AND tipo = $2 AND referencia = $3`,
+        [operacion.ordenId, operacion.tipo, operacion.referencia],
+      );
+      return mapearOperacion(existentes[0]);
     },
 
     async listarOperaciones(ordenId) {

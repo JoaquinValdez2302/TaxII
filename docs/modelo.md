@@ -3,12 +3,10 @@
 Este documento describe las entidades e invariantes implementadas. Se amplía en cada incremento.
 Estado actual: **M1 — Identidad y acceso**, **M2 — Clientes**, **M3 — Conductores y
 vehículos**, **M4 — Ubicación**, **M5 — Solicitud y despacho**, **M6 — Viajes y ciclo de
-vida**, incluida la **variante C de viajes compartidos** (ADR 9), **M7 — Tarifas**, en sus
+vida**, incluida la **variante C de viajes compartidos** (ADR 9), y **M7 — Tarifas**, en sus
 cortes de parámetros, cotizaciones, medios de pago simulados, órdenes con
 autorización/captura simuladas, cargos de cancelación, reintegros y liquidaciones al conductor
-(ADR 11), y **M8 — Notificaciones, documentos y soporte**, como consumidor de eventos durables
-con QR de verificación, comprobantes PDF, tickets y seguimiento de entregas (ADR 12 y ADR 13).
-El historial financiero administrativo y el alta de reintegros se consultan por HTTP
+(ADR 11). El historial financiero administrativo y el alta de reintegros se consultan por HTTP
 (corte 4b), y las liquidaciones al conductor se crean, listan, detallan y pagan de forma
 simulada (corte 5b).
 
@@ -426,34 +424,6 @@ El historial (`viajes.transiciones`) es de sólo inserción: nunca se actualiza 
 Cada fila lleva una `secuencia` monótona por viaje, que además es el identificador de los
 eventos SSE y lo que permite recuperar por `Last-Event-ID`.
 
-### Token QR de inicio (RF-8.3)
-
-Esquema `viajes`, tabla `qr_tokens`. El QR envuelve un token opaco emitido por M6, no el
-código de seis dígitos (ADR 13, decisión 2).
-
-| Campo | Tipo | Notas |
-|---|---|---|
-| `id` | UUID | Identidad del token emitido |
-| `viajeId` | UUID | Viaje al que habilita el inicio; borrado en cascada |
-| `tokenHash` | texto | SHA-256 del token; **nunca el token en claro** |
-| `emitidoEn` | timestamptz | Instante de emisión |
-| `expiraEn` | timestamptz | Vencimiento (`VIAJES_QR_TTL_MS`, 5 minutos por omisión) |
-| `consumidoEn` | timestamptz \| nulo | Nulo mientras está vigente; el instante del consumo (o de la invalidación por una emisión nueva) después |
-| `creadoPor` | UUID | Usuario pasajero que lo emitió, sin FK a `identidad` (sin FK entre esquemas) |
-
-Invariantes:
-
-- El token en claro se entrega una única vez, al pasajero que lo emite; después sólo existe
-  su hash.
-- Un solo token vigente por viaje: la emisión nueva invalida la anterior y el índice único
-  parcial `qr_tokens_activo_por_viaje` (sobre `viaje_id` con `consumido_en IS NULL`) es la
-  última defensa ante dos emisiones simultáneas.
-- El consumo es de un solo uso y atómico: sólo si el hash coincide, `consumido_en` es nulo y
-  `expiraEn > ahora`. Un token vencido, usado o inexistente responde `QR_NO_VALIDO` al
-  intentar iniciar.
-- Emitir un QR no es una transición del viaje: no registra historial ni toca el código, sus
-  intentos ni su bloqueo.
-
 El panel de operación (`GET /operador/viajes`) es un modelo de lectura de M6: pagina, cuenta y
 ordena dentro de su propio esquema (`viajes.viajes` y sus acompañantes en `viajes.pasajeros`),
 con índices propios, y no consulta `despacho` ni ningún otro esquema. Ordena por
@@ -777,163 +747,6 @@ Invariantes:
   decimales y fechas `AAAA-MM-DD`; no expone `reintegradoCentavos` (dato interno de
   revalidación), tokens, PAN, CVV ni el `detalle` de las órdenes.
 
-## Notificaciones (M8)
-
-Esquema `notificaciones`. M8 es un **consumidor de eventos, no un orquestador** (ADR 13,
-decisión 1): no consulta tablas de otros módulos; recibe los eventos durables del outbox
-(ADR 12) y pide datos a los módulos dueños por los puertos `ServicioViajesConsulta`,
-`ServicioQrViajes`, `ServicioTarifasConsulta` y `ServicioContactos` (armado en composición
-sobre M1, M2 y M3). Los estados y las transiciones viven como datos en
-`src/dominio/notificaciones/modelos.js`.
-
-### Notificación
-
-Tabla `notificaciones.notificaciones`, una fila por `(evento, destinatario, tipo)`.
-
-| Campo | Tipo | Regla |
-|---|---|---|
-| `id` | UUID | Generado en el servidor |
-| `eventoId` | UUID | Evento del outbox que la originó |
-| `destinatarioUsuarioId` | UUID | Dueño del buzón; referencia opaca a identidad |
-| `tipo` | enum | `VIAJE_CREADO`, `CONDUCTOR_ASIGNADO`, `CONDUCTOR_ARRIBO`, `VIAJE_INICIADO`, `VIAJE_FINALIZADO`, `VIAJE_CANCELADO`, `PAGO_CAPTURADO`, `PAGO_RECHAZADO`, `REINTEGRO_EMITIDO`, `COMPROBANTE` |
-| `canal` | enum | `email`, `push`, `sms`; sale de las preferencias del cliente, `email` por omisión |
-| `estado` | enum | `pendiente`, `enviada`, `fallida` |
-| `reintentos` | entero | Acumulado de reintentos, para el backoff; no negativo |
-| `creadoEn` / `actualizadoEn` / `enviadoEn` | timestamptz | Auditoría; `enviadoEn` sólo con estado `enviada` |
-
-Invariantes:
-
-- `UNIQUE (evento_id, destinatario_usuario_id, tipo)` (ADR 12/13): un redelivery no duplica la
-  notificación aunque la fila de deduplicación no hubiera alcanzado a confirmarse.
-- `actualizado_en >= creado_en` y `enviado_en >= creado_en`, declarados como `CHECK`.
-- El destinatario ve sólo las suyas; el personal no tiene lista administrativa de
-  notificaciones (la autorización es siempre por pertenencia).
-
-### Intento de notificación
-
-Tabla `notificaciones.intentos_notificacion`. Registra cada envío con su resultado (RF-8.6).
-
-| Campo | Tipo | Regla |
-|---|---|---|
-| `id` | UUID | — |
-| `notificacionId` | UUID | Notificación dueña, borrado en cascada |
-| `numero` | entero | Número de envío, desde 1; lo asigna el repositorio de forma atómica (`COALESCE(MAX(numero), 0) + 1`) |
-| `estado` | enum | `enviado`, `fallido` |
-| `errorCodigo` | texto \| nulo | Código del fallo, sólo en intentos fallidos |
-| `creadoEn` | timestamptz | — |
-
-Invariantes:
-
-- `UNIQUE (notificacion_id, numero)`: última defensa ante dos registros simultáneos; el
-  perdedor recalcula el número y reintenta la inserción.
-- Append-only: los intentos no se editan ni se borran; el reenvío manual crea un intento nuevo
-  bajo `Idempotency-Key`, sin duplicar la notificación.
-
-### Emisión de QR de verificación
-
-Tabla `notificaciones.qrs` (RF-8.3, ADR 13, decisión 2). Guarda la **referencia** de la
-emisión, nunca el secreto.
-
-| Campo | Tipo | Regla |
-|---|---|---|
-| `id` | UUID | Identidad de la emisión |
-| `viajeId` | UUID | Viaje al que habilita el inicio |
-| `tokenId` | UUID | Referencia al token de M6 (`viajes.qr_tokens`); el token y su hash nunca se persisten en M8 |
-| `expiraEn` | timestamptz | Vencimiento (`VIAJES_QR_TTL_MS`, 5 minutos por omisión); `expira_en > creado_en` |
-| `creadoPor` / `creadoEn` | UUID / timestamptz | Emisor y auditoría |
-
-El token opaco vive en M6, en `viajes.qr_tokens` (migración 024; ver la sección
-[Token QR de inicio (RF-8.3)](#token-qr-de-inicio-rf-83)): sólo su hash se guarda, se entrega
-una única vez al pasajero que lo emite y se consume atómicamente. El estado derivado del QR es
-`vigente` (hasta `expiraEn` y sin consumir), `usado` (consumido en M6) o `expirado`. El texto
-que codifica el QR viaja una sola vez, del servidor al pasajero; nunca entra en RabbitMQ, logs,
-métricas ni respuestas idempotentes.
-
-### Comprobante
-
-Tabla `notificaciones.comprobantes` (RF-8.4 y RF-8.5).
-
-| Campo | Tipo | Regla |
-|---|---|---|
-| `id` | UUID | — |
-| `referenciaTipo` | enum | `VIAJE`, `PAGO` o `REINTEGRO` |
-| `referenciaId` | UUID | Viaje u orden referenciada |
-| `usuarioId` | UUID | Dueño del comprobante |
-| `pdf` | bytea | Bytes del PDF; viven en el repositorio, no en la vista pública |
-| `hashPdf` | texto | SHA-256 hexadecimal (64 caracteres), para verificar la copia |
-| `creadoEn` | timestamptz | — |
-
-Invariantes:
-
-- `UNIQUE (referencia_tipo, referencia_id, usuario_id)`: **un PDF por clave de negocio**; pedir
-  de nuevo el comprobante devuelve el existente y nunca lo regenera.
-- El PDF se genera con `pdf-lib` detrás del puerto `GeneradorComprobante`, de forma
-  determinista para los mismos datos, y se entrega por HTTP con `Content-Type: application/pdf`
-  y autorización por dueño. No contiene el código de inicio ni datos de otros participantes.
-
-### Ticket de soporte
-
-Tablas `notificaciones.tickets` y `notificaciones.historial_tickets` (RF-8.7).
-
-| Campo | Tipo | Regla |
-|---|---|---|
-| `id` | UUID | — |
-| `referenciaTipo` | enum | `viaje` o `general`; un ticket `viaje` exige `referenciaId` |
-| `referenciaId` | UUID \| nulo | Viaje referenciado |
-| `motivo` | enum | `PROBLEMA_VIAJE`, `PROBLEMA_PAGO`, `CONSULTA`, `OTRO` |
-| `descripcion` | texto | 1 a 1000 caracteres |
-| `estado` | enum | `abierto`, `en_proceso`, `resuelto`, `cerrado` |
-| `creadoPorUsuarioId` / `asignadoAUsuarioId` | UUID | Creador y responsable de la atención |
-| `creadoEn` / `actualizadoEn` / `cerradoEn` | timestamptz | Auditoría; `cerrado_en` sólo al cerrar |
-
-Los estados y las transiciones viven como datos en `TRANSICIONES_TICKET`
-(`src/dominio/notificaciones/modelos.js`), sin cadenas de `if` en los casos de uso:
-
-| Transición | Desde | Hacia |
-|---|---|---|
-| `atender` | `abierto` | `en_proceso` |
-| `resolver` | `en_proceso` | `resuelto` |
-| `cerrar` | `abierto`, `en_proceso` | `cerrado` |
-| `reabrir` | `resuelto` | `en_proceso` |
-
-Invariantes:
-
-- La transición se autoriza contra la tabla y el repositorio la revalida con un `UPDATE`
-  condicional (`WHERE estado = esperado`): dos cambios simultáneos no pueden avanzar el ticket
-  dos veces; el perdedor recibe `TRANSICION_TICKET_NO_PERMITIDA`.
-- Sólo el personal de operación o el responsable asignado (para `resolver`) cambian el estado;
-  abrir un ticket de viaje exige ser participante de ese viaje.
-- `historial_tickets` es **append-only**: cada cambio guarda estado anterior, estado nuevo,
-  actor e instante; la fila de creación lleva `estado_anterior` nulo. Nunca se edita ni se
-  borra.
-
-### Evento procesado
-
-Tabla `notificaciones.eventos_procesados`: `evento_id` (clave primaria), `tipo` y
-`procesado_en`. Es la deduplicación previa a cualquier efecto (ADR 12, decisión 2): un mensaje
-redelivered por RabbitMQ no repite notificaciones ni comprobantes. La marca se confirma
-después de persistir los efectos, y las claves de negocio (`notificaciones`, `comprobantes`)
-la refuerzan si la marca no alcanzó a confirmarse.
-
-### Outbox transaccional
-
-Tablas `despacho.outbox_eventos`, `tarifas.outbox_eventos` y `viajes.outbox_eventos`
-(migración 023), una por módulo emisor: `id`, `tipo` (`{modulo}.{tipo}`), `agregado_id`,
-`datos` (jsonb con identificadores y valores no sensibles; nunca el código de inicio, tokens
-ni coordenadas), `request_id`, `traceparent`, `creado_en`, `publicado_en`, `intentos`,
-`proximo_intento_en` y `error`.
-
-Invariantes:
-
-- La fila se inserta **en la misma transacción** que el hecho de negocio; nunca se llama a
-  RabbitMQ dentro de una transacción (ADR 12).
-- Un relay por módulo reclama las filas sin publicar con `FOR UPDATE SKIP LOCKED`, las publica
-  al exchange `taxii.eventos` con routing key `{modulo}.{tipo}` y marca `publicado_en`; si la
-  publicación falla, incrementa `intentos` y reagenda `proximo_intento_en` con backoff acotado
-  `min(base · 2^intentos, 60 s)`.
-- El modo memoria entrega el evento al consumidor M8 en proceso, post-commit, con la misma
-  interfaz y el mismo contrato de mensaje.
-
 ## Estados
 
 ### Usuario
@@ -1036,11 +849,7 @@ esquema `conductores` y M4 del esquema `ubicacion`. Ningún módulo debe consult
 otro directamente. Los módulos validan identidad y rol mediante el JWT y, cuando necesiten datos
 de perfil, deben solicitarlos por un puerto o API del módulo correspondiente.
 
-M5 es dueño del esquema `despacho`, M6 del esquema `viajes`, M7 del esquema `tarifas` y M8 del
-esquema `notificaciones`. M8 no consulta tablas de otros módulos: recibe eventos durables del
-outbox (`despacho`/`viajes`/`tarifas.outbox_eventos`) y resuelve participantes, token QR,
-órdenes y contactos por los puertos `ServicioViajesConsulta`, `ServicioQrViajes`,
-`ServicioTarifasConsulta` y `ServicioContactos`.
+M5 es dueño del esquema `despacho`, M6 del esquema `viajes` y M7 del esquema `tarifas`.
 
 M2 compone el perfil de cliente con los datos de identidad mediante el puerto `ServicioIdentidad` y
 usa el puerto `ServicioViajes` para historial y calificaciones. M3 también consume
@@ -1080,12 +889,11 @@ cancelar. La cancelación del conductor antes del inicio devuelve la solicitud a
 
 ## Próximos módulos
 
-M9 (reservas) se agregará a este documento en su fase, junto con sus invariantes y diagramas.
-M8 está implementado: notificaciones por eventos durables, QR de un solo uso, comprobantes
-PDF, tickets con historial y seguimiento de entregas (ADR 12 y ADR 13). M7 está implementado
-por completo (cortes 1a–5b): parámetros, cotizaciones, medios de pago simulados, órdenes con
-autorización/captura simuladas, cargos de cancelación, reintegros, su historial administrativo
-y las **liquidaciones al conductor** (RF-7.8), incluidos sus endpoints HTTP y el pago simulado
-(ADR 11). La variante C ya está implementada en M6: capacidad congelada, acompañantes,
-compatibilidad de ruta, precio calculado por M7 a través de `ServicioTarifas` y participantes
-compartidos en el historial y las calificaciones.
+M8 (notificaciones) y M9 (reservas) se agregarán a este documento en sus respectivas fases,
+junto con sus invariantes y diagramas. M7 está implementado por completo (cortes 1a–5b):
+parámetros, cotizaciones, medios de pago simulados, órdenes con autorización/captura simuladas,
+cargos de cancelación, reintegros, su historial administrativo y las **liquidaciones al
+conductor** (RF-7.8), incluidos sus endpoints HTTP y el pago simulado (ADR 11). La variante C ya está
+implementada en M6: capacidad congelada, acompañantes, compatibilidad de ruta, precio calculado
+por M7 a través de `ServicioTarifas` y participantes compartidos en el historial y las
+calificaciones.

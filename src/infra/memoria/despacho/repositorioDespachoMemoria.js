@@ -1,19 +1,14 @@
 import {
   ESTADOS_SOLICITUD_ACTIVOS, Oferta, SolicitudDespacho,
 } from '../../../dominio/despacho/modelos.js';
-import { nuevoEventoOutbox } from '../../mensajeria/eventoOutbox.js';
 
 /**
  * Adaptador en memoria. Las transiciones que deciden carreras (`crearSolicitud`, `asignar`,
  * `cancelar`, `responderOferta`) se resuelven en un bloque síncrono sin `await` intermedio:
  * en el modelo de concurrencia de Node.js eso las hace atómicas, igual que el
  * `SELECT ... FOR UPDATE` del adaptador PostgreSQL (ADR 4).
- *
- * `outbox` es opcional: cuando se pasa un repositorio de outbox, cada evento registrado
- * también se encola allí con la misma forma que el adaptador PostgreSQL, preservando la
- * paridad entre modos sin depender del cableado.
  */
-export function crearRepositorioDespachoMemoria({ outbox = null } = {}) {
+export function crearRepositorioDespachoMemoria() {
   const solicitudes = new Map();
   const ofertas = new Map();
   const eventos = [];
@@ -281,14 +276,6 @@ export function crearRepositorioDespachoMemoria({ outbox = null } = {}) {
 
     async registrarEvento(evento) {
       eventos.push(evento);
-      if (outbox) {
-        await outbox.guardar(nuevoEventoOutbox({
-          tipo: `despacho.${evento.tipo}`,
-          agregadoId: evento.solicitudId,
-          datos: evento.datos ?? {},
-          creadoEn: evento.creadoEn,
-        }));
-      }
       return evento;
     },
 

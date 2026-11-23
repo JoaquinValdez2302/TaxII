@@ -899,30 +899,6 @@ export function crearServicioTarifas({
     },
 
     /**
-     * Resumen interno de una orden para el módulo de notificaciones (M8): resuelve al dueño
-     * sin un actor autenticado, porque los eventos de pago del outbox (captura, rechazo,
-     * reintegro) no llevan `usuarioId` y el consumidor M8 no tiene sesión. Es lectura pura:
-     * no expone `detalle`, métodos de pago ni operaciones, y `null` si la orden no existe.
-     */
-    async obtenerResumenOrden({ ordenId }) {
-      const orden = await repositorioDeOrdenes().buscar(ordenId);
-      if (!orden) {
-        return null;
-      }
-      return {
-        ordenId: orden.id,
-        usuarioId: orden.usuarioId,
-        conductorUsuarioId: orden.conductorUsuarioId ?? null,
-        viajeId: orden.viajeId ?? null,
-        tipo: orden.tipo,
-        estado: orden.estado,
-        importe: centavosADecimal(orden.importeCentavos),
-        moneda: orden.moneda,
-        creadoEn: orden.creadoEn,
-      };
-    },
-
-    /**
      * Historial de pagos del pasajero autenticado (RF-7.7 parcial). Sólo sus órdenes, orden
      * `creadoEn DESC, id DESC`, cursor-desplazamiento y total. El inicio del historial
      * financiero completo corresponde a los cortes siguientes.
