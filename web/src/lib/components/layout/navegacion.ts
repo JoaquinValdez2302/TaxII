@@ -3,6 +3,7 @@ import {
   CirclePlus,
   ClipboardList,
   Clock,
+  CreditCard,
   FileText,
   LayoutDashboard,
   MapPin,
@@ -47,6 +48,7 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
         { etiqueta: 'Inicio', icono: LayoutDashboard, ruta: '/pasajero' },
         { etiqueta: 'Pedir viaje', icono: CirclePlus, ruta: '/pasajero/pedir' },
         { etiqueta: 'Historial', icono: Clock, ruta: '/pasajero/historial' },
+        { etiqueta: 'Pagos', icono: CreditCard, ruta: '/pasajero/pagos' },
         { etiqueta: 'Perfil', icono: User, ruta: '/pasajero/perfil' }
       ];
     case 'chofer':

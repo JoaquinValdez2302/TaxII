@@ -32,6 +32,8 @@ describe('shell autenticado', () => {
       'href',
       '/pasajero/historial'
     );
+    expect(within(nav).getByText('Pagos')).toBeInTheDocument();
+    expect(within(nav).getByText('Pagos').closest('a')).toHaveAttribute('href', '/pasajero/pagos');
     expect(within(nav).getByText('Perfil')).toBeInTheDocument();
     expect(within(nav).getByText('Perfil').closest('a')).toHaveAttribute(
       'href',
@@ -65,8 +67,11 @@ describe('shell autenticado', () => {
     render(ShellHarness, { props: { usuario: usuarioConRol('administrador') } });
 
     const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
-    expect(within(nav).getByText('Conductores')).toBeInTheDocument();
-    expect(within(nav).getByText('Usuarios')).toBeInTheDocument();
+    const administracion = within(nav).getByText('Administración');
+    expect(administracion.closest('a')).toHaveAttribute('href', '/admin');
+    expect(administracion.closest('a')).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).queryByText('Próximamente')).not.toBeInTheDocument();
+    expect(within(nav).queryByText('Usuarios')).not.toBeInTheDocument();
   });
 
   it('muestra el nombre y el rol del usuario', () => {
