@@ -62,6 +62,28 @@ describe('shell autenticado', () => {
     expect(within(nav).getByText('Vehículos')).toBeInTheDocument();
   });
 
+  it('muestra la navegación del operador', () => {
+    establecerUrlDePrueba('/operador');
+    render(ShellHarness, { props: { usuario: usuarioConRol('operador') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    const viajes = within(nav).getByText('Viajes');
+    expect(viajes.closest('a')).toHaveAttribute('href', '/operador');
+    expect(viajes.closest('a')).toHaveAttribute('aria-current', 'page');
+    const tarifas = within(nav).getByText('Tarifas');
+    expect(tarifas.closest('a')).toHaveAttribute('href', '/operador/tarifas');
+    expect(tarifas.closest('a')).not.toHaveAttribute('aria-current');
+  });
+
+  it('marca sólo Tarifas cuando el operador está en su página', () => {
+    establecerUrlDePrueba('/operador/tarifas');
+    render(ShellHarness, { props: { usuario: usuarioConRol('operador') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    expect(within(nav).getByText('Tarifas').closest('a')).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByText('Viajes').closest('a')).not.toHaveAttribute('aria-current');
+  });
+
   it('muestra la navegación del administrador', () => {
     establecerUrlDePrueba('/admin');
     render(ShellHarness, { props: { usuario: usuarioConRol('administrador') } });

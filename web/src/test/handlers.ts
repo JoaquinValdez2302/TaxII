@@ -131,6 +131,49 @@ export const handlers = [
       { status: 404 }
     )
   ),
+  // Historial administrativo de liquidaciones vacío por defecto.
+  http.get('*/api/admin/tarifas/liquidaciones', () =>
+    HttpResponse.json({ liquidaciones: [], siguienteCursor: null, total: 0 })
+  ),
+  // Alta de liquidación: por defecto el período no tiene órdenes liquidables.
+  http.post('*/api/admin/tarifas/liquidaciones', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'SIN_ORDENES_LIQUIDABLES',
+          mensaje: 'El período no tiene órdenes liquidables.',
+          requestId: 'prueba-409'
+        }
+      },
+      { status: 409 }
+    )
+  ),
+  // Pago de una liquidación: por defecto la liquidación no existe.
+  http.post('*/api/admin/tarifas/liquidaciones/:liquidacionId/pago', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'LIQUIDACION_NO_ENCONTRADA',
+          mensaje: 'La liquidación no existe.',
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
+  // Detalle de una liquidación: por defecto no existe.
+  http.get('*/api/tarifas/liquidaciones/:liquidacionId', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'LIQUIDACION_NO_ENCONTRADA',
+          mensaje: 'La liquidación no existe.',
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
   http.post('*/api/auth/login', async ({ request }) => {
     const cuerpo = (await request.json()) as { email?: string; contrasena?: string };
     if (!cuerpo.email || !cuerpo.contrasena) {

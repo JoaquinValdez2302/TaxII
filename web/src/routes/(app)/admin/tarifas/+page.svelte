@@ -3,6 +3,7 @@
   import FiltrosOrdenesAdmin from '$lib/features/tarifas/gestion/componentes/FiltrosOrdenesAdmin.svelte';
   import ListaOrdenesAdmin from '$lib/features/tarifas/gestion/componentes/ListaOrdenesAdmin.svelte';
   import SeccionParametros from '$lib/features/tarifas/gestion/componentes/SeccionParametros.svelte';
+  import SeccionLiquidaciones from '$lib/features/tarifas/gestion/liquidaciones/componentes/SeccionLiquidaciones.svelte';
   import {
     diaDeFiltro,
     mensajeDiaInvalido,
@@ -16,7 +17,7 @@
   } from '$lib/features/tarifas/gestion/tipos.js';
   import { cn } from '$lib/utils.js';
 
-  const PESTANAS = ['parametros', 'ordenes'] as const;
+  const PESTANAS = ['parametros', 'ordenes', 'liquidaciones'] as const;
   type Pestana = (typeof PESTANAS)[number];
 
   let pestana = $state<Pestana>('parametros');
@@ -30,6 +31,7 @@
 
   let botonParametros = $state<HTMLButtonElement | null>(null);
   let botonOrdenes = $state<HTMLButtonElement | null>(null);
+  let botonLiquidaciones = $state<HTMLButtonElement | null>(null);
 
   const errorPagador = $derived(mensajeUuidInvalido(pagador));
   const errorViaje = $derived(mensajeUuidInvalido(viaje));
@@ -61,6 +63,16 @@
     pestana = destino;
   }
 
+  function botonDePestana(destino: Pestana): HTMLButtonElement | null {
+    if (destino === 'parametros') {
+      return botonParametros;
+    }
+    if (destino === 'ordenes') {
+      return botonOrdenes;
+    }
+    return botonLiquidaciones;
+  }
+
   function alPresionarTecla(evento: KeyboardEvent, actual: Pestana): void {
     const indice = PESTANAS.indexOf(actual);
     let destino: Pestana | null = null;
@@ -81,7 +93,7 @@
 
     evento.preventDefault();
     seleccionarPestana(destino);
-    (destino === 'parametros' ? botonParametros : botonOrdenes)?.focus();
+    botonDePestana(destino)?.focus();
   }
 
   function limpiarFiltros(): void {
@@ -101,7 +113,7 @@
 <div class="space-y-6">
   <PageHeader
     titulo="Tarifas"
-    descripcion="Consultá la versión vigente de los parámetros, creá una nueva versión y revisá el historial financiero de órdenes con sus reintegros. Un cambio de parámetros afecta sólo a las cotizaciones futuras. Sólo las cuentas con rol administrador ven esta página: el servidor valida el permiso en cada pedido."
+    descripcion="Consultá la versión vigente de los parámetros, creá una nueva versión, revisá el historial financiero de órdenes con sus reintegros y liquidá períodos de conductores con pago simulado. Un cambio de parámetros afecta sólo a las cotizaciones futuras. Sólo las cuentas con rol administrador ven esta página: el servidor valida el permiso en cada pedido."
   />
 
   <div
@@ -147,6 +159,25 @@
     >
       Órdenes
     </button>
+    <button
+      type="button"
+      role="tab"
+      id="pestana-liquidaciones"
+      aria-selected={pestana === 'liquidaciones'}
+      aria-controls="panel-liquidaciones"
+      tabindex={pestana === 'liquidaciones' ? 0 : -1}
+      bind:this={botonLiquidaciones}
+      onclick={() => seleccionarPestana('liquidaciones')}
+      onkeydown={(evento) => alPresionarTecla(evento, 'liquidaciones')}
+      class={cn(
+        'rounded-md px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+        pestana === 'liquidaciones'
+          ? 'bg-background text-foreground shadow-sm'
+          : 'text-muted-foreground hover:text-foreground'
+      )}
+    >
+      Liquidaciones
+    </button>
   </div>
 
   <div
@@ -183,5 +214,16 @@
     />
 
     <ListaOrdenesAdmin filtros={filtrosOrdenes} habilitada={pestana === 'ordenes'} />
+  </div>
+
+  <div
+    id="panel-liquidaciones"
+    role="tabpanel"
+    aria-labelledby="pestana-liquidaciones"
+    tabindex="0"
+    hidden={pestana !== 'liquidaciones'}
+    class="space-y-4"
+  >
+    <SeccionLiquidaciones habilitada={pestana === 'liquidaciones'} />
   </div>
 </div>
