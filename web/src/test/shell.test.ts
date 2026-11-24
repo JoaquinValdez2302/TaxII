@@ -70,8 +70,22 @@ describe('shell autenticado', () => {
     const administracion = within(nav).getByText('Administración');
     expect(administracion.closest('a')).toHaveAttribute('href', '/admin');
     expect(administracion.closest('a')).toHaveAttribute('aria-current', 'page');
+    const tarifas = within(nav).getByText('Tarifas');
+    expect(tarifas.closest('a')).toHaveAttribute('href', '/admin/tarifas');
+    expect(tarifas.closest('a')).not.toHaveAttribute('aria-current');
     expect(within(nav).queryByText('Próximamente')).not.toBeInTheDocument();
     expect(within(nav).queryByText('Usuarios')).not.toBeInTheDocument();
+  });
+
+  it('marca sólo Tarifas cuando el administrador está en su página', () => {
+    establecerUrlDePrueba('/admin/tarifas');
+    render(ShellHarness, { props: { usuario: usuarioConRol('administrador') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    expect(within(nav).getByText('Tarifas').closest('a')).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByText('Administración').closest('a')).not.toHaveAttribute(
+      'aria-current'
+    );
   });
 
   it('muestra el nombre y el rol del usuario', () => {

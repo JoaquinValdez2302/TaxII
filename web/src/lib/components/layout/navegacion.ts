@@ -7,6 +7,7 @@ import {
   FileText,
   LayoutDashboard,
   MapPin,
+  Receipt,
   Route,
   ShieldCheck,
   User
@@ -65,8 +66,11 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
     case 'operador':
       return [{ etiqueta: 'Viajes', icono: Route, ruta: '/operador' }];
     case 'administrador':
-      // El panel reúne conductores, vehículos y cuentas en pestañas: un único
-      // enlace real evita duplicar la misma ruta y no deja enlaces muertos.
-      return [{ etiqueta: 'Administración', icono: ShieldCheck, ruta: '/admin' }];
+      // El panel reúne conductores, vehículos y cuentas en pestañas; las
+      // tarifas tienen su propia página con parámetros e historial de órdenes.
+      return [
+        { etiqueta: 'Administración', icono: ShieldCheck, ruta: '/admin' },
+        { etiqueta: 'Tarifas', icono: Receipt, ruta: '/admin/tarifas' }
+      ];
   }
 }

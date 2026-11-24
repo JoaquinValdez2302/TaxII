@@ -83,6 +83,54 @@ export const handlers = [
       { status: 404 }
     )
   ),
+  // Parámetros tarifarios: por defecto hay una versión vigente. Cada suite los
+  // reemplaza con `servidor.use(...)`.
+  http.get('*/api/admin/tarifas/parametros', () =>
+    HttpResponse.json({
+      parametros: {
+        id: '00000000-0000-4000-8000-000000000701',
+        version: 1,
+        vigenteDesde: '2026-11-21T12:00:00.000Z',
+        vigenteHasta: null,
+        moneda: 'ARS',
+        comisionPct: 20,
+        cargoCancelacion: { base: 500, porKm: 50, maximo: 3000 },
+        viaje: { base: 800, minimo: 800, porKm: 300, porMinuto: 50 },
+        creadoEn: '2026-11-21T12:00:00.000Z',
+        creadoPor: null
+      }
+    })
+  ),
+  // Reemplazo de parámetros: por defecto la versión cambió en otra sesión.
+  http.put('*/api/admin/tarifas/parametros', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'PARAMETROS_TARIFA_EN_CONFLICTO',
+          mensaje: 'Otro administrador cambió los parámetros al mismo tiempo.',
+          requestId: 'prueba-409'
+        }
+      },
+      { status: 409 }
+    )
+  ),
+  // Historial administrativo de órdenes vacío por defecto.
+  http.get('*/api/admin/tarifas/ordenes', () =>
+    HttpResponse.json({ ordenes: [], siguienteCursor: null, total: 0 })
+  ),
+  // Reintegro: por defecto la orden no existe.
+  http.post('*/api/admin/tarifas/ordenes/:ordenId/reintegros', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'ORDEN_NO_ENCONTRADA',
+          mensaje: 'La orden de cobro no existe.',
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
   http.post('*/api/auth/login', async ({ request }) => {
     const cuerpo = (await request.json()) as { email?: string; contrasena?: string };
     if (!cuerpo.email || !cuerpo.contrasena) {
