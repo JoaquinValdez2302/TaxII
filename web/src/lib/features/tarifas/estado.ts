@@ -1,6 +1,8 @@
 import type {
   EstadoOrdenCobro,
+  MetodoPago,
   MotivoEstadoOrden,
+  ReglaReparto,
   TipoOrdenCobro,
   TokenSimulado
 } from './tipos.js';
@@ -29,6 +31,17 @@ export const ETIQUETAS_TIPO_ORDEN: Record<TipoOrdenCobro, string> = {
   cancelacion: 'Cargo por cancelación'
 };
 
+/** Etiqueta breve del tipo de orden dentro del detalle del viaje. */
+export const ETIQUETAS_TIPO_ORDEN_VIAJE: Record<TipoOrdenCobro, string> = {
+  viaje: 'Viaje',
+  cancelacion: 'Cancelación'
+};
+
+/** El backend sólo usa `partes_iguales`; se muestra en lenguaje del pasajero. */
+export const ETIQUETAS_REGLA_REPARTO: Record<ReglaReparto, string> = {
+  partes_iguales: 'Partes iguales entre pasajeros'
+};
+
 /** Motivo del último intento fallido de una orden todavía pendiente. */
 export const ETIQUETAS_MOTIVO_ESTADO: Record<MotivoEstadoOrden, string> = {
   SIN_METODO_PAGO: 'Sin método de pago',
@@ -45,6 +58,13 @@ const ETIQUETAS_MARCA: Record<string, string> = {
 /** La marca sale del token canjeado; una desconocida se muestra tal cual. */
 export function etiquetaMarca(marca: string): string {
   return ETIQUETAS_MARCA[marca] ?? marca;
+}
+
+/** Texto del método en el selector de pago: marca, últimos cuatro, alias y estado. */
+export function etiquetaMetodoPago(metodo: MetodoPago): string {
+  const alias = metodo.alias ? ` · ${metodo.alias}` : '';
+  const predeterminado = metodo.predeterminado ? ' · Predeterminado' : '';
+  return `${etiquetaMarca(metodo.marca)} ···· ${metodo.ultimos4}${alias}${predeterminado}`;
 }
 
 /** Opciones del selector de tarjeta simulada, con la etiqueta ya legible. */

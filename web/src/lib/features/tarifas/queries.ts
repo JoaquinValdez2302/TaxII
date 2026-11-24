@@ -1,11 +1,15 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/svelte-query';
 import { esErrorApi } from '$lib/api/errores.js';
-import { listarMetodosPago, listarPagosPasajero } from './api.js';
-import type { FiltrosHistorialPagos } from './tipos.js';
+import { listarMetodosPago, listarPagosPasajero, obtenerOrdenesDelViaje } from './api.js';
+import type { FiltrosHistorialPagos, RespuestaOrdenesViaje } from './tipos.js';
 
 export const CLAVE_TARIFAS = ['tarifas'] as const;
 export const CLAVE_METODOS_PAGO = [...CLAVE_TARIFAS, 'metodos-pago'] as const;
 export const CLAVE_PAGOS = [...CLAVE_TARIFAS, 'pagos'] as const;
+
+/** Órdenes de cobro de un viaje concreto; el id forma parte de la clave. */
+export const CLAVE_ORDENES_VIAJE = (viajeId: string) =>
+  [...CLAVE_TARIFAS, 'viaje', viajeId] as const;
 
 /** Los filtros forman parte de la clave: cada combinación tiene su propio historial. */
 export const CLAVE_HISTORIAL_PAGOS = (filtros: FiltrosHistorialPagos) =>
@@ -36,6 +40,30 @@ export function opcionesHistorialPagos(filtros: FiltrosHistorialPagos) {
     queryFn: ({ pageParam }) => listarPagosPasajero({ ...filtros, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (ultimaPagina) => ultimaPagina.siguienteCursor,
+    staleTime: 10_000,
+    retry: reintentarSoloRed
+  });
+}
+
+/**
+ * Órdenes de cobro del viaje. Un `404 ORDEN_NO_ENCONTRADA` es la respuesta
+ * normal de un viaje que todavía no generó cargos (o del que el pasajero no es
+ * parte); se convierte en una lista vacía para no pintar un error donde sólo
+ * hay silencio. El resto de los errores se propaga.
+ */
+export function opcionesOrdenesViaje(viajeId: string) {
+  return queryOptions({
+    queryKey: CLAVE_ORDENES_VIAJE(viajeId),
+    queryFn: async (): Promise<RespuestaOrdenesViaje> => {
+      try {
+        return await obtenerOrdenesDelViaje(viajeId);
+      } catch (error) {
+        if (esErrorApi(error) && error.estado === 404 && error.codigo === 'ORDEN_NO_ENCONTRADA') {
+          return { viajeId, ordenes: [] };
+        }
+        throw error;
+      }
+    },
     staleTime: 10_000,
     retry: reintentarSoloRed
   });

@@ -18,6 +18,7 @@
   import LoadingState from '$lib/components/layout/LoadingState.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { CLAVE_HISTORIAL_VIAJES } from '$lib/features/clientes/queries.js';
+  import PagoDelViaje from '$lib/features/tarifas/viaje/componentes/PagoDelViaje.svelte';
   import IndicadorConexion from '$lib/features/viajes/componentes/IndicadorConexion.svelte';
   import LineaTiempoViaje from '$lib/features/viajes/componentes/LineaTiempoViaje.svelte';
   import PosicionConductor from '$lib/features/viajes/componentes/PosicionConductor.svelte';
@@ -420,6 +421,8 @@
         </dl>
       </CardContent>
     </Card>
+
+    <PagoDelViaje {viajeId} estadoViaje={viaje.estado} />
 
     {#if !esEstadoTerminal(viaje.estado)}
       <PosicionConductor posicion={posicionConductor} origen={viaje.origen} estado={viaje.estado} />

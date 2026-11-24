@@ -56,6 +56,33 @@ export const handlers = [
   http.get('*/api/tarifas/me/pagos', () =>
     HttpResponse.json({ ordenes: [], siguienteCursor: null, total: 0 })
   ),
+  // Órdenes del viaje: por defecto el viaje todavía no tiene cargos, que es un
+  // 404 normal para el pagador. Las suites de pago instalan el suyo.
+  http.get('*/api/tarifas/viajes/:viajeId', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'ORDEN_NO_ENCONTRADA',
+          mensaje: 'El viaje no tiene órdenes de cobro.',
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
+  // Pago de una orden: por defecto la orden no existe.
+  http.post('*/api/tarifas/me/ordenes/:ordenId/pago', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'ORDEN_NO_ENCONTRADA',
+          mensaje: 'La orden de cobro no existe.',
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
   http.post('*/api/auth/login', async ({ request }) => {
     const cuerpo = (await request.json()) as { email?: string; contrasena?: string };
     if (!cuerpo.email || !cuerpo.contrasena) {

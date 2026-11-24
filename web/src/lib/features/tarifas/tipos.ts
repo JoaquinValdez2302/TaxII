@@ -19,9 +19,13 @@ export type MetodoPagoEntrada = components['schemas']['MetodoPagoEntrada'];
 
 export type OrdenCobro = components['schemas']['OrdenCobro'];
 export type RespuestaPagosPasajero = components['schemas']['RespuestaPagosPasajero'];
+export type RespuestaOrdenCobro = components['schemas']['RespuestaOrdenCobro'];
+export type TarifaViaje = components['schemas']['TarifaViaje'];
+export type RespuestaOrdenesViaje = components['schemas']['RespuestaOrdenesViaje'];
 
 export type EstadoOrdenCobro = OrdenCobro['estado'];
 export type TipoOrdenCobro = OrdenCobro['tipo'];
+export type ReglaReparto = TarifaViaje['reglaReparto'];
 export type MotivoEstadoOrden = NonNullable<OrdenCobro['motivoEstado']>;
 
 /**

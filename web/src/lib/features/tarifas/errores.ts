@@ -30,3 +30,23 @@ export function esLimiteMetodosPago(error: unknown): boolean {
 export function esMetodoPagoNoEncontrado(error: unknown): boolean {
   return esErrorApi(error) && error.estado === 404;
 }
+
+/** 402: el cobro fue rechazado y la orden sigue pendiente para reintentar. */
+export function esPagoRechazado(error: unknown): boolean {
+  return esErrorApi(error) && error.estado === 402 && error.codigo === 'PAGO_RECHAZADO';
+}
+
+/** 409: no hay método predeterminado y el cuerpo tampoco indicó uno. */
+export function esSinMetodoPago(error: unknown): boolean {
+  return esErrorApi(error) && error.codigo === 'SIN_METODO_PAGO';
+}
+
+/** 502: la autorización quedó registrada pero la captura no se completó. */
+export function esPagoNoCapturado(error: unknown): boolean {
+  return esErrorApi(error) && error.codigo === 'PAGO_NO_CAPTURADO';
+}
+
+/** 409: el estado actual de la orden ya no admite un cobro. */
+export function esOrdenNoPagable(error: unknown): boolean {
+  return esErrorApi(error) && error.codigo === 'ORDEN_NO_PAGABLE';
+}

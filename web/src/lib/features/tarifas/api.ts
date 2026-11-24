@@ -3,8 +3,11 @@ import type {
   DatosActualizarMetodoPago,
   DatosRegistrarMetodoPago,
   MetodoPago,
+  OrdenCobro,
   RespuestaMetodoPago,
   RespuestaMetodosPago,
+  RespuestaOrdenCobro,
+  RespuestaOrdenesViaje,
   RespuestaPagosPasajero
 } from './tipos.js';
 
@@ -72,4 +75,35 @@ export async function listarPagosPasajero({
     parametros.set('cursor', cursor);
   }
   return solicitar<RespuestaPagosPasajero>(`/tarifas/me/pagos?${parametros.toString()}`);
+}
+
+/**
+ * Órdenes de cobro de un viaje con el resumen de su tarifa. Un viaje sin
+ * órdenes responde `404 ORDEN_NO_ENCONTRADA` al pagador y al chofer; la
+ * consulta de TanStack lo traduce a una lista vacía.
+ */
+export function obtenerOrdenesDelViaje(viajeId: string): Promise<RespuestaOrdenesViaje> {
+  return solicitar<RespuestaOrdenesViaje>(`/tarifas/viajes/${encodeURIComponent(viajeId)}`);
+}
+
+/**
+ * Paga o reintenta una orden pendiente contra la pasarela simulada. El cuerpo
+ * sólo se envía cuando se elige un método; omitirlo deja que el backend use el
+ * predeterminado. La `Idempotency-Key` la genera el llamador una vez por
+ * intento y sobrevive a los rechazos.
+ */
+export async function pagarOrden(
+  ordenId: string,
+  metodoPagoId: string | undefined,
+  claveIdempotencia: string
+): Promise<OrdenCobro> {
+  const respuesta = await solicitar<RespuestaOrdenCobro>(
+    `/tarifas/me/ordenes/${encodeURIComponent(ordenId)}/pago`,
+    {
+      method: 'POST',
+      cuerpo: metodoPagoId ? { metodoPagoId } : undefined,
+      idempotencyKey: claveIdempotencia
+    }
+  );
+  return respuesta.orden;
 }
