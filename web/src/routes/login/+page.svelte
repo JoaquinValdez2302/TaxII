@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { z } from 'zod';
-  import { CarFront, Eye, EyeOff, Loader2, LogIn, Route } from '@lucide/svelte';
+  import { CircleCheck, Eye, EyeOff, Loader2, LogIn, Route, X } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import {
     Card,
@@ -15,6 +15,7 @@
   } from '$lib/components/ui/card/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
+  import PanelPresentacion from '$lib/components/layout/PanelPresentacion.svelte';
   import { esErrorApi } from '$lib/api/errores.js';
   import { iniciarSesion, sesion } from '$lib/auth/sesion.svelte.js';
   import { destinoPostLogin } from '$lib/auth/rutas.js';
@@ -39,9 +40,13 @@
   let referenciaError = $state('');
   let cargando = $state(false);
   let mostrarContrasena = $state(false);
+  let avisoRegistroDescartado = $state(false);
 
   const etiquetaVisibilidadContrasena = $derived(
     mostrarContrasena ? 'Ocultar contraseña' : 'Mostrar contraseña'
+  );
+  const mostrarAvisoRegistro = $derived(
+    !avisoRegistroDescartado && page.url.searchParams.get('registro') === 'ok'
   );
 
   onMount(() => {
@@ -118,35 +123,7 @@
 </svelte:head>
 
 <main class="grid min-h-dvh bg-background lg:grid-cols-2">
-  <section
-    class="relative hidden flex-col justify-between overflow-hidden bg-slate-950 p-10 text-slate-50 lg:flex"
-    aria-label="Presentación de TaxII"
-  >
-    <div
-      class="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.28),transparent_55%),radial-gradient(circle_at_bottom_right,rgba(99,102,241,0.28),transparent_50%)]"
-    ></div>
-    <div class="relative flex items-center gap-3">
-      <span class="flex size-11 items-center justify-center rounded-xl bg-white/10 backdrop-blur">
-        <Route class="size-6" aria-hidden="true" />
-      </span>
-      <span class="text-lg font-semibold tracking-tight">TaxII</span>
-    </div>
-
-    <div class="relative max-w-md space-y-4">
-      <h1 class="text-4xl font-semibold leading-tight tracking-tight">
-        Viajes compartidos, coordinados en tiempo real.
-      </h1>
-      <p class="text-slate-300">
-        Pasajeros, choferes y operadores en una sola plataforma. Este cliente web se conecta a la
-        API de TaxII y respeta los roles definidos por el servidor.
-      </p>
-    </div>
-
-    <div class="relative flex items-center gap-3 text-sm text-slate-300">
-      <CarFront class="size-5" aria-hidden="true" />
-      <span>Programación IV · Frontend F0</span>
-    </div>
-  </section>
+  <PanelPresentacion />
 
   <section
     class="flex items-center justify-center px-4 py-10 sm:px-6"
@@ -172,6 +149,24 @@
         aria-describedby={errorGeneral ? 'error-login' : undefined}
       >
         <CardContent class="space-y-5">
+          {#if mostrarAvisoRegistro}
+            <div
+              role="status"
+              class="flex items-start gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900"
+            >
+              <CircleCheck class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <p class="flex-1">Tu cuenta fue creada. Ya podés iniciar sesión.</p>
+              <button
+                type="button"
+                class="-mr-1 -mt-1 flex size-8 shrink-0 items-center justify-center rounded-md text-emerald-900/70 transition-colors hover:bg-emerald-100 hover:text-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                aria-label="Cerrar aviso"
+                onclick={() => (avisoRegistroDescartado = true)}
+              >
+                <X class="size-4" aria-hidden="true" />
+              </button>
+            </div>
+          {/if}
+
           {#if errorGeneral}
             <div
               id="error-login"
@@ -246,7 +241,7 @@
           </div>
         </CardContent>
 
-        <CardFooter class="pt-6">
+        <CardFooter class="flex-col gap-3 pt-6">
           <Button type="submit" class="w-full" disabled={cargando} aria-busy={cargando}>
             {#if cargando}
               <Loader2 class="size-4 animate-spin" aria-hidden="true" />
@@ -256,6 +251,15 @@
               Ingresar
             {/if}
           </Button>
+          <p class="text-sm text-muted-foreground">
+            ¿No tenés cuenta?
+            <a
+              href="/registro"
+              class="font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            >
+              Crear cuenta
+            </a>
+          </p>
         </CardFooter>
       </form>
     </Card>

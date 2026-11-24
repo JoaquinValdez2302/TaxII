@@ -50,6 +50,30 @@ export const handlers = [
   http.get('*/api/admin/usuarios', () =>
     HttpResponse.json({ usuarios: [], siguienteCursor: null, total: 0 })
   ),
+  // Historial y calificaciones del conductor vacíos por defecto. Cada suite los
+  // reemplaza con `servidor.use(...)`.
+  http.get('*/api/conductores/me/viajes', () =>
+    HttpResponse.json({ viajes: [], siguienteCursor: null })
+  ),
+  http.get('*/api/conductores/me/calificaciones', () => HttpResponse.json({ calificaciones: [] })),
+  // Registro público: por defecto crea la cuenta con el rol recibido.
+  http.post('*/api/auth/registro', async ({ request }) => {
+    const cuerpo = (await request.json()) as { email?: string; nombre?: string; rol?: string };
+
+    return HttpResponse.json(
+      {
+        usuario: {
+          id: '00000000-0000-4000-8000-000000000010',
+          email: cuerpo.email ?? 'nuevo@ejemplo.com',
+          nombre: cuerpo.nombre ?? 'Persona Nueva',
+          rol: cuerpo.rol === 'chofer' ? 'chofer' : 'pasajero',
+          estado: 'activo',
+          creadoEn: '2026-01-01T00:00:00.000Z'
+        }
+      },
+      { status: 201 }
+    );
+  }),
   // Medios de pago y pagos del pasajero vacíos por defecto. Cada suite los
   // reemplaza con `servidor.use(...)`.
   http.get('*/api/tarifas/me/metodos-pago', () => HttpResponse.json({ metodos: [] })),

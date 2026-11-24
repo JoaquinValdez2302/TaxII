@@ -1,6 +1,15 @@
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
-  import { CarFront, ClipboardList, FileText, MapPin, Route, User } from '@lucide/svelte';
+  import {
+    CarFront,
+    ClipboardList,
+    Clock,
+    FileText,
+    MapPin,
+    Route,
+    Star,
+    User
+  } from '@lucide/svelte';
   import { sesion } from '$lib/auth/sesion.svelte.js';
   import ErrorState from '$lib/components/layout/ErrorState.svelte';
   import LoadingState from '$lib/components/layout/LoadingState.svelte';
@@ -219,14 +228,28 @@
 
   <Card>
     <CardHeader>
-      <CardTitle class="text-lg">Próximos pasos</CardTitle>
-      <CardDescription>Historial y calificaciones llegan en una próxima entrega.</CardDescription>
+      <CardTitle class="text-lg">Historial y calificaciones</CardTitle>
+      <CardDescription>
+        Consultá tus viajes anteriores y las calificaciones que registraste a pasajeros.
+      </CardDescription>
     </CardHeader>
     <CardContent>
-      <ul class="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-        <li>Consultar el historial de viajes del conductor.</li>
-        <li>Revisar calificaciones y métricas de servicio.</li>
-      </ul>
+      <div class="flex flex-wrap gap-2">
+        <a
+          href="/chofer/historial"
+          class="inline-flex min-h-9 items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        >
+          <Clock class="size-4" aria-hidden="true" />
+          Ver historial de viajes
+        </a>
+        <a
+          href="/chofer/calificaciones"
+          class="inline-flex min-h-9 items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        >
+          <Star class="size-4" aria-hidden="true" />
+          Ver calificaciones
+        </a>
+      </div>
     </CardContent>
   </Card>
 </div>

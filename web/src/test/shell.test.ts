@@ -59,11 +59,32 @@ describe('shell autenticado', () => {
     expect(within(nav).getByText('Inicio')).toBeInTheDocument();
     expect(within(nav).getByText('Ofertas')).toBeInTheDocument();
     expect(within(nav).getByText('Viaje activo')).toBeInTheDocument();
+    expect(within(nav).getByText('Historial').closest('a')).toHaveAttribute(
+      'href',
+      '/chofer/historial'
+    );
+    expect(within(nav).getByText('Calificaciones').closest('a')).toHaveAttribute(
+      'href',
+      '/chofer/calificaciones'
+    );
     expect(within(nav).getByText('Liquidaciones').closest('a')).toHaveAttribute(
       'href',
       '/chofer/liquidaciones'
     );
     expect(within(nav).getByText('Vehículos')).toBeInTheDocument();
+  });
+
+  it('marca sólo Calificaciones cuando el chofer está en su página', () => {
+    establecerUrlDePrueba('/chofer/calificaciones');
+    render(ShellHarness, { props: { usuario: usuarioConRol('chofer') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    expect(within(nav).getByText('Calificaciones').closest('a')).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    expect(within(nav).getByText('Historial').closest('a')).not.toHaveAttribute('aria-current');
+    expect(within(nav).getByText('Inicio').closest('a')).not.toHaveAttribute('aria-current');
   });
 
   it('marca sólo Liquidaciones cuando el chofer está en su página', () => {

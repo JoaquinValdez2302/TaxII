@@ -1,8 +1,9 @@
-import { queryOptions } from '@tanstack/svelte-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/svelte-query';
 import { esErrorApi } from '$lib/api/errores.js';
 import {
   listarCalificacionesConductor,
   listarDocumentosConductor,
+  listarHistorialConductor,
   listarRevisionesConductor,
   listarVehiculosConductor,
   obtenerPerfilConductor
@@ -13,6 +14,7 @@ export const CLAVE_PERFIL_CONDUCTOR = [...CLAVE_CONDUCTORES, 'me'] as const;
 export const CLAVE_VEHICULOS_CONDUCTOR = [...CLAVE_CONDUCTORES, 'vehiculos'] as const;
 export const CLAVE_DOCUMENTOS_CONDUCTOR = [...CLAVE_CONDUCTORES, 'documentos'] as const;
 export const CLAVE_REVISIONES_CONDUCTOR = [...CLAVE_CONDUCTORES, 'revisiones'] as const;
+export const CLAVE_HISTORIAL_CONDUCTOR = [...CLAVE_CONDUCTORES, 'historial'] as const;
 export const CLAVE_CALIFICACIONES_CONDUCTOR = [...CLAVE_CONDUCTORES, 'calificaciones'] as const;
 
 export function reintentarSoloRed(intentos: number, error: unknown): boolean {
@@ -63,6 +65,17 @@ export function opcionesCalificacionesConductor() {
     queryKey: CLAVE_CALIFICACIONES_CONDUCTOR,
     queryFn: listarCalificacionesConductor,
     staleTime: 30_000,
+    retry: reintentarSoloRed
+  });
+}
+
+export function opcionesHistorialConductor() {
+  return infiniteQueryOptions({
+    queryKey: CLAVE_HISTORIAL_CONDUCTOR,
+    queryFn: ({ pageParam }) => listarHistorialConductor({ limite: 20, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (ultimaPagina) => ultimaPagina.siguienteCursor,
+    staleTime: 15_000,
     retry: reintentarSoloRed
   });
 }

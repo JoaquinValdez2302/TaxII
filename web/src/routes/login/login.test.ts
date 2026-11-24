@@ -17,6 +17,7 @@ vi.mock('$lib/auth/sesion.svelte.js', () => ({
 }));
 
 import { goto } from '$app/navigation';
+import { establecerUrlDePrueba } from '../../test/mocks/app-state.js';
 import LoginPage from './+page.svelte';
 
 function usuarioConRol(rol: Rol) {
@@ -32,6 +33,7 @@ function usuarioConRol(rol: Rol) {
 
 describe('página de inicio de sesión', () => {
   beforeEach(() => {
+    establecerUrlDePrueba('/login');
     vi.mocked(goto).mockReset();
     mocks.iniciarSesion.mockReset();
   });
@@ -46,6 +48,22 @@ describe('página de inicio de sesión', () => {
     const alternarVisibilidad = screen.getByRole('button', { name: 'Mostrar contraseña' });
     expect(alternarVisibilidad).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: /ingresar/i })).toBeEnabled();
+    const enlaceRegistro = screen.getByRole('link', { name: 'Crear cuenta' });
+    expect(enlaceRegistro).toHaveAttribute('href', '/registro');
+  });
+
+  it('muestra y descarta el aviso de cuenta creada', async () => {
+    establecerUrlDePrueba('/login?registro=ok');
+    const usuario = userEvent.setup();
+    render(LoginPage);
+
+    expect(screen.getByText('Tu cuenta fue creada. Ya podés iniciar sesión.')).toBeInTheDocument();
+
+    await usuario.click(screen.getByRole('button', { name: 'Cerrar aviso' }));
+
+    expect(
+      screen.queryByText('Tu cuenta fue creada. Ya podés iniciar sesión.')
+    ).not.toBeInTheDocument();
   });
 
   it('alterna la visibilidad de la contraseña sin perder el valor', async () => {

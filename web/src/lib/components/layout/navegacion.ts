@@ -10,6 +10,7 @@ import {
   Receipt,
   Route,
   ShieldCheck,
+  Star,
   User,
   Wallet
 } from '@lucide/svelte';
@@ -58,7 +59,8 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
         { etiqueta: 'Inicio', icono: LayoutDashboard, ruta: '/chofer' },
         { etiqueta: 'Ofertas', icono: ClipboardList, ruta: '/chofer/ofertas' },
         { etiqueta: 'Viaje activo', icono: Route, proximamente: true },
-        { etiqueta: 'Historial', icono: Clock, proximamente: true },
+        { etiqueta: 'Historial', icono: Clock, ruta: '/chofer/historial' },
+        { etiqueta: 'Calificaciones', icono: Star, ruta: '/chofer/calificaciones' },
         { etiqueta: 'Liquidaciones', icono: Wallet, ruta: '/chofer/liquidaciones' },
         { etiqueta: 'Ubicación', icono: MapPin, ruta: '/chofer/ubicacion' },
         { etiqueta: 'Vehículos', icono: CarFront, ruta: '/chofer/vehiculos' },

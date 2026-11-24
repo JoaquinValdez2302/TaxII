@@ -6,6 +6,7 @@ import type {
   DatosPerfilConductor,
   DatosVehiculo,
   DocumentoConductor,
+  HistorialViajesConductor,
   PerfilConductor,
   RespuestaPerfilConductor,
   RevisionHabilitacion,
@@ -140,6 +141,25 @@ export async function listarRevisionesConductor(): Promise<RevisionHabilitacion[
   return respuesta.revisiones;
 }
 
+/**
+ * Historial propio del chofer. El backend ordena por `creadoEn DESC` y devuelve
+ * un cursor de desplazamiento; la respuesta no incluye `total`.
+ */
+export function listarHistorialConductor({
+  limite = 20,
+  cursor
+}: { limite?: number; cursor?: string | null } = {}): Promise<HistorialViajesConductor> {
+  const parametros = new URLSearchParams({ limite: String(limite) });
+  if (cursor !== undefined && cursor !== null) {
+    parametros.set('cursor', cursor);
+  }
+  return solicitar<HistorialViajesConductor>(`/conductores/me/viajes?${parametros.toString()}`);
+}
+
+/**
+ * Calificaciones que el chofer autenticado registró a pasajeros. No existe un
+ * endpoint para las calificaciones que el chofer recibe.
+ */
 export async function listarCalificacionesConductor(): Promise<CalificacionCliente[]> {
   const respuesta = await solicitar<ListaCalificaciones>('/conductores/me/calificaciones');
   return respuesta.calificaciones;
