@@ -3,7 +3,7 @@ import { esErrorApi } from '$lib/api/errores.js';
 import { CLAVE_TARIFAS } from '../../queries.js';
 import { CLAVE_TARIFAS_ADMIN } from '../queries.js';
 import type { FiltrosLiquidaciones, RespuestaLiquidaciones } from '../tipos.js';
-import { listarLiquidacionesAdmin, obtenerLiquidacion } from './api.js';
+import { listarLiquidacionesAdmin, listarMisLiquidaciones, obtenerLiquidacion } from './api.js';
 
 /** Prefijo del historial: invalida todas las combinaciones de filtros de una vez. */
 export const CLAVE_LIQUIDACIONES_ADMIN = [...CLAVE_TARIFAS_ADMIN, 'liquidaciones'] as const;
@@ -11,6 +11,12 @@ export const CLAVE_LIQUIDACIONES_ADMIN = [...CLAVE_TARIFAS_ADMIN, 'liquidaciones
 /** Los filtros forman parte de la clave: cada combinación tiene su propio historial. */
 export const CLAVE_LISTA_LIQUIDACIONES_ADMIN = (filtros: FiltrosLiquidaciones) =>
   [...CLAVE_LIQUIDACIONES_ADMIN, filtros] as const;
+
+/**
+ * Historial propio del conductor. No comparte prefijo con el administrativo:
+ * cada rol consulta su endpoint y nunca se mezclan en caché.
+ */
+export const CLAVE_MIS_LIQUIDACIONES = [...CLAVE_TARIFAS, 'mis-liquidaciones'] as const;
 
 /** Detalle y líneas de una liquidación concreta. */
 export const CLAVE_LIQUIDACION = (liquidacionId: string) =>
@@ -43,6 +49,23 @@ export function opcionesLiquidacion(liquidacionId: string) {
     queryKey: CLAVE_LIQUIDACION(liquidacionId),
     queryFn: () => obtenerLiquidacion(liquidacionId),
     staleTime: 10_000,
+    retry: reintentarSoloRed
+  });
+}
+
+/**
+ * Liquidaciones propias paginadas por cursor-desplazamiento. La frescura es de
+ * 15 s porque el pago simulado lo confirma un operador desde otra pantalla:
+ * no hay SSE para liquidaciones.
+ */
+export function opcionesMisLiquidaciones() {
+  return infiniteQueryOptions({
+    queryKey: CLAVE_MIS_LIQUIDACIONES,
+    queryFn: ({ pageParam }): Promise<RespuestaLiquidaciones> =>
+      listarMisLiquidaciones({ cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (ultimaPagina) => ultimaPagina.siguienteCursor,
+    staleTime: 15_000,
     retry: reintentarSoloRed
   });
 }

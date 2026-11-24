@@ -56,6 +56,11 @@ export const handlers = [
   http.get('*/api/tarifas/me/pagos', () =>
     HttpResponse.json({ ordenes: [], siguienteCursor: null, total: 0 })
   ),
+  // Liquidaciones propias del conductor vacías por defecto. Cada suite las
+  // reemplaza con `servidor.use(...)`.
+  http.get('*/api/tarifas/me/liquidaciones', () =>
+    HttpResponse.json({ liquidaciones: [], siguienteCursor: null, total: 0 })
+  ),
   // Órdenes del viaje: por defecto el viaje todavía no tiene cargos, que es un
   // 404 normal para el pagador. Las suites de pago instalan el suyo.
   http.get('*/api/tarifas/viajes/:viajeId', () =>

@@ -10,7 +10,8 @@ import {
   Receipt,
   Route,
   ShieldCheck,
-  User
+  User,
+  Wallet
 } from '@lucide/svelte';
 import type { LucideIcon } from '@lucide/svelte';
 import type { Rol } from '$lib/api/tipos.js';
@@ -58,6 +59,7 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
         { etiqueta: 'Ofertas', icono: ClipboardList, ruta: '/chofer/ofertas' },
         { etiqueta: 'Viaje activo', icono: Route, proximamente: true },
         { etiqueta: 'Historial', icono: Clock, proximamente: true },
+        { etiqueta: 'Liquidaciones', icono: Wallet, ruta: '/chofer/liquidaciones' },
         { etiqueta: 'Ubicación', icono: MapPin, ruta: '/chofer/ubicacion' },
         { etiqueta: 'Vehículos', icono: CarFront, ruta: '/chofer/vehiculos' },
         { etiqueta: 'Documentos', icono: FileText, ruta: '/chofer/documentos' },

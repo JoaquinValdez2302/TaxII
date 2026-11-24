@@ -11,6 +11,9 @@ import type {
 /** Tamaño de página del historial de liquidaciones (`limite` va de 1 a 100). */
 export const LIMITE_LIQUIDACIONES_ADMIN = 20;
 
+/** Tamaño de página del historial propio del conductor (`limite` va de 1 a 100). */
+export const LIMITE_MIS_LIQUIDACIONES = 20;
+
 function agregarSiHay(parametros: URLSearchParams, clave: string, valor?: string | null): void {
   const limpio = valor?.trim();
   if (limpio) {
@@ -43,6 +46,25 @@ export function listarLiquidacionesAdmin({
   agregarSiHay(parametros, 'cursor', cursor);
 
   return solicitar<RespuestaLiquidaciones>(`/admin/tarifas/liquidaciones?${parametros.toString()}`);
+}
+
+/**
+ * `GET /tarifas/me/liquidaciones`: historial del conductor autenticado. El
+ * conductor sale del token, así que la petición no lleva id ni filtros: sólo
+ * paginación. Es una lectura: no usa `Idempotency-Key`.
+ */
+export function listarMisLiquidaciones({
+  limite = LIMITE_MIS_LIQUIDACIONES,
+  cursor
+}: {
+  limite?: number;
+  cursor?: string | null;
+} = {}): Promise<RespuestaLiquidaciones> {
+  const parametros = new URLSearchParams();
+  parametros.set('limite', String(limite));
+  agregarSiHay(parametros, 'cursor', cursor);
+
+  return solicitar<RespuestaLiquidaciones>(`/tarifas/me/liquidaciones?${parametros.toString()}`);
 }
 
 /**
