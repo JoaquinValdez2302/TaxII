@@ -1,10 +1,12 @@
 import { queryOptions } from '@tanstack/svelte-query';
 import { esErrorApi } from '$lib/api/errores.js';
-import { obtenerViaje, obtenerViajeActivo } from './api.js';
+import { listarPasajerosViaje, obtenerViaje, obtenerViajeActivo } from './api.js';
 
 export const CLAVE_VIAJES = ['viajes'] as const;
 export const CLAVE_VIAJE_ACTIVO = [...CLAVE_VIAJES, 'activo'] as const;
 export const CLAVE_VIAJE = (viajeId: string) => [...CLAVE_VIAJES, 'detalle', viajeId] as const;
+export const CLAVE_PASAJEROS_VIAJE = (viajeId: string) =>
+  [...CLAVE_VIAJES, 'pasajeros', viajeId] as const;
 
 function reintentarSoloRed(intentos: number, error: unknown): boolean {
   if (esErrorApi(error)) {
@@ -28,5 +30,19 @@ export function opcionesViaje(viajeId: string) {
     queryFn: () => obtenerViaje(viajeId),
     staleTime: 0,
     retry: reintentarSoloRed
+  });
+}
+
+/**
+ * Participantes del viaje compartido. Diez segundos de frescura: el listado lo comparten el
+ * principal, los acompañantes y la operación, y la incorporación lo invalida al confirmarse.
+ */
+export function opcionesPasajerosViaje(viajeId: string) {
+  return queryOptions({
+    queryKey: CLAVE_PASAJEROS_VIAJE(viajeId),
+    queryFn: () => listarPasajerosViaje(viajeId),
+    staleTime: 10_000,
+    retry: reintentarSoloRed,
+    enabled: Boolean(viajeId)
   });
 }

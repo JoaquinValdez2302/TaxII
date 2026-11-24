@@ -20,6 +20,47 @@ export const handlers = [
       { status: 404 }
     )
   ),
+  // Participantes del viaje compartido: por defecto el viaje no es visible. El backend
+  // responde 404 `VIAJE_NO_ENCONTRADO` a un identificador inexistente y 403 `VIAJE_AJENO` a
+  // quien no participa; `PasajerosDelViaje` se oculta en ambos casos. Las suites que prueban
+  // la tarjeta instalan su propio handler con `servidor.use(...)`.
+  http.get('*/api/viajes/:viajeId/pasajeros', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'VIAJE_NO_ENCONTRADO',
+          mensaje: 'El viaje no existe.',
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
+  // Cotización e incorporación a un viaje compartido: mismas condiciones que el listado.
+  http.post('*/api/viajes/:viajeId/pasajeros/cotizacion', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'VIAJE_NO_ENCONTRADO',
+          mensaje: 'El viaje no existe.',
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
+  http.post('*/api/viajes/:viajeId/pasajeros', () =>
+    HttpResponse.json(
+      {
+        error: {
+          codigo: 'VIAJE_NO_ENCONTRADO',
+          mensaje: 'El viaje no existe.',
+          requestId: 'prueba-404'
+        }
+      },
+      { status: 404 }
+    )
+  ),
   // Cancelación de operación: mismo valor por defecto que el detalle.
   http.post('*/api/viajes/:viajeId/cancelacion-operador', () =>
     HttpResponse.json(

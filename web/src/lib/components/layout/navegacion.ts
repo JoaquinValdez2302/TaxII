@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Star,
   User,
+  Users,
   Wallet
 } from '@lucide/svelte';
 import type { LucideIcon } from '@lucide/svelte';
@@ -50,6 +51,7 @@ export function navegacionParaRol(rol: Rol): ItemNavegacion[] {
       return [
         { etiqueta: 'Inicio', icono: LayoutDashboard, ruta: '/pasajero' },
         { etiqueta: 'Pedir viaje', icono: CirclePlus, ruta: '/pasajero/pedir' },
+        { etiqueta: 'Viaje compartido', icono: Users, ruta: '/pasajero/compartidos' },
         { etiqueta: 'Historial', icono: Clock, ruta: '/pasajero/historial' },
         { etiqueta: 'Pagos', icono: CreditCard, ruta: '/pasajero/pagos' },
         { etiqueta: 'Perfil', icono: User, ruta: '/pasajero/perfil' }

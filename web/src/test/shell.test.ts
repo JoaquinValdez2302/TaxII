@@ -39,7 +39,28 @@ describe('shell autenticado', () => {
       'href',
       '/pasajero/perfil'
     );
+    expect(within(nav).getByText('Viaje compartido')).toBeInTheDocument();
+    expect(within(nav).getByText('Viaje compartido').closest('a')).toHaveAttribute(
+      'href',
+      '/pasajero/compartidos'
+    );
+    expect(within(nav).getByText('Viaje compartido').closest('a')).not.toHaveAttribute(
+      'aria-current'
+    );
     expect(within(nav).getByText('Inicio').closest('a')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('marca sólo Viaje compartido cuando el pasajero está en su página', () => {
+    establecerUrlDePrueba('/pasajero/compartidos');
+    render(ShellHarness, { props: { usuario: usuarioConRol('pasajero') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    expect(within(nav).getByText('Viaje compartido').closest('a')).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    expect(within(nav).getByText('Inicio').closest('a')).not.toHaveAttribute('aria-current');
+    expect(within(nav).getByText('Pedir viaje').closest('a')).not.toHaveAttribute('aria-current');
   });
 
   it('marca sólo la subruta activa cuando el pasajero está en su perfil', () => {

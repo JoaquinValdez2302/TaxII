@@ -19,7 +19,7 @@ function coordenada(campo: 'latitud' | 'longitud') {
     );
 }
 
-const esquemaPunto = z.object({
+export const esquemaPunto = z.object({
   latitud: coordenada('latitud'),
   longitud: coordenada('longitud'),
   direccion: z

@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { mismoPunto } from '$lib/features/despacho/coordenadas.js';
+import { esquemaPunto } from '$lib/features/despacho/esquemas.js';
+import type { CotizacionIncorporacion } from './tipos.js';
 
 export const esquemaCancelacionViaje = z.object({
   motivo: z
@@ -60,4 +63,46 @@ export function erroresDeZod(error: z.ZodError): Record<string, string> {
     }
   }
   return resultado;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const esquemaIdentificadorViaje = z
+  .string()
+  .trim()
+  .min(1, 'Ingresá el identificador del viaje.')
+  .regex(UUID, 'El identificador del viaje no es un UUID válido.');
+
+/** Mismo cuerpo para cotizar e incorporar: origen y destino, sin `clienteUsuarioId`. */
+export const esquemaIncorporacion = z
+  .object({
+    viajeId: esquemaIdentificadorViaje,
+    origen: esquemaPunto,
+    destino: esquemaPunto
+  })
+  .superRefine((datos, contexto) => {
+    if (mismoPunto(datos.origen, datos.destino)) {
+      contexto.addIssue({
+        code: 'custom',
+        path: ['destino', 'latitud'],
+        message: 'El destino debe ser distinto del origen.'
+      });
+    }
+  });
+
+export type DatosIncorporacion = z.infer<typeof esquemaIncorporacion>;
+
+/** La cotización se muestra y habilita la confirmación sólo si trae lo mínimo necesario. */
+export function esCotizacionUtilizable(cotizacion: CotizacionIncorporacion | null): boolean {
+  if (!cotizacion) {
+    return false;
+  }
+  return (
+    Number.isFinite(cotizacion.importe) &&
+    cotizacion.importe >= 0 &&
+    cotizacion.moneda.length > 0 &&
+    Number.isInteger(cotizacion.cantidadPasajeros) &&
+    Number.isInteger(cotizacion.capacidadPasajeros) &&
+    Number.isInteger(cotizacion.lugaresDisponibles)
+  );
 }

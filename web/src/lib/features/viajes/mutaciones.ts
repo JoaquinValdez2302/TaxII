@@ -1,18 +1,26 @@
 import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 import { CLAVE_HISTORIAL_VIAJES } from '$lib/features/clientes/queries.js';
 import { CLAVE_OPERADOR } from '$lib/features/operador/queries.js';
+import { CLAVE_ORDENES_VIAJE } from '$lib/features/tarifas/queries.js';
 import {
   cancelarViajeCliente,
   cancelarViajeConductor,
   cancelarViajeOperador,
+  cotizarIncorporacion,
   crearViaje,
   declararArribo,
   emitirCodigoVerificacion,
   finalizarViaje,
+  incorporarPasajero,
   iniciarViaje
 } from './api.js';
-import { CLAVE_VIAJE, CLAVE_VIAJE_ACTIVO } from './queries.js';
-import type { DatosCancelacionViaje, DatosFinalizacionViaje, DatosInicioViaje } from './tipos.js';
+import { CLAVE_PASAJEROS_VIAJE, CLAVE_VIAJE, CLAVE_VIAJE_ACTIVO } from './queries.js';
+import type {
+  DatosCancelacionViaje,
+  DatosFinalizacionViaje,
+  DatosInicioViaje,
+  IncorporacionEntrada
+} from './tipos.js';
 
 interface VariablesCodigo {
   viajeId: string;
@@ -47,6 +55,17 @@ interface VariablesCrearViaje {
   claveIdempotencia: string;
 }
 
+interface VariablesCotizacionIncorporacion {
+  viajeId: string;
+  datos: IncorporacionEntrada;
+}
+
+interface VariablesIncorporacion {
+  viajeId: string;
+  datos: IncorporacionEntrada;
+  claveIdempotencia: string;
+}
+
 export function usarMutacionCrearViaje() {
   const cliente = useQueryClient();
 
@@ -57,6 +76,34 @@ export function usarMutacionCrearViaje() {
       cliente.setQueryData(CLAVE_VIAJE(respuesta.viaje.id), respuesta.viaje);
       cliente.setQueryData(CLAVE_VIAJE_ACTIVO, respuesta.viaje);
       void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE_ACTIVO });
+    }
+  }));
+}
+
+/** Cotizar no crea recursos ni exige `Idempotency-Key`. */
+export function usarMutacionCotizarIncorporacion() {
+  return createMutation(() => ({
+    mutationFn: ({ viajeId, datos }: VariablesCotizacionIncorporacion) =>
+      cotizarIncorporacion(viajeId, datos)
+  }));
+}
+
+/**
+ * La incorporación crea un pasajero y registra su precio: invalida participantes, viaje,
+ * activo, órdenes del viaje e historial para que el resto de la aplicación vea el cambio.
+ */
+export function usarMutacionIncorporarPasajero() {
+  const cliente = useQueryClient();
+
+  return createMutation(() => ({
+    mutationFn: ({ viajeId, datos, claveIdempotencia }: VariablesIncorporacion) =>
+      incorporarPasajero(viajeId, datos, claveIdempotencia),
+    onSuccess: (_pasajero, variables) => {
+      void cliente.invalidateQueries({ queryKey: CLAVE_PASAJEROS_VIAJE(variables.viajeId) });
+      void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE(variables.viajeId) });
+      void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE_ACTIVO });
+      void cliente.invalidateQueries({ queryKey: CLAVE_ORDENES_VIAJE(variables.viajeId) });
+      void cliente.invalidateQueries({ queryKey: CLAVE_HISTORIAL_VIAJES });
     }
   }));
 }

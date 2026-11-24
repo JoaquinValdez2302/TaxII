@@ -1,11 +1,17 @@
 import { solicitar } from '$lib/api/http.js';
 import type {
+  CotizacionIncorporacion,
   DatosCancelacionViaje,
   DatosFinalizacionViaje,
   DatosInicioViaje,
+  IncorporacionEntrada,
+  PasajeroViaje,
   RespuestaCancelacionViaje,
   RespuestaCodigoVerificacion,
+  RespuestaCotizacionIncorporacion,
   RespuestaCrearViaje,
+  RespuestaPasajeroViaje,
+  RespuestaPasajerosViaje,
   Viaje
 } from './tipos.js';
 
@@ -36,6 +42,39 @@ export function crearViaje(
     cuerpo: { solicitudId },
     idempotencyKey: claveIdempotencia
   });
+}
+
+/** VC-1 y VC-2: desvío, demora y precio antes de confirmar. No crea recursos. */
+export async function cotizarIncorporacion(
+  viajeId: string,
+  datos: IncorporacionEntrada
+): Promise<CotizacionIncorporacion> {
+  const respuesta = await solicitar<RespuestaCotizacionIncorporacion>(
+    `/viajes/${encodeURIComponent(viajeId)}/pasajeros/cotizacion`,
+    { method: 'POST', cuerpo: datos }
+  );
+  return respuesta.cotizacion;
+}
+
+/**
+ * VC-4: incorpora al acompañante. La clave se genera una vez por intención y `solicitar()`
+ * la conserva en su reintento interno tras un 401.
+ */
+export async function incorporarPasajero(
+  viajeId: string,
+  datos: IncorporacionEntrada,
+  claveIdempotencia: string
+): Promise<PasajeroViaje> {
+  const respuesta = await solicitar<RespuestaPasajeroViaje>(
+    `/viajes/${encodeURIComponent(viajeId)}/pasajeros`,
+    { method: 'POST', cuerpo: datos, idempotencyKey: claveIdempotencia }
+  );
+  return respuesta.pasajero;
+}
+
+/** VC-7: principal y acompañantes; también disponible para la operación. */
+export function listarPasajerosViaje(viajeId: string): Promise<RespuestaPasajerosViaje> {
+  return solicitar<RespuestaPasajerosViaje>(`/viajes/${encodeURIComponent(viajeId)}/pasajeros`);
 }
 
 export function emitirCodigoVerificacion(

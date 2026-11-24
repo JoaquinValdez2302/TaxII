@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import { crearClaveIdempotencia } from '$lib/api/idempotencia.js';
   import { suscribirSse, type EventoSse } from '$lib/api/sse.js';
+  import { sesion } from '$lib/auth/sesion.svelte.js';
   import { Button } from '$lib/components/ui/button/index.js';
   import {
     Card,
@@ -19,8 +20,10 @@
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { CLAVE_HISTORIAL_VIAJES } from '$lib/features/clientes/queries.js';
   import PagoDelViaje from '$lib/features/tarifas/viaje/componentes/PagoDelViaje.svelte';
+  import CompartirViaje from '$lib/features/viajes/componentes/CompartirViaje.svelte';
   import IndicadorConexion from '$lib/features/viajes/componentes/IndicadorConexion.svelte';
   import LineaTiempoViaje from '$lib/features/viajes/componentes/LineaTiempoViaje.svelte';
+  import PasajerosDelViaje from '$lib/features/viajes/componentes/PasajerosDelViaje.svelte';
   import PosicionConductor from '$lib/features/viajes/componentes/PosicionConductor.svelte';
   import {
     detalleDeError,
@@ -58,6 +61,15 @@
   }));
 
   const viaje = $derived(consulta.data ?? null);
+
+  // El bloque para compartir es sólo del pasajero principal y de los estados en los que el
+  // backend todavía admite incorporaciones (VC-5). La autorización real vive en el backend.
+  const esPrincipal = $derived(
+    viaje !== null && sesion.usuario !== null && sesion.usuario.id === viaje.clienteUsuarioId
+  );
+  const admiteIncorporacion = $derived(
+    viaje?.estado === 'asignado' || viaje?.estado === 'arribado'
+  );
 
   const emitirCodigo = usarMutacionEmitirCodigoVerificacion();
   const cancelar = usarMutacionCancelarViajeCliente();
@@ -421,6 +433,12 @@
         </dl>
       </CardContent>
     </Card>
+
+    <PasajerosDelViaje {viajeId} />
+
+    {#if esPrincipal && admiteIncorporacion}
+      <CompartirViaje {viajeId} />
+    {/if}
 
     <PagoDelViaje {viajeId} estadoViaje={viaje.estado} />
 
