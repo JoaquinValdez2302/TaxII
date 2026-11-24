@@ -83,6 +83,9 @@
   let duracion = $state('');
   let observaciones = $state('');
   let erroresValidacionFinalizacion = $state<Record<string, string>>({});
+  // La sugerencia se aplica una sola vez: si el conductor la borra o la cambia,
+  // el efecto no vuelve a pisar su decisión.
+  let distanciaSugeridaAplicada = false;
   let motivo = $state('');
   let erroresValidacionCancelacion = $state<Record<string, string>>({});
   let cancelando = $state(false);
@@ -182,6 +185,29 @@
       controladorSse = null;
       estadoConexion = 'cerrado';
     }
+  });
+
+  // La distancia del recorrido real arranca con la estimación persistida por el
+  // backend al crear el viaje (origen → destino). Sólo se propone si el campo
+  // sigue vacío y el viaje ya está en curso; después queda a cargo del conductor.
+  $effect(() => {
+    if (distanciaSugeridaAplicada) {
+      return;
+    }
+    if (distancia.trim() !== '') {
+      // El conductor escribió antes de que llegara la sugerencia: la respetamos.
+      distanciaSugeridaAplicada = true;
+      return;
+    }
+    if (!viaje || viaje.estado !== 'en_curso') {
+      return;
+    }
+    const sugerida = viaje.estimacion?.distanciaMetros;
+    if (typeof sugerida !== 'number' || !Number.isFinite(sugerida) || sugerida <= 0) {
+      return;
+    }
+    distancia = String(sugerida);
+    distanciaSugeridaAplicada = true;
   });
 
   onDestroy(() => {
@@ -481,8 +507,12 @@
           <div>
             <dt class="text-muted-foreground">Estimación</dt>
             <dd class="font-medium">
-              {formatearDistancia(viaje.estimacion.distanciaMetros)} ·
-              {formatearDuracion(viaje.estimacion.duracionSegundos)}
+              {#if viaje.estimacion}
+                {formatearDistancia(viaje.estimacion.distanciaMetros)} ·
+                {formatearDuracion(viaje.estimacion.duracionSegundos)}
+              {:else}
+                Sin estimación
+              {/if}
             </dd>
           </div>
           <div>
@@ -652,8 +682,9 @@
           <section class="space-y-3" aria-labelledby="accion-finalizacion">
             <h3 id="accion-finalizacion" class="text-sm font-semibold">Finalizar el viaje</h3>
             <p class="text-sm text-muted-foreground">
-              Informá el recorrido real. La duración es opcional: si la omitís, se calcula desde el
-              inicio del viaje.
+              Sugerimos la distancia calculada desde el origen y el destino del viaje. Podés
+              ajustarla si el recorrido real fue distinto. La duración es opcional: si la omitís, se
+              calcula desde el inicio del viaje.
             </p>
 
             <form class="space-y-4" onsubmit={finalizar} novalidate aria-label="Finalizar viaje">
@@ -676,7 +707,10 @@
                       {erroresFinalizacion.distanciaMetros}
                     </p>
                   {:else}
-                    <p class="text-xs text-muted-foreground">Obligatoria, entre 0 y 1000000.</p>
+                    <p class="text-xs text-muted-foreground">
+                      Calculada desde el origen y el destino del viaje. Ajustala si el recorrido
+                      real fue distinto. Obligatoria, entre 0 y 1000000 metros.
+                    </p>
                   {/if}
                 </div>
 

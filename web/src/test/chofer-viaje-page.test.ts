@@ -327,7 +327,7 @@ describe('viaje activo del chofer', () => {
     expect(clave).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
   });
 
-  it('valida y envía la finalización con el recorrido real', async () => {
+  it('prefija la distancia con la estimación y la envía sin escribirla', async () => {
     instalarViaje(
       crearViaje({
         estado: 'en_curso',
@@ -349,7 +349,7 @@ describe('viaje activo del chofer', () => {
             iniciadoEn: '2026-01-01T10:03:00.000Z',
             finalizadoEn: '2026-01-01T10:20:00.000Z',
             recorrido: {
-              distanciaMetros: 2450,
+              distanciaMetros: 2100,
               duracionSegundos: 1020,
               observaciones: 'Sin novedades.'
             }
@@ -361,25 +361,113 @@ describe('viaje activo del chofer', () => {
     const usuario = userEvent.setup();
     renderPagina();
 
-    await usuario.click(await screen.findByRole('button', { name: 'Finalizar viaje' }));
+    const distancia = await screen.findByLabelText('Distancia recorrida (metros)');
+    await waitFor(() => expect(distancia).toHaveValue('2100'));
 
-    expect(await screen.findByText('Ingresá la distancia recorrida.')).toBeInTheDocument();
-    expect(cuerpo).toBeNull();
-
-    await usuario.type(screen.getByLabelText('Distancia recorrida (metros)'), '2450');
     await usuario.type(screen.getByLabelText('Duración (segundos, opcional)'), '1020');
     await usuario.type(screen.getByLabelText('Observaciones (opcional)'), 'Sin novedades.');
     await usuario.click(screen.getByRole('button', { name: 'Finalizar viaje' }));
 
     expect(await screen.findByText('Viaje finalizado correctamente.')).toBeInTheDocument();
     expect(cuerpo).toEqual({
-      distanciaMetros: 2450,
+      distanciaMetros: 2100,
       duracionSegundos: 1020,
       observaciones: 'Sin novedades.'
     });
     expect(clave).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
     expect(await screen.findByRole('link', { name: 'Volver a ofertas' })).toBeInTheDocument();
     await waitFor(() => expect(sseMock.opciones?.signal?.aborted).toBe(true));
+  });
+
+  it('valida la distancia vacía y envía el valor escrito por el conductor', async () => {
+    instalarViaje(
+      crearViaje({
+        estado: 'en_curso',
+        arribadoEn: '2026-01-01T10:02:00.000Z',
+        iniciadoEn: '2026-01-01T10:03:00.000Z',
+        codigoEmitido: true
+      })
+    );
+
+    let cuerpo: unknown = null;
+    servidor.use(
+      http.post(`*/api/viajes/${VIAJE_ID}/finalizacion`, async ({ request }) => {
+        cuerpo = await request.json();
+        return HttpResponse.json({
+          viaje: crearViaje({
+            estado: 'finalizado',
+            iniciadoEn: '2026-01-01T10:03:00.000Z',
+            finalizadoEn: '2026-01-01T10:20:00.000Z',
+            recorrido: {
+              distanciaMetros: 2450,
+              duracionSegundos: 1020,
+              observaciones: null
+            }
+          })
+        });
+      })
+    );
+
+    const usuario = userEvent.setup();
+    renderPagina();
+
+    const distancia = await screen.findByLabelText('Distancia recorrida (metros)');
+    await waitFor(() => expect(distancia).toHaveValue('2100'));
+
+    await usuario.clear(distancia);
+    await usuario.click(screen.getByRole('button', { name: 'Finalizar viaje' }));
+
+    expect(await screen.findByText('Ingresá la distancia recorrida.')).toBeInTheDocument();
+    expect(cuerpo).toBeNull();
+
+    await usuario.type(distancia, '2450');
+    await usuario.click(screen.getByRole('button', { name: 'Finalizar viaje' }));
+
+    expect(await screen.findByText('Viaje finalizado correctamente.')).toBeInTheDocument();
+    expect(cuerpo).toEqual({
+      distanciaMetros: 2450,
+      observaciones: null
+    });
+  });
+
+  it('no prefija la distancia cuando la estimación es cero', async () => {
+    instalarViaje(
+      crearViaje({
+        estado: 'en_curso',
+        arribadoEn: '2026-01-01T10:02:00.000Z',
+        iniciadoEn: '2026-01-01T10:03:00.000Z',
+        codigoEmitido: true,
+        estimacion: { distanciaMetros: 0, duracionSegundos: 0 }
+      })
+    );
+
+    const usuario = userEvent.setup();
+    renderPagina();
+
+    expect(await screen.findByRole('button', { name: 'Finalizar viaje' })).toBeInTheDocument();
+    const distancia = screen.getByLabelText('Distancia recorrida (metros)');
+    expect(distancia).toHaveValue('');
+
+    await usuario.click(screen.getByRole('button', { name: 'Finalizar viaje' }));
+    expect(await screen.findByText('Ingresá la distancia recorrida.')).toBeInTheDocument();
+  });
+
+  it('no se rompe si el viaje en curso no trae estimación', async () => {
+    const sinEstimacion = {
+      ...crearViaje({
+        estado: 'en_curso',
+        arribadoEn: '2026-01-01T10:02:00.000Z',
+        iniciadoEn: '2026-01-01T10:03:00.000Z',
+        codigoEmitido: true
+      }),
+      estimacion: null
+    } as unknown as Viaje;
+    instalarViaje(sinEstimacion);
+
+    renderPagina();
+
+    expect(await screen.findByText('Sin estimación')).toBeInTheDocument();
+    expect(screen.getByLabelText('Distancia recorrida (metros)')).toHaveValue('');
   });
 
   it('cancela con motivo, Idempotency-Key y muestra solicitudReabierta', async () => {

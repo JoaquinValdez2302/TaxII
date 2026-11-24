@@ -79,7 +79,11 @@ describe('shell autenticado', () => {
     const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
     expect(within(nav).getByText('Inicio')).toBeInTheDocument();
     expect(within(nav).getByText('Ofertas')).toBeInTheDocument();
-    expect(within(nav).getByText('Viaje activo')).toBeInTheDocument();
+    expect(within(nav).getByText('Viaje activo').closest('a')).toHaveAttribute(
+      'href',
+      '/chofer/viaje'
+    );
+    expect(within(nav).getByText('Viaje activo').closest('a')).not.toHaveAttribute('aria-current');
     expect(within(nav).getByText('Historial').closest('a')).toHaveAttribute(
       'href',
       '/chofer/historial'
@@ -93,6 +97,30 @@ describe('shell autenticado', () => {
       '/chofer/liquidaciones'
     );
     expect(within(nav).getByText('Vehículos')).toBeInTheDocument();
+  });
+
+  it('marca Viaje activo cuando el chofer está en su página', () => {
+    establecerUrlDePrueba('/chofer/viaje');
+    render(ShellHarness, { props: { usuario: usuarioConRol('chofer') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    const viajeActivo = within(nav).getByText('Viaje activo');
+    expect(viajeActivo.closest('a')).toHaveAttribute('href', '/chofer/viaje');
+    expect(viajeActivo.closest('a')).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByText('Inicio').closest('a')).not.toHaveAttribute('aria-current');
+    expect(within(nav).getByText('Ofertas').closest('a')).not.toHaveAttribute('aria-current');
+  });
+
+  it('mantiene activo Viaje activo en el detalle de un viaje', () => {
+    establecerUrlDePrueba('/chofer/viaje/00000000-0000-4000-8000-000000000501');
+    render(ShellHarness, { props: { usuario: usuarioConRol('chofer') } });
+
+    const nav = screen.getByRole('navigation', { name: 'Navegación principal' });
+    expect(within(nav).getByText('Viaje activo').closest('a')).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    expect(within(nav).getByText('Inicio').closest('a')).not.toHaveAttribute('aria-current');
   });
 
   it('marca sólo Calificaciones cuando el chofer está en su página', () => {

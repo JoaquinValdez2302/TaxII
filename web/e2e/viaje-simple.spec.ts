@@ -69,7 +69,9 @@ test('pasajero y conductor completan un viaje desde la interfaz', async ({ brows
     await paginaConductor.getByRole('button', { name: 'Iniciar viaje' }).click();
     await expect(paginaConductor.getByRole('button', { name: 'Finalizar viaje' })).toBeVisible();
 
-    await paginaConductor.getByLabel('Distancia recorrida (metros)').fill('2450');
+    const distancia = paginaConductor.getByLabel('Distancia recorrida (metros)');
+    await expect(distancia).not.toHaveValue('');
+    expect(Number(await distancia.inputValue())).toBeGreaterThanOrEqual(1);
     await paginaConductor.getByLabel('Duración (segundos, opcional)').fill('600');
     await paginaConductor.getByRole('button', { name: 'Finalizar viaje' }).click();
     await expect(paginaConductor.getByText('El viaje finalizó correctamente.')).toBeVisible();
