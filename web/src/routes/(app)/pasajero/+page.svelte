@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createQuery } from '@tanstack/svelte-query';
-  import { CirclePlus, Route } from '@lucide/svelte';
+  import { CirclePlus, Route, Users } from '@lucide/svelte';
   import LandingRol from '$lib/components/layout/LandingRol.svelte';
   import { ETIQUETAS_ESTADO_VIAJE } from '$lib/features/viajes/eventos.js';
   import { opcionesViajeActivo } from '$lib/features/viajes/queries.js';
@@ -14,7 +14,7 @@
   proximos={[
     'Seguir el estado del viaje en tiempo real.',
     'Emitir el código de inicio y gestionar el viaje activo.',
-    'Sumarte a un viaje compartido cuando la interfaz esté disponible.'
+    'Sumarte a un viaje compartido con el enlace que te comparta el pasajero principal.'
   ]}
 >
   {#snippet acciones()}
@@ -24,6 +24,13 @@
     >
       <CirclePlus class="size-4" aria-hidden="true" />
       Pedir viaje
+    </a>
+    <a
+      href="/pasajero/compartidos"
+      class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border bg-background px-4 py-2 text-sm font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    >
+      <Users class="size-4" aria-hidden="true" />
+      Sumarme a un viaje
     </a>
   {/snippet}
 

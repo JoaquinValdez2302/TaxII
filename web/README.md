@@ -104,12 +104,11 @@ y no usa remote functions, por lo que la superficie no está expuesta. La actual
 SvelteKit 3 requiere migrar la configuración al plugin de Vite y subir TypeScript a 6, y se
 evaluará en una fase posterior. El CI del frontend audita sólo vulnerabilidades críticas.
 
-## Notas para la siguiente fase
+## Historial de implementación
 
-`src/lib/api/http.ts` y `src/lib/api/sse.ts` ya exponen las piezas que usarán las features.
-`sesion.svelte.ts` mantiene el usuario reactivo y `guardas.ts` ofrece helpers para futuros grupos
-de rutas (`/pasajero`, `/chofer`, etc.). Las consultas de cada feature deberán definir sus claves de
-TanStack Query e invalidar después de las mutaciones.
+Las secciones siguientes registran cómo se resolvieron las primeras fases del cliente. El estado
+completo, las rutas y las limitaciones vigentes están al final, en
+[Estado del cliente (F0–F4)](#estado-del-cliente-f0f4).
 
 ### F1-D1 · Pedido de viaje
 
@@ -128,3 +127,56 @@ El selector permite editar origen o destino, tocando el mapa, usar direcciones g
 latitud/longitud a mano. “Usar mi ubicación” sólo consulta `navigator.geolocation` cuando el usuario
 lo pide y muestra un mensaje claro si el permiso se rechaza. Si la carga del mapa falla, el formulario
 mantiene intactos los campos manuales y muestra un aviso de fallback.
+
+## Estado del cliente (F0–F4)
+
+El cliente está **funcional sobre los módulos M1–M7** del backend. Cada área vive en su propia
+feature de `src/lib/features/`, las rutas sólo componen componentes y las guardias de rol son UX: la
+autorización real la valida el servidor en cada pedido.
+
+### Rutas implementadas
+
+- **Sesión**: `/login` y `/registro`. Alta de pasajero o chofer, aviso de registro exitoso, inicio
+  de sesión y restauración de sesión.
+- **Pasajero**: `/pasajero`, `/pasajero/pedir`, `/pasajero/viaje/[id]`, `/pasajero/historial`,
+  `/pasajero/perfil`, `/pasajero/pagos` y `/pasajero/compartidos`. Inicio y viaje activo; pedido con
+  direcciones, mapa o coordenadas; seguimiento SSE, código de inicio y cancelación; historial con
+  calificaciones; perfil; métodos de pago simulados e historial de cobros; cotización e
+  incorporación a un viaje compartido.
+- **Chofer**: `/chofer`, `/chofer/ofertas`, `/chofer/viaje/[id]`, `/chofer/ubicacion`,
+  `/chofer/vehiculos`, `/chofer/documentos`, `/chofer/perfil`, `/chofer/historial`,
+  `/chofer/calificaciones`, `/chofer/liquidaciones` y `/chofer/liquidaciones/[id]`. Panel y
+  disponibilidad; ofertas del despacho; arribo, inicio y finalización del viaje; reporte de
+  ubicación; vehículos y documentación con habilitación; perfil; historial; calificaciones
+  registradas; liquidaciones propias con detalle.
+- **Operador**: `/operador`, `/operador/viajes/[id]` y `/operador/tarifas`. Colas de viajes y
+  solicitudes, detalle y cancelación asistida; historial de órdenes con reintegros y liquidaciones.
+- **Administrador**: `/admin` y `/admin/tarifas`. Habilitación de conductores y vehículos, cuentas y
+  alta de usuarios; parámetros tarifarios versionados, órdenes, reintegros y liquidaciones.
+
+### Pruebas
+
+```bash
+npm run check        # svelte-check + TypeScript estricto
+npm run lint         # ESLint
+npm test             # Vitest + Testing Library + MSW (jsdom)
+npm run format:check # Prettier
+npm run build        # build estático con fallback index.html
+npm run test:e2e     # Playwright: API en memoria + Vite, o PLAYWRIGHT_BASE_URL
+```
+
+Playwright cubre el login por rol, los paneles de administrador y operador, el registro, los métodos
+de pago y su historial, las tarifas y liquidaciones según el rol, la incorporación a un viaje
+compartido y un viaje completo con calificación. El CI ejecuta `check`, `lint`, `format:check`,
+`test` y `build` en `web/`, además de los jobs E2E `e2e-memoria` (API en memoria) y
+`e2e-contenedores` (Docker/Nginx).
+
+### Limitaciones conocidas
+
+- **Calificaciones del chofer**: `/chofer/calificaciones` muestra las calificaciones que el conductor
+  registró sobre pasajeros al finalizar sus viajes. El backend todavía no expone un endpoint de
+  calificaciones recibidas por el chofer, así que esa vista no existe.
+- **Incorporación de acompañantes**: la realiza el acompañante autenticado con el enlace o el UUID
+  del viaje desde `/pasajero/compartidos` (o `/pasajero/compartidos?viaje=<uuid>`). El pasajero
+  principal no puede agregar a otro usuario por identificador: el contrato exige que sea la propia
+  cuenta la que cotice y confirme. Sólo se admite mientras el viaje está `asignado` o `arribado`.

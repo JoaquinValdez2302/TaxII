@@ -49,6 +49,14 @@ test('pasajero y conductor completan un viaje desde la interfaz', async ({ brows
     if (!idViaje) throw new Error('No se pudo obtener el id del viaje desde la URL del conductor.');
 
     await paginaPasajero.goto(`/pasajero/viaje/${idViaje}`);
+    await expect(
+      paginaPasajero.getByRole('heading', { name: 'Pasajeros del viaje' })
+    ).toBeVisible();
+    await expect(paginaPasajero.getByRole('heading', { name: 'Compartir viaje' })).toBeVisible();
+    await expect(
+      paginaPasajero.locator('code').filter({ hasText: '/pasajero/compartidos?viaje=' })
+    ).toBeVisible();
+
     await paginaPasajero.getByRole('button', { name: 'Generar código de verificación' }).click();
     const codigo = await leerCodigo(paginaPasajero);
 
@@ -66,6 +74,19 @@ test('pasajero y conductor completan un viaje desde la interfaz', async ({ brows
     await paginaConductor.getByRole('button', { name: 'Finalizar viaje' }).click();
     await expect(paginaConductor.getByText('El viaje finalizó correctamente.')).toBeVisible();
     await expect(paginaPasajero.getByText(/El viaje terminó/)).toBeVisible({ timeout: 30_000 });
+    await expect(paginaPasajero.getByRole('heading', { name: 'Acciones' })).toBeVisible();
+
+    // M6 publica la transición por SSE antes de que M7 registre la tarifa final. Se recarga
+    // la vista para comprobar el cargo ya creado sin depender del orden entre ambos pasos.
+    await paginaPasajero.reload();
+    await expect(paginaPasajero.getByRole('heading', { name: 'Acciones' })).toBeVisible({
+      timeout: 30_000
+    });
+    await expect(paginaPasajero.getByRole('heading', { name: 'Tarifa del viaje' })).toBeVisible();
+    await expect(
+      paginaPasajero.getByRole('list', { name: 'Órdenes de cobro del viaje' })
+    ).toBeVisible();
+    await expect(paginaPasajero.getByRole('alert')).toHaveCount(0);
 
     await paginaPasajero.getByRole('link', { name: 'Calificar viaje' }).click();
     await expect(paginaPasajero).toHaveURL(/\/pasajero\/historial$/);

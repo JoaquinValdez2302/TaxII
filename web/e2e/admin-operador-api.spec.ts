@@ -24,7 +24,7 @@ interface ListaOperador {
 test('el administrador entra al panel y consulta sus listados por API', async ({ page }) => {
   await iniciarSesion(page, ADMIN_EMAIL, ADMIN_PASSWORD);
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
-  await expect(page.getByText('Administración')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Administración' })).toBeVisible();
 
   const sesion = await loginApi(ADMIN_EMAIL, ADMIN_PASSWORD);
   const conductores = await getApi<ListaAdmin>('/admin/conductores', sesion.token);
@@ -39,7 +39,7 @@ test('el administrador entra al panel y consulta sus listados por API', async ({
 test('el operador entra al panel y consulta viajes y solicitudes por API', async ({ page }) => {
   await iniciarSesion(page, OPERADOR_EMAIL, OPERADOR_PASSWORD);
   await expect(page).toHaveURL(/\/operador(?:\?|$)/);
-  await expect(page.getByText('Operación de viajes')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Operación de viajes' })).toBeVisible();
 
   const sesion = await loginApi(OPERADOR_EMAIL, OPERADOR_PASSWORD);
   const viajes = await getApi<ListaOperador>('/operador/viajes?estado=todos', sesion.token);

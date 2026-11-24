@@ -169,7 +169,13 @@ docker compose down -v
 
 El cliente SPA vive en [`web/`](web/) y usa SvelteKit 2 + Svelte 5 + TypeScript, Tailwind CSS,
 Bits UI/shadcn-svelte, TanStack Query y Leaflet. Consume la API por `/api`: Vite la proxya al
-backend en desarrollo y Nginx lo hará en producción.
+backend en desarrollo y Nginx lo hace en producción. Está **funcional sobre los módulos M1–M7**:
+login y registro; **pasajero** (pedido de viaje, viaje en vivo por SSE, historial y
+calificaciones, perfil, pagos simulados y viaje compartido); **chofer** (panel, ofertas, viaje,
+ubicación, vehículos, documentos, perfil, historial, calificaciones y liquidaciones); **operador**
+(viajes y solicitudes, tarifas y liquidaciones); y **administrador** (conductores, vehículos,
+cuentas, tarifas y liquidaciones). Las guardias de rol son sólo UX: la autorización real la valida
+el backend en cada pedido.
 
 ```bash
 # Terminal 1: backend sin Docker
@@ -189,18 +195,42 @@ El backend debe permitir el origen del cliente en `CORS_ORIGENES`. El valor de
 los agrega automáticamente. Vite usa `strictPort`, así que si 5173 está ocupado falla en lugar de
 cambiar de puerto y romper CORS.
 
-Comandos del frontend:
+Rutas principales:
+
+- `/login`, `/registro`
+- `/pasajero`, `/pasajero/pedir`, `/pasajero/viaje/<id>`, `/pasajero/historial`,
+  `/pasajero/perfil`, `/pasajero/pagos`, `/pasajero/compartidos`
+- `/chofer`, `/chofer/ofertas`, `/chofer/viaje/<id>`, `/chofer/ubicacion`, `/chofer/vehiculos`,
+  `/chofer/documentos`, `/chofer/perfil`, `/chofer/historial`, `/chofer/calificaciones`,
+  `/chofer/liquidaciones`
+- `/operador`, `/operador/viajes/<id>`, `/operador/tarifas`
+- `/admin`, `/admin/tarifas`
+
+Comandos del frontend (desde `web/`):
 
 ```bash
-npm run check        # svelte-check + TypeScript estricto
-npm run lint         # ESLint
-npm run test         # Vitest + Testing Library + MSW
-npm run build        # build estático en web/build/
-npm run api:types    # regenera los tipos desde ../openapi.yaml
+npm ci
+npm run dev
+npm run check
+npm run lint
+npm test
+npm run format:check
+npm run build
+npm run test:e2e
+npm run test:e2e:install  # instala Chromium para Playwright
 ```
 
-La documentación del cliente, sus decisiones de F0 y la estructura están en
-[`web/README.md`](web/README.md).
+El CI ejecuta `check`, `test` y `build` en `web/`, además de los jobs de Playwright `e2e-memoria`
+(API en memoria) y `e2e-contenedores` (Docker/Nginx). La documentación del cliente, la estructura
+y sus decisiones están en [`web/README.md`](web/README.md).
+
+Limitaciones conocidas:
+
+- `/chofer/calificaciones` lista las calificaciones que el conductor registró sobre pasajeros; el
+  backend todavía no expone un endpoint de calificaciones recibidas por el chofer.
+- La incorporación de acompañantes la realiza el acompañante autenticado con el enlace o el UUID
+  del viaje desde `/pasajero/compartidos`, porque el pasajero principal no puede agregar a otro
+  usuario por identificador.
 
 ## Comandos del proyecto
 
