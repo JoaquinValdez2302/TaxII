@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
+import { formatearFecha } from '$lib/features/conductores/formato.js';
 import type { CalificacionCliente } from '$lib/features/conductores/tipos.js';
 import CalificacionesChoferHarness from './CalificacionesChoferHarness.svelte';
 import { servidor } from './servidor.js';
@@ -13,10 +14,19 @@ const OTRO_PASAJERO_ID = 'cccccccc-3333-4333-8333-333333333333';
 const VIAJE_ID = '11111111-1111-4111-8111-111111111111';
 const OTRO_VIAJE_ID = '22222222-2222-4222-8222-222222222222';
 
-const FORMATO_FECHA = new Intl.DateTimeFormat('es-AR', {
-  dateStyle: 'medium',
-  timeStyle: 'short'
-});
+/**
+ * La fecha tal como la busca testing-library: con el formateador de la app, no con una copia,
+ * y con los espacios normalizados.
+ *
+ * Intl separa la hora del «a. m.» con un espacio angosto de no separación (U+202F) en algunas
+ * versiones de ICU y con un espacio normal en otras. testing-library normaliza el texto del DOM
+ * pero compara contra el string del matcher tal cual, así que un matcher con U+202F nunca
+ * encuentra al elemento. Como la versión de ICU depende del Node que corra los tests, sin esto
+ * el test pasa en una máquina y falla en CI sin que nadie lo haya tocado.
+ */
+function fechaVisible(iso: string): string {
+  return formatearFecha(iso).replace(/\s+/g, ' ');
+}
 
 function crearCalificacion(overrides: Partial<CalificacionCliente> = {}): CalificacionCliente {
   return {
@@ -77,10 +87,8 @@ describe('calificaciones registradas por el chofer', () => {
     expect(screen.getByText(/Muy amable/)).toBeInTheDocument();
     expect(screen.getByText('Sin comentario')).toBeInTheDocument();
 
-    expect(screen.getByText(FORMATO_FECHA.format(new Date(CALIFICACION.creadoEn)))).toBeVisible();
-    expect(
-      screen.getByText(FORMATO_FECHA.format(new Date(CALIFICACION_SIN_COMENTARIO.creadoEn)))
-    ).toBeVisible();
+    expect(screen.getByText(fechaVisible(CALIFICACION.creadoEn))).toBeVisible();
+    expect(screen.getByText(fechaVisible(CALIFICACION_SIN_COMENTARIO.creadoEn))).toBeVisible();
 
     expect(screen.getByText('#aaaaaaaa')).toBeInTheDocument();
     expect(screen.getByText('#cccccccc')).toBeInTheDocument();
