@@ -139,7 +139,7 @@ para detenerla use `docker compose down` o `podman stop taxii-db`.
 ### Secuencia manual desde un clon limpio
 
 ```bash
-git clone <URL_DEL_REPOSITORIO>
+git clone git@github.com:JoaquinValdez2302/TaxII.git
 cd TaxII
 cp .env.example .env
 npm ci
@@ -244,7 +244,7 @@ Limitaciones conocidas:
 | `npm run crear-usuario` | Crea una cuenta con cualquier rol desde la terminal. Resuelve el arranque en frío. |
 | `npm run demo` | Recorre el flujo completo contra un servidor en ejecución y narra cada paso. |
 | `npm run carga` | Mide latencias p50/p95/p99 con 500 choferes reportando posición. |
-| `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. Si `DATABASE_URL` está definida, también corre la integración contra PostgreSQL. |
+| `npm test` | Ejecuta tests de dominio, integración, seguridad y concurrencia. Si `DATABASE_` está definida, también corre la integración contra PostgreSQL. |
 | `npm run test:watch` | Ejecuta los tests en modo vigilancia. |
 | `npm run test:e2e` | Ejecuta los tests de Playwright del frontend; en CI también contra contenedores. |
 | `npm run lint` | Ejecuta el linter. |
