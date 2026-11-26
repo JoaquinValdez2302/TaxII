@@ -45,6 +45,7 @@ const OPCIONES = {
   pasajeros: { type: 'string', default: '500' },
   plazo: { type: 'string', default: '120' },
   'duracion-segundos': { type: 'string', default: '30' },
+  'timeout-peticion': { type: 'string', default: '120' },
   repeticiones: { type: 'string', default: '3' },
   salida: { type: 'string' },
   'intervalo-ubicacion': { type: 'string', default: '2000' },
@@ -53,6 +54,7 @@ const OPCIONES = {
   admin: { type: 'string', default: 'admin@taxii.test' },
   'admin-contrasena': { type: 'string', default: 'Admin123!' },
   concurrencia: { type: 'string', default: '40' },
+  geometria: { type: 'string', default: 'pareada' },
   propio: { type: 'boolean' },
   ayuda: { type: 'boolean', short: 'h' },
 };
@@ -79,12 +81,25 @@ const USO = `Uso:
   --pasajeros              Pasajeros que piden un viaje simultáneamente (500)
   --plazo                  Tope duro de segundos por repetición; debe ser >= duración (120)
   --duracion-segundos      Segundos que dura cada repetición (30)
+  --timeout-peticion       Segundos antes de abortar UNA petición (120). Nada que ver con
+                           la ventana: tiene que ser holgadamente mayor que la latencia
+                           esperada, o se mide el aborto en lugar del sistema.
   --repeticiones           Cantidad de repeticiones por escenario (3)
   --salida                 Archivo JSON donde se guardan los datos crudos (opcional)
   --intervalo-ubicacion    Milisegundos entre reportes de posición de cada chofer (2000)
   --intervalo-oferta       Milisegundos entre sondeos de ofertas de cada chofer (250)
   --intervalo-sondeo       Milisegundos entre sondeos de su solicitud de cada pasajero (250)
   --concurrencia           Altas en paralelo durante la preparación (40)
+  --geometria              Dónde se ubican choferes y pasajeros (pareada)
+                           pareada: un chofer y un pasajero por celda, separadas más que
+                             el radio de búsqueda. Cada solicitud tiene exactamente un
+                             candidato posible, así que los 500 viajes se forman siempre
+                             y lo que se mide es cuánto tarda el sistema, no cuántos
+                             choferes quedaron libres.
+                           densa: todos en ~1 km, como una ciudad en hora pico. Cada
+                             solicitud ve a los 500 choferes: pone a prueba la búsqueda
+                             espacial y la carrera por un mismo chofer, a costa de que
+                             parte de los viajes no se formen dentro de la ventana.
   --admin                  Email del administrador (admin@taxii.test)
   --admin-contrasena       Contraseña del administrador
 
@@ -141,6 +156,15 @@ const CHOFERES = Number(opciones.choferes);
 const PASAJEROS = Number(opciones.pasajeros);
 const PLAZO_MS = Number(opciones.plazo) * 1000;
 const DURACION_MS = Number(opciones['duracion-segundos']) * 1000;
+/**
+ * Cuánto espera UNA petición antes de abortar. Es deliberadamente una bandera propia y no
+ * `--duracion-segundos`: son cosas sin relación, y haberlas compartido invalidó la primera
+ * medición. Con la ventana de 30 s como timeout, las 500 peticiones simultáneas abortaban
+ * antes de que el servidor llegara a responder, y entonces lo informado era el techo del
+ * instrumento y no la latencia del sistema. Debe quedar holgadamente por encima de la
+ * latencia esperada bajo carga.
+ */
+const TIMEOUT_MS = Number(opciones['timeout-peticion']) * 1000;
 const REPETICIONES = Number(opciones.repeticiones);
 const SALIDA = opciones.salida;
 const INTERVALO_UBICACION = Number(opciones['intervalo-ubicacion']);
@@ -150,7 +174,8 @@ const CONCURRENCIA = Number(opciones.concurrencia);
 
 for (const [nombre, valor] of Object.entries({
   choferes: CHOFERES, pasajeros: PASAJEROS, plazo: PLAZO_MS,
-  'duracion-segundos': DURACION_MS, repeticiones: REPETICIONES, concurrencia: CONCURRENCIA,
+  'duracion-segundos': DURACION_MS, 'timeout-peticion': TIMEOUT_MS,
+  repeticiones: REPETICIONES, concurrencia: CONCURRENCIA,
   'intervalo-ubicacion': INTERVALO_UBICACION, 'intervalo-oferta': INTERVALO_OFERTA,
   'intervalo-sondeo': INTERVALO_SONDEO,
 })) {
@@ -165,11 +190,47 @@ if (PLAZO_MS < DURACION_MS) {
   process.exit(1);
 }
 
+if (!['pareada', 'densa'].includes(opciones.geometria)) {
+  console.error('--geometria debe ser "pareada" o "densa".');
+  process.exit(1);
+}
+
+if (opciones.geometria === 'pareada' && CHOFERES !== PASAJEROS) {
+  console.error('--geometria pareada empareja por índice: --choferes y --pasajeros deben ser iguales.');
+  process.exit(1);
+}
+
+const GEOMETRIA = opciones.geometria;
+
 const SELLO = randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
 const ORIGEN = { latitud: -34.6037, longitud: -58.3816 };
 const DESTINO = { latitud: -34.5889, longitud: -58.3930 };
 const DESPLAZAMIENTO_PASAJEROS = 10_001;
 const DOCUMENTO = { referencia: 'carga-documento', venceEn: '2090-12-31' };
+
+const METROS_POR_GRADO_LAT = 111_320;
+
+// Separación entre celdas en la geometría pareada. Tiene que ser holgadamente mayor que el
+// radio de búsqueda del despacho (UBICACION_RADIO_BUSQUEDA_M, 3 km por omisión) para que el
+// pasajero de una celda no alcance al chofer de la celda vecina. Con 8 km hay margen incluso
+// si se sube el radio al doble.
+const SEPARACION_PAREADA_M = 8_000;
+const DISTANCIA_AL_CHOFER_M = 300;
+const DISTANCIA_AL_DESTINO_M = 2_500;
+
+function metrosPorGradoLng(latitud) {
+  return METROS_POR_GRADO_LAT * Math.cos((latitud * Math.PI) / 180);
+}
+
+/** Corre un punto `metros` en la dirección `rumbo` (grados, 0 = norte). */
+function desplazar({ latitud, longitud }, metros, rumbo) {
+  const radianes = (rumbo * Math.PI) / 180;
+  const destino = latitud + (metros * Math.cos(radianes)) / METROS_POR_GRADO_LAT;
+  return {
+    latitud: destino,
+    longitud: longitud + (metros * Math.sin(radianes)) / metrosPorGradoLng(destino),
+  };
+}
 
 /** Dispersa a los choferes en ~1 km alrededor del origen para que la búsqueda tenga trabajo. */
 function cerca(indice) {
@@ -178,6 +239,53 @@ function cerca(indice) {
   return {
     latitud: ORIGEN.latitud + radio * Math.cos(angulo),
     longitud: ORIGEN.longitud + radio * Math.sin(angulo),
+  };
+}
+
+/**
+ * Centro de la celda del par `indice`, en una cuadrícula cuadrada centrada en el origen.
+ */
+function celda(indice) {
+  const lado = Math.ceil(Math.sqrt(Math.max(PASAJEROS, 1)));
+  const mitad = Math.floor(lado / 2);
+  const fila = Math.floor(indice / lado) - mitad;
+  const columna = (indice % lado) - mitad;
+  const latitud = ORIGEN.latitud + (fila * SEPARACION_PAREADA_M) / METROS_POR_GRADO_LAT;
+  return {
+    latitud,
+    longitud: ORIGEN.longitud + (columna * SEPARACION_PAREADA_M) / metrosPorGradoLng(latitud),
+  };
+}
+
+/** Dónde se para el chofer `indice`. */
+function posicionDeChofer(indice) {
+  return GEOMETRIA === 'densa' ? cerca(indice) : celda(indice);
+}
+
+/**
+ * De dónde a dónde pide el pasajero `indice`.
+ *
+ * En `densa` cada pasajero pide desde su propio punto —si todos pidieran desde el mismo, las N
+ * solicitudes ofertarían a los mismos pocos choferes y lo medido sería una contención inventada
+ * por el script— pero igual todos ven a todos los choferes, así que parte de los viajes no
+ * llega a formarse dentro de la ventana.
+ *
+ * En `pareada` cada par vive en su propia celda, separada de las demás por más que el radio de
+ * búsqueda. El pasajero `i` tiene al chofer `i` a 300 m y al resto a más de 7 km, de modo que
+ * es su único candidato posible: los N viajes se forman siempre y sin carrera. Eso deja la
+ * medición limpia —se mide cuánto tarda el sistema en formar N viajes, no cuántos formó— a
+ * cambio de que la búsqueda espacial deje de tener trabajo: la consulta por celdas geohash
+ * devuelve una posición en lugar de N. Para cargar la búsqueda, `densa`; para medir la
+ * tarea pesada del enunciado, `pareada`.
+ */
+function viajeDePasajero(indice) {
+  if (GEOMETRIA === 'densa') {
+    return { origen: cerca(indice + DESPLAZAMIENTO_PASAJEROS), destino: DESTINO };
+  }
+  const centro = celda(indice);
+  return {
+    origen: desplazar(centro, DISTANCIA_AL_CHOFER_M, 0),
+    destino: desplazar(centro, DISTANCIA_AL_DESTINO_M, 90),
   };
 }
 
@@ -191,7 +299,7 @@ async function llamar(ruta, { method = 'GET', token, body, esperado } = {}) {
   try {
     respuesta = await fetch(`${BASE}${ruta}`, {
       method, headers: encabezados, body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(DURACION_MS),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (error) {
     return { estado: 0, cuerpo: null, ms: performance.now() - comienzo, error };
@@ -285,7 +393,7 @@ async function prepararChofer(adminToken, indice, repeticion) {
     body: { conectado: true, disponible: true, vehiculoId },
   });
 
-  const posicion = cerca(indice);
+  const posicion = posicionDeChofer(indice);
   await llamar('/ubicaciones/conductores/me', {
     method: 'PUT', token: chofer.token, esperado: 200,
     body: { ...posicion, exactitudMetros: 5 },
@@ -300,11 +408,7 @@ async function prepararPasajero(indice, repeticion) {
     method: 'PUT', token: pasajero.token, esperado: 200,
     body: { telefono: '+54 11 4444-0000' },
   });
-  // Cada pasajero pide desde su propio punto. Si todos pidieran desde el mismo, las N
-  // solicitudes ofertarían a los mismos pocos choferes más cercanos y lo medido sería esa
-  // contención, inventada por el script; de paso la búsqueda espacial no se pondría a prueba,
-  // que es justamente la tarea pesada. El desplazamiento los separa de la serie de choferes.
-  return { ...pasajero, origen: cerca(indice + DESPLAZAMIENTO_PASAJEROS) };
+  return { ...pasajero, ...viajeDePasajero(indice) };
 }
 
 function percentil(muestras, porcentaje) {
@@ -344,7 +448,7 @@ function bucleChofer(chofer, indice, control, contadores) {
         proximoReporte = performance.now() + INTERVALO_UBICACION;
         const reporte = await llamar('/ubicaciones/conductores/me', {
           method: 'PUT', token: chofer.token,
-          body: { ...cerca(indice), exactitudMetros: 5 },
+          body: { ...posicionDeChofer(indice), exactitudMetros: 5 },
         });
         contadores.ubicaciones += 1;
         if (reporte.estado !== 200) contadores.ubicacionesFallidas += 1;
@@ -381,11 +485,21 @@ function bucleChofer(chofer, indice, control, contadores) {
  * en la aplicación real no existe: mediríamos el espaciado y no la sobrecarga.
  */
 async function pedirYSeguir(pasajero, control, muestras, comienzo) {
+  muestras.disparadas += 1;
   const solicitud = await llamar('/despacho/solicitudes', {
     method: 'POST', token: pasajero.token,
-    body: { origen: pasajero.origen, destino: DESTINO },
+    body: { origen: pasajero.origen, destino: pasajero.destino },
   });
-  muestras.solicitud.push(solicitud.ms);
+
+  // Sólo entra en los percentiles lo que obtuvo respuesta del servidor. Un `estado: 0` es un
+  // fetch que abortó o que ni llegó, y su duración es la del timeout del instrumento: si se
+  // registrara como latencia, los percentiles medirían el aborto. Se cuenta aparte, como
+  // rechazo, que es lo que es.
+  if (solicitud.estado !== 0) {
+    muestras.solicitud.push(solicitud.ms);
+  } else {
+    muestras.sinRespuesta += 1;
+  }
 
   if (solicitud.estado !== 201) {
     // `estado: 0` no es una respuesta HTTP sino un fetch que ni llegó. Bajo sobrecarga eso
@@ -434,7 +548,9 @@ function bucleSalud(control, muestras) {
   return (async () => {
     while (!control.detenido) {
       const respuesta = await llamar('/health');
-      muestras.salud.push(respuesta.ms);
+      if (respuesta.estado !== 0) {
+        muestras.salud.push(respuesta.ms);
+      }
       await esperar(100);
     }
   })();
@@ -446,6 +562,7 @@ async function rafaga({ adminToken, choferes, pasajeros, repeticion }) {
   const control = { detenido: false };
   const muestras = {
     solicitud: [], asignacion: [], salud: [], rechazos: [],
+    disparadas: 0, sinRespuesta: 0,
     sinConductores: 0, canceladas: 0, sinResolver: 0, sondeosSolicitud: 0,
   };
   const contadores = {
@@ -497,7 +614,9 @@ function informar(resultados) {
   console.info(`  ${'-'.repeat(38 + 18 * resultados.length)}`);
 
   titulo('La ráfaga');
-  fila('solicitudes disparadas', resultados.map((r) => col(r.solicitud.n)));
+  fila('solicitudes disparadas', resultados.map((r) => col(r.muestras.disparadas)));
+  fila('con respuesta del servidor', resultados.map((r) => col(r.solicitud.n)));
+  fila('abortadas sin respuesta', resultados.map((r) => col(r.muestras.sinRespuesta)));
   fila('POST /despacho/solicitudes p50', resultados.map((r) => col(ms(r.solicitud.p50))));
   fila('POST /despacho/solicitudes p95', resultados.map((r) => col(ms(r.solicitud.p95))));
   fila('POST /despacho/solicitudes p99', resultados.map((r) => col(ms(r.solicitud.p99))));
@@ -542,11 +661,29 @@ function informar(resultados) {
   for (const r of resultados) {
     const contadas = r.asignacion.n + r.muestras.sinConductores + r.muestras.canceladas +
       r.muestras.rechazos.length + r.muestras.sinResolver;
-    if (contadas !== r.solicitud.n) {
+    if (contadas !== r.muestras.disparadas) {
       console.info(
-        `\n  ⚠ ${r.nombre}: ${r.solicitud.n} disparadas pero ${contadas} contadas. ` +
+        `\n  ⚠ ${r.nombre}: ${r.muestras.disparadas} disparadas pero ${contadas} contadas. ` +
         'Faltan filas en el informe.',
       );
+    }
+  }
+
+  // Una medición donde buena parte de las peticiones abortó no es una medición lenta: es una
+  // medición inválida, porque los percentiles se calculan sobre las pocas que sí contestaron.
+  // Esto se avisa fuerte, porque exactamente este caso pasó inadvertido una vez y se publicaron
+  // percentiles que eran el techo del instrumento.
+  for (const r of resultados) {
+    const proporcion = r.muestras.disparadas
+      ? r.muestras.sinRespuesta / r.muestras.disparadas : 0;
+    if (proporcion >= 0.05) {
+      console.info('');
+      console.info(`  ⚠ ${r.nombre}: ${r.muestras.sinRespuesta} de ${r.muestras.disparadas} ` +
+        `peticiones (${Math.round(proporcion * 100)}%) abortaron sin respuesta.`);
+      console.info(`    Los percentiles de arriba salen sólo de las ${r.solicitud.n} que sí`);
+      console.info('    contestaron, así que NO describen el comportamiento del sistema bajo');
+      console.info(`    esta carga. Subí --timeout-peticion (ahora ${TIMEOUT_MS / 1000} s) por`);
+      console.info('    encima de la latencia esperada y volvé a medir.');
     }
   }
 
@@ -574,7 +711,7 @@ async function guardarSalida(resultados) {
   const contenido = {
     generadoEn: new Date().toISOString(),
     parametros: {
-      url: BASE, choferes: CHOFERES, pasajeros: PASAJEROS,
+      url: BASE, choferes: CHOFERES, pasajeros: PASAJEROS, geometria: GEOMETRIA,
       duracionSegundos: DURACION_MS / 1000, repeticiones: REPETICIONES,
       plazoSegundos: PLAZO_MS / 1000, intervaloUbicacion: INTERVALO_UBICACION,
       intervaloOferta: INTERVALO_OFERTA, intervaloSondeo: INTERVALO_SONDEO,
@@ -597,6 +734,11 @@ console.info(`Servidor: ${BASE}`);
 console.info(
   `Choferes: ${CHOFERES} · Pasajeros: ${PASAJEROS} · ` +
   `Ventana: ${DURACION_MS / 1000} s · Repeticiones: ${REPETICIONES} · Plazo: ${PLAZO_MS / 1000} s`,
+);
+console.info(
+  GEOMETRIA === 'pareada'
+    ? 'Geometría: pareada · un chofer por pasajero, sin competencia entre viajes.'
+    : 'Geometría: densa · todos en ~1 km, los viajes compiten por los mismos choferes.',
 );
 
 const admin = await llamar('/auth/login', {
