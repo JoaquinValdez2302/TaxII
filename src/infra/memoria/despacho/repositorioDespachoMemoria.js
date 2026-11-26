@@ -170,6 +170,22 @@ export function crearRepositorioDespachoMemoria() {
         }
       }
 
+      // Un conductor que acepta queda ocupado, así que las ofertas que tenga pendientes en
+      // OTRAS solicitudes ya no puede tomarlas. Si se las deja vivas, esas solicitudes esperan
+      // hasta que venzan por TTL (30 s) para recién entonces ser reofertadas, aunque desde
+      // este instante se sabe que no van a prosperar. Descartarlas acá las devuelve de
+      // inmediato al circuito: la tarea de vencimientos las reoferta en su próxima pasada.
+      for (const pendiente of ofertas.values()) {
+        if (pendiente.conductorUsuarioId === conductorUsuarioId
+          && pendiente.solicitudId !== solicitudId
+          && pendiente.estado === 'ofrecida') {
+          ofertas.set(
+            pendiente.id,
+            new Oferta({ ...pendiente, estado: 'descartada', respondidaEn: ahora }),
+          );
+        }
+      }
+
       return clonarSolicitud(asignada);
     },
 

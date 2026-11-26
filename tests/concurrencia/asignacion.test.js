@@ -309,6 +309,51 @@ test('Q-2 (orden B): si la aceptación llega primero, la cancelación libera al 
     );
   });
 
+test('al aceptar, las ofertas pendientes de ese conductor en otras solicitudes se descartan',
+  async (t) => {
+    // Un conductor ocupado ya no puede tomar las ofertas que tenga en otras solicitudes. Si se
+    // las deja vivas, esas solicitudes esperan a que venzan por TTL antes de ser reofertadas,
+    // aunque desde el momento de la aceptación se sabe que no van a prosperar. En la medición
+    // de carga eso era la diferencia entre reofertar a los 5 segundos o a los 30.
+    const app = await crearAppDePrueba();
+    t.after(() => app.cerrar());
+
+    const admin = await administrador(app);
+    const conductor = await conductorDisponible(app, admin, 300);
+    const primerCliente = await pasajero(app);
+    const segundoCliente = await pasajero(app);
+
+    // Las dos solicitudes ofertan al mismo conductor, que es el único disponible.
+    const primera = await solicitudConOfertas(app, primerCliente, [conductor]);
+    const segunda = await solicitudConOfertas(app, segundoCliente, [conductor]);
+    assert.equal(primera.ofertas.length, 1);
+    assert.equal(segunda.ofertas.length, 1);
+
+    const pendiente = segunda.ofertas[0].oferta;
+    assert.equal(pendiente.estado, 'ofrecida');
+
+    await app.casosDespacho.responderOferta({
+      actor: conductor,
+      ofertaId: primera.ofertas[0].oferta.id,
+      datos: { decision: 'aceptada' },
+    });
+
+    // La oferta de la segunda solicitud ya no puede seguir vigente.
+    const { ofertas: vigentes } = await app.casosDespacho.listarOfertasDeConductor({
+      actor: conductor,
+    });
+    const sigueOfrecida = vigentes.some(
+      (oferta) => oferta.id === pendiente.id && oferta.estado === 'ofrecida',
+    );
+    assert.equal(sigueOfrecida, false, 'la oferta pendiente debió quedar descartada');
+
+    // Y la segunda solicitud sigue buscando, lista para una ronda nueva.
+    const { solicitud: segundaFinal } = await app.casosDespacho.obtenerSolicitud({
+      actor: segundoCliente, solicitudId: segunda.solicitud.id,
+    });
+    assert.equal(segundaFinal.estado, 'buscando');
+  });
+
 test('Q-3: un conductor con una solicitud asignada no puede aceptar otra', async (t) => {
   const app = await crearAppDePrueba();
   t.after(() => app.cerrar());

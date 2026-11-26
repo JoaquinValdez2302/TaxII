@@ -10,6 +10,27 @@ import {
 
 const TOLERANCIA_MARCA_FUTURA_MS = 60_000;
 
+/**
+ * Cuántos candidatos elegibles devuelve `buscarCercanos` cuando quien llama no pide una
+ * cantidad. Es el caso de la ruta de operación, que muestra una lista para mirar; el despacho
+ * sí pide una cantidad concreta, la que va a ofertar.
+ */
+const CANDIDATOS_POR_OMISION = 20;
+
+/**
+ * Cuántos conductores se está dispuesto a evaluar por cada candidato pedido, antes de darse
+ * por vencido. Acota el caso en que casi nadie resulta elegible: sin este tope, pedir 3
+ * candidatos entre 500 conductores no elegibles volvería a recorrerlos a todos.
+ *
+ * El valor es holgado a propósito, y no cuesta nada en el caso sano: el bucle corta apenas
+ * reúne los candidatos pedidos, así que con conductores libres cerca evalúa tres y se va. El
+ * tope sólo entra en juego cuando los más cercanos están ocupados, y ahí conviene que mire
+ * lejos antes que devolver vacío. Con 5 era demasiado corto: en una medición con un tercio de
+ * los conductores ocupados, las solicitudes cuyos 15 vecinos estaban todos tomados se
+ * quedaban sin ninguna oferta, y la tasa de asignación caía repetición a repetición.
+ */
+const FACTOR_DE_EXPLORACION = 25;
+
 export function crearCasosUbicacion({
   repositorio,
   servicioConductores,
@@ -122,7 +143,25 @@ export function crearCasosUbicacion({
       return { posicion: posicion.aPublico() };
     },
 
-    async buscarCercanos({ origen, radio, tipoVehiculo, plazas = 1, accesible = false }) {
+    /**
+     * Candidatos más cercanos a un punto.
+     *
+     * Primero se ordena por distancia, que es aritmética local, y recién después se consulta
+     * por los primeros. El orden importa: antes se evaluaba a TODOS los conductores del radio
+     * —dos esperas cada uno, una a M3 y otra al servicio de mapas— y se ordenaba al final,
+     * para después quedarse con tres. Con 500 conductores dentro del radio eso eran 1000
+     * esperas secuenciales por solicitud para emitir 3 ofertas: el 99% del trabajo se tiraba.
+     * En la ráfaga de 500 pedidos simultáneos ninguno llegaba a responder en dos minutos.
+     *
+     * La distancia es lo único que decide el orden, y se puede calcular sin preguntarle nada
+     * a nadie. Así que ahora se recorre la lista ya ordenada y se consulta sólo hasta reunir
+     * los candidatos pedidos. El resultado es el mismo —los elegidos salen igual de entre los
+     * más cercanos— con una fracción de las consultas.
+     */
+    async buscarCercanos({
+      origen, radio, tipoVehiculo, plazas = 1, accesible = false,
+      limite = CANDIDATOS_POR_OMISION, excluidos,
+    }) {
       const normalizado = normalizarCoordenadas(
         origen.latitud, origen.longitud, 'ORIGEN_INVALIDO',
       );
@@ -133,12 +172,28 @@ export function crearCasosUbicacion({
       const desde = new Date(ahora().getTime() - configuracion.ttlMs);
       const posiciones = await repositorio.buscarVigentesEnCeldas({ geohashes, desde });
 
+      const descartados = excluidos instanceof Set ? excluidos : new Set(excluidos ?? []);
+      const cuantos = Math.max(1, limite);
+
+      // Fase sin esperas: distancia, radio, exclusiones y orden.
+      const porDistancia = posiciones
+        .map((posicion) => ({ posicion, distancia: distanciaHaversine(normalizado, posicion) }))
+        .filter(({ posicion, distancia }) => (
+          distancia <= radioMetros && !descartados.has(posicion.conductorUsuarioId)
+        ))
+        .sort((a, b) => a.distancia - b.distancia);
+
+      // Fase con esperas: sólo sobre la cabeza de la lista.
+      const tope = cuantos * FACTOR_DE_EXPLORACION;
       const candidatos = [];
-      for (const posicion of posiciones) {
-        const distancia = distanciaHaversine(normalizado, posicion);
-        if (distancia > radioMetros) {
-          continue;
+      let evaluados = 0;
+
+      for (const { posicion, distancia } of porDistancia) {
+        if (candidatos.length >= cuantos || evaluados >= tope) {
+          break;
         }
+        evaluados += 1;
+
         const elegible = await servicioConductores.evaluarCandidato({
           usuarioId: posicion.conductorUsuarioId,
           tipo: tipoVehiculo,
@@ -162,7 +217,7 @@ export function crearCasosUbicacion({
           etaSegundos: ruta.duracionSegundos,
         }));
       }
-      candidatos.sort((a, b) => a.distanciaMetros - b.distanciaMetros);
+
       return {
         origen: normalizado,
         radio: radioMetros,

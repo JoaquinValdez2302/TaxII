@@ -295,6 +295,17 @@ export function crearRepositorioDespachoPg(pool) {
           [solicitudId, ofertaId, ahora],
         );
 
+      // Un conductor que acepta queda ocupado, así que las ofertas que tenga pendientes en
+      // OTRAS solicitudes ya no puede tomarlas. Si se las deja vivas, esas solicitudes esperan
+      // hasta que venzan por TTL (30 s) para recién entonces ser reofertadas, aunque desde
+      // este instante se sabe que no van a prosperar. Descartarlas acá las devuelve de
+      // inmediato al circuito: la tarea de vencimientos las reoferta en su próxima pasada.
+        await cliente.query(
+          `UPDATE despacho.ofertas SET estado = 'descartada', respondida_en = $3
+           WHERE conductor_usuario_id = $1 AND solicitud_id <> $2 AND estado = 'ofrecida'`,
+          [conductorUsuarioId, solicitudId, ahora],
+        );
+
         const { rows } = await cliente.query(
           `UPDATE despacho.solicitudes
               SET estado = 'asignada', conductor_usuario_id = $2, vehiculo_id = $3,

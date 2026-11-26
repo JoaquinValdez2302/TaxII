@@ -115,15 +115,25 @@ export function crearCasosDespacho({
    * la ausencia de candidatos se resuelve al vencer la ventana de búsqueda (RF-5.8).
    */
   async function emitirOfertas(solicitud, instante) {
+    // Se consulta primero a quién ya se le ofreció esta solicitud, para podérselo pasar a M4:
+    // así no gasta consultas evaluando conductores que esta ronda iba a descartar igual.
+    const yaOfertados = new Set(await repositorio.listarConductoresOfertados(solicitud.id));
+
+    // Se pide exactamente la cantidad que se va a ofertar. Antes se pedía la lista completa de
+    // conductores del radio y se descartaba casi toda, de modo que el costo de emitir tres
+    // ofertas crecía con la cantidad total de conductores conectados.
     const { candidatos } = await servicioUbicacion.buscarCercanos({
       origen: { latitud: solicitud.origen.latitud, longitud: solicitud.origen.longitud },
       radio: configuracion.radioBusquedaM,
       tipoVehiculo: solicitud.tipoVehiculo ?? undefined,
       plazas: solicitud.plazas,
       accesible: solicitud.accesible,
+      limite: configuracion.ofertasSimultaneas,
+      excluidos: yaOfertados,
     });
 
-    const yaOfertados = new Set(await repositorio.listarConductoresOfertados(solicitud.id));
+    // El filtro se conserva aunque M4 ya reciba `excluidos`: es barato, y la garantía de que a
+    // nadie se le ofrece dos veces la misma solicitud no debe depender del otro módulo.
     const elegidos = candidatos
       .filter((candidato) => !yaOfertados.has(candidato.conductorUsuarioId))
       .slice(0, configuracion.ofertasSimultaneas);
