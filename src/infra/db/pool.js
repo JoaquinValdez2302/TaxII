@@ -6,7 +6,7 @@ const { Pool } = pg;
 export function crearPool(entorno) {
   const pool = new Pool({
     connectionString: entorno.DATABASE_URL,
-    max: 10,
+    max: entorno.DATABASE_POOL_MAX,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
   });

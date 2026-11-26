@@ -23,6 +23,12 @@ const esquemaEntorno = z
     JWT_TTL_ACCESO_SEGUNDOS: z.coerce.number().int().positive().default(900),
     JWT_TTL_REFRESCO_SEGUNDOS: z.coerce.number().int().positive().default(2_592_000),
     BCRYPT_COSTO: z.coerce.number().int().min(4).max(15).default(12),
+    // Conexiones simultáneas contra PostgreSQL. Es el ancho de la fila por la que pasan todas
+    // las peticiones que tocan la base: con 10, una ráfaga de 500 pedidos avanza en cincuenta
+    // tandas y la latencia que se mide es la espera por una conexión, no el trabajo. Subirlo
+    // no es gratis ni monótono —más conexiones que núcleos suele empeorar el rendimiento del
+    // motor—, así que tiene un valor dulce que conviene medir en lugar de adivinar.
+    DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
     CORS_ORIGENES: z.string().default(''),
     LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
     RATE_LIMIT_LOGIN_MAX: z.coerce.number().int().positive().default(5),
