@@ -34,6 +34,43 @@ test('rechaza contaminación de prototipos sin contaminar el objeto global', asy
   }
 });
 
+test('los logins exitosos no consumen el presupuesto del limitador', async (t) => {
+  // La defensa existe contra la adivinación de credenciales, y adivinar produce fallos. Si
+  // los aciertos contaran, se castigaría a quien usa bien el sistema: varias pestañas, un
+  // cliente que reconecta, o una oficina entera detrás de una sola IP. También obligaba a
+  // aflojar la protección del servidor para poder preparar una prueba de carga.
+  const app = await crearAppDePrueba({ RATE_LIMIT_LOGIN_MAX: '3' });
+  t.after(() => app.cerrar());
+
+  const credenciales = { email: 'repetida@ejemplo.com', contrasena: 'Segura123' };
+  const alta = await peticion(app.baseUrl, '/auth/registro', {
+    method: 'POST',
+    body: { ...credenciales, nombre: 'Repetida', rol: 'pasajero' },
+  });
+  assert.equal(alta.estado, 201);
+
+  // Diez veces el límite, todas correctas: ninguna debe ser rechazada.
+  for (let intento = 1; intento <= 30; intento += 1) {
+    const respuesta = await peticion(app.baseUrl, '/auth/login', {
+      method: 'POST', body: credenciales,
+    });
+    assert.equal(respuesta.estado, 200, `el intento correcto ${intento} fue rechazado`);
+  }
+
+  // Y la protección sigue intacta: tres fallos agotan el presupuesto.
+  for (let intento = 1; intento <= 3; intento += 1) {
+    const fallido = await peticion(app.baseUrl, '/auth/login', {
+      method: 'POST', body: { ...credenciales, contrasena: 'Incorrecta123' },
+    });
+    assert.equal(fallido.estado, 401);
+  }
+  const limitado = await peticion(app.baseUrl, '/auth/login', {
+    method: 'POST', body: { ...credenciales, contrasena: 'Incorrecta123' },
+  });
+  assert.equal(limitado.estado, 429);
+  assert.equal(limitado.cuerpo.error.codigo, 'DEMASIADOS_INTENTOS');
+});
+
 test('limita los intentos de login con 429 e información de reintento', async (t) => {
   const app = await crearAppDePrueba({ RATE_LIMIT_LOGIN_MAX: '3' });
   t.after(() => app.cerrar());
