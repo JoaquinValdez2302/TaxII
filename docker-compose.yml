@@ -39,11 +39,32 @@ services:
       UBICACION_LOTE_MAXIMO: "${UBICACION_LOTE_MAXIMO:-200}"
       UBICACION_LOTE_ESPERA_MS: "${UBICACION_LOTE_ESPERA_MS:-100}"
       LOG_LEVEL: "info"
-      OTEL_HABILITADO: "false"
-      OTEL_SDK_DISABLED: "true"
+      # Telemetría apagada por omisión: con OTEL_HABILITADO=false nada sale del contenedor.
+      # Para una corrida que alimente Grafana, poner el endpoint y las credenciales en el .env
+      # de la raíz (ignorado por git) y bajar OTEL_METRIC_EXPORT_INTERVAL: la ráfaga entera dura
+      # menos que el intervalo por omisión, así que con 60 s en Grafana se ve un punto solo.
+      OTEL_HABILITADO: "${OTEL_HABILITADO:-false}"
+      OTEL_SDK_DISABLED: "${OTEL_SDK_DISABLED:-false}"
+      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-taxii}"
+      OTEL_RESOURCE_ATTRIBUTES: "${OTEL_RESOURCE_ATTRIBUTES:-service.namespace=programacion-iv,deployment.environment=development}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+      OTEL_EXPORTER_OTLP_HEADERS: "${OTEL_EXPORTER_OTLP_HEADERS:-}"
+      OTEL_EXPORTER_OTLP_PROTOCOL: "${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}"
+      OTEL_METRIC_EXPORT_INTERVAL: "${OTEL_METRIC_EXPORT_INTERVAL:-60000}"
+      OTEL_TRACES_SAMPLER_ARG: "${OTEL_TRACES_SAMPLER_ARG:-0.1}"
     ports:
       - "3000:3000"
     command: sh -c "node src/setup.js && node --import ./src/infra/observabilidad/otel-registro.mjs src/servidor.js"
+    # El contenedor corre las migraciones y la semilla antes de escuchar, así que «started» no
+    # significa «listo». Sin esto, cualquier comando encadenado detrás de `docker compose up -d`
+    # —el simulador de carga, una colección de requests— le pega al servidor antes de que exista.
+    # Con el healthcheck, `docker compose up -d --wait api` devuelve recién cuando /health responde.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 5s
 
   web:
     build: ./web

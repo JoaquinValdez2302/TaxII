@@ -18,6 +18,7 @@
     "crear-usuario": "node src/crear-usuario.js",
     "demo": "node scripts/demo.mjs",
     "carga": "node scripts/carga.mjs",
+    "informe": "node scripts/informe-mediciones.mjs",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "test:watch": "node --test --watch \"tests/**/*.test.js\"",
     "test:e2e": "npm --prefix web run test:e2e",
