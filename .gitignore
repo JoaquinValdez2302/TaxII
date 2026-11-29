@@ -6,4 +6,5 @@ coverage/
 *.log
 .DS_Store
 tmp/
+.taxii-sesion.json
 taxreq.md

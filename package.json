@@ -17,6 +17,7 @@
     "seed": "node src/seed.js",
     "crear-usuario": "node src/crear-usuario.js",
     "demo": "node scripts/demo.mjs",
+    "cli": "node scripts/taxii.mjs",
     "carga": "node scripts/carga.mjs",
     "informe": "node scripts/informe-mediciones.mjs",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
