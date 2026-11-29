@@ -424,11 +424,13 @@ const GRUPOS = {
       },
       'metodos-pago': { resumen: 'Métodos de pago simulados', ruta: '/tarifas/me/metodos-pago' },
       'metodo-agregar': {
-        resumen: 'Agrega un método de pago simulado',
+        resumen: 'Agrega un método de pago (tok_visa_4242, tok_mastercard_5555, tok_rechazo_0000)',
         opciones: { alias: S, token: S },
         async ejecutar({ opciones, perfil }) {
-          // La API nunca recibe PAN ni CVV: sólo un token de la pasarela simulada.
-          const cuerpo = { token: opciones.token ?? `tok_${randomUUID().replaceAll('-', '').slice(0, 16)}` };
+          // La API nunca recibe PAN ni CVV: sólo un token opaco. La pasarela simulada tiene una
+          // tabla cerrada de tokens, así que uno inventado se rechaza con METODO_PAGO_INVALIDO.
+          // `tok_rechazo_0000` sirve de método válido cuyos cobros fallan, para demostrarlo.
+          const cuerpo = { token: opciones.token ?? 'tok_visa_4242' };
           if (opciones.alias) cuerpo.alias = opciones.alias;
           mostrar(await pedir('/tarifas/me/metodos-pago', { metodo: 'POST', token: perfil.token, cuerpo }));
         },
@@ -873,7 +875,7 @@ function ayuda() {
   console.info('  node scripts/taxii.mjs sesion usar --alias chofer\n');
   console.info('Las sesiones se guardan en .taxii-sesion.json; podés tener varias abiertas a la vez.');
   console.info('Agregá --crudo a cualquier comando para que imprima sólo el JSON.');
-  console.info('Recorrido completo paso a paso: docs/demostracion.md');
+  console.info('Recorrido completo por servicio: docs/recorrido-cli.md');
 }
 
 /**
