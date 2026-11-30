@@ -247,9 +247,9 @@ describe('pedido de viaje del pasajero', () => {
     // Con el mock de Leaflet de la cabecera, la pantalla cae en su camino degradado. Es el
     // único lugar donde siguen apareciendo campos de coordenadas.
     expect(await screen.findByText(/No pudimos cargar el mapa/)).toBeInTheDocument();
-    expect(
-      (await screen.findAllByText(/Tocá el mapa de abajo para fijar/)).length
-    ).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/Tocá el mapa de abajo para fijar/)).length).toBeGreaterThan(
+      0
+    );
 
     await usuario.type(screen.getByLabelText('Origen: latitud'), '-34.6037');
     await usuario.type(screen.getByLabelText('Origen: longitud'), '-58.3816');

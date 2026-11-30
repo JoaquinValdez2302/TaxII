@@ -235,8 +235,8 @@
     <CardHeader>
       <CardTitle class="text-lg">Tu origen y destino</CardTitle>
       <CardDescription>
-        Elegí en el mapa dónde querés que te busquen y adónde vas. También podés usar una
-        dirección guardada o tu ubicación actual.
+        Elegí en el mapa dónde querés que te busquen y adónde vas. También podés usar una dirección
+        guardada o tu ubicación actual.
       </CardDescription>
     </CardHeader>
     <CardContent class="space-y-4">

@@ -195,8 +195,8 @@
     <CardHeader>
       <CardTitle class="text-lg">Origen y destino</CardTitle>
       <CardDescription>
-        Elegí en el mapa qué punto querés fijar y tocalo. También podés usar una dirección
-        guardada o tu ubicación actual.
+        Elegí en el mapa qué punto querés fijar y tocalo. También podés usar una dirección guardada
+        o tu ubicación actual.
       </CardDescription>
     </CardHeader>
     <CardContent class="space-y-4">

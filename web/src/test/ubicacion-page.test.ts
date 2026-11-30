@@ -100,9 +100,7 @@ describe('ubicación del chofer', () => {
     });
     await vi.advanceTimersByTimeAsync(50);
 
-    await fireEvent.click(
-      screen.getByRole('button', { name: 'Usar ubicación simulada (CABA)' })
-    );
+    await fireEvent.click(screen.getByRole('button', { name: 'Usar ubicación simulada (CABA)' }));
 
     await vi.advanceTimersByTimeAsync(50);
     expect(cuerpos).toHaveLength(1);

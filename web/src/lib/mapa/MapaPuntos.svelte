@@ -272,8 +272,8 @@
         }
         geolocalizando = false;
         mensajeGeo =
-          'No pudimos acceder a tu ubicación. Revisá los permisos del navegador o tocá el mapa '
-          + 'para fijar el punto.';
+          'No pudimos acceder a tu ubicación. Revisá los permisos del navegador o tocá el mapa ' +
+          'para fijar el punto.';
       },
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 30_000 }
     );
