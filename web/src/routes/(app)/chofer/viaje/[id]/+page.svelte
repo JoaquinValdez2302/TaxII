@@ -52,7 +52,12 @@
     usarMutacionFinalizarViaje,
     usarMutacionIniciarViaje
   } from '$lib/features/viajes/mutaciones.js';
-  import { CLAVE_VIAJE, CLAVE_VIAJE_ACTIVO, opcionesViaje } from '$lib/features/viajes/queries.js';
+  import {
+    CLAVE_PASAJEROS_VIAJE,
+    CLAVE_VIAJE,
+    CLAVE_VIAJE_ACTIVO,
+    opcionesViaje
+  } from '$lib/features/viajes/queries.js';
   import type { DatosFinalizacionViaje, Viaje } from '$lib/features/viajes/tipos.js';
 
   type EstadoConexion = 'conectando' | 'en_vivo' | 'reconectando' | 'cerrado';
@@ -251,6 +256,13 @@
 
     if (!timeline.some((item) => item.secuencia === entrada.secuencia)) {
       timeline = [...timeline, entrada];
+    }
+
+    // Un acompañante que se suma cambia el reparto del precio y la lista de participantes,
+    // que son dos consultas distintas de la del viaje. Sin esto, la pantalla seguía mostrando
+    // al viaje con un solo pasajero hasta que alguien recargaba.
+    if (entrada.tipo === 'pasajero_incorporado') {
+      void consultas.invalidateQueries({ queryKey: CLAVE_PASAJEROS_VIAJE(viajeId) });
     }
 
     if (

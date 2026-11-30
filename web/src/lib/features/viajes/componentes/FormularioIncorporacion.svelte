@@ -16,6 +16,7 @@
   import { Label } from '$lib/components/ui/label/index.js';
   import { opcionesDireccionesFrecuentes } from '$lib/features/clientes/queries.js';
   import CampoPunto from '$lib/features/despacho/componentes/CampoPunto.svelte';
+  import MapaPuntos from '$lib/mapa/MapaPuntos.svelte';
   import { ETIQUETAS_REGLA_REPARTO } from '$lib/features/tarifas/estado.js';
   import { formatearImporte } from '$lib/features/tarifas/formato.js';
   import { detalleDeError, erroresCampoDe, mensajeDeIncorporacion } from '../errores.js';
@@ -234,16 +235,25 @@
     <CardHeader>
       <CardTitle class="text-lg">Tu origen y destino</CardTitle>
       <CardDescription>
-        Elegí dónde querés que te busquen y adónde vas. Podés usar una dirección guardada o ingresar
-        las coordenadas.
+        Elegí en el mapa dónde querés que te busquen y adónde vas. También podés usar una
+        dirección guardada o tu ubicación actual.
       </CardDescription>
     </CardHeader>
     <CardContent class="space-y-4">
       {#if direcciones.isError}
         <p class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          No pudimos cargar tus direcciones guardadas. Podés ingresar las coordenadas manualmente.
+          No pudimos cargar tus direcciones guardadas. Podés elegir los puntos en el mapa.
         </p>
       {/if}
+
+      <MapaPuntos
+        bind:origenLatitud
+        bind:origenLongitud
+        bind:origenDireccion
+        bind:destinoLatitud
+        bind:destinoLongitud
+        bind:destinoDireccion
+      />
 
       <CampoPunto
         titulo="Origen"

@@ -79,10 +79,9 @@ Secuencia de tres pasos, sin transacciones cruzadas entre esquemas:
    cliente canceló, se llama a `liberarReserva` sobre M3 y se responde `409`. Si el reclamo
    tiene éxito, se llama a `ocupar` para pasar al conductor de `reservado` a `ocupado`.
 
-La compensación **no** usa `liberar`. Ese puerto existe para cerrar un viaje y deja al
-conductor en `no_disponible` hasta que vuelva a anunciarse, que es lo correcto al terminar
-o cancelar un viaje pero sería un castigo absurdo para quien simplemente perdió una carrera:
-en el escenario Q-1 sacaría de turno a cuarenta y nueve conductores por cada solicitud. Por
+La compensación **no** usa `liberar`. Ese puerto existe para cerrar un viaje y acepta salir
+tanto de `reservado` como de `ocupado`; usarlo para compensar una carrera perdida mezclaría
+los dos casos y, sobre todo, tocaría a un conductor que quizás ya está en viaje. Por
 eso se agrega a M3 el puerto `liberarReserva`, que deshace únicamente la transición
 `disponible → reservado` y devuelve al conductor a `disponible`.
 

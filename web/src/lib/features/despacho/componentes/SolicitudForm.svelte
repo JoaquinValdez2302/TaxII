@@ -20,8 +20,10 @@
   import { erroresDeZod, esquemaRecorrido, esquemaSolicitud } from '../esquemas.js';
   import { usarMutacionCrearSolicitud, usarMutacionEstimarRecorrido } from '../mutaciones.js';
   import type { RespuestaEstimacion, RespuestaSolicitud } from '../tipos.js';
+  import ChoferesCerca from '$lib/features/ubicacion/componentes/ChoferesCerca.svelte';
+  import type { FiltrosConteoCercanos } from '$lib/features/ubicacion/tipos.js';
   import CampoPunto from './CampoPunto.svelte';
-  import MapaPuntos from './MapaPuntos.svelte';
+  import MapaPuntos from '$lib/mapa/MapaPuntos.svelte';
 
   type Props = {
     onCreada: (respuesta: RespuestaSolicitud) => void;
@@ -57,6 +59,34 @@
   const firma = $derived(
     [origenLatitud, origenLongitud, destinoLatitud, destinoLongitud].join('|')
   );
+
+  /**
+   * Filtros del conteo de choferes cerca del origen. Es `null` hasta que hay un origen
+   * válido, y así la consulta no sale. Incluye tipo de vehículo, plazas y accesibilidad
+   * porque el número tiene que responder a lo que el pasajero va a pedir: con «moto» elegida,
+   * los autos cercanos no le sirven.
+   */
+  const filtrosCercanos = $derived.by((): FiltrosConteoCercanos | null => {
+    const latitud = Number(origenLatitud);
+    const longitud = Number(origenLongitud);
+    if (!origenLatitud || !origenLongitud || Number.isNaN(latitud) || Number.isNaN(longitud)) {
+      return null;
+    }
+    // Un punto fuera de rango no se pregunta: el servidor lo rechazaría con 400. Pasa de verdad
+    // mientras alguien escribe una coordenada en el camino degradado, donde «9», «99» y «999»
+    // son estados intermedios de teclear «-99».
+    if (latitud < -90 || latitud > 90 || longitud < -180 || longitud > 180) {
+      return null;
+    }
+    const plazasPedidas = Number(plazas);
+    return {
+      latitud,
+      longitud,
+      tipoVehiculo: tipoVehiculo === '' ? null : tipoVehiculo,
+      plazas: Number.isFinite(plazasPedidas) && plazasPedidas > 0 ? plazasPedidas : 1,
+      accesible
+    };
+  });
   const estimacionVigente = $derived(
     resultadoEstimacion && resultadoEstimacion.firma === firma ? resultadoEstimacion.datos : null
   );
@@ -165,15 +195,25 @@
     <CardHeader>
       <CardTitle class="text-lg">Origen y destino</CardTitle>
       <CardDescription>
-        Elegí direcciones guardadas, puntos en el mapa o ingresá coordenadas manualmente.
+        Elegí en el mapa qué punto querés fijar y tocalo. También podés usar una dirección
+        guardada o tu ubicación actual.
       </CardDescription>
     </CardHeader>
     <CardContent class="space-y-4">
       {#if direcciones.isError}
         <p class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          No pudimos cargar tus direcciones guardadas. Podés ingresar las coordenadas manualmente.
+          No pudimos cargar tus direcciones guardadas. Podés elegir los puntos en el mapa.
         </p>
       {/if}
+
+      <MapaPuntos
+        bind:origenLatitud
+        bind:origenLongitud
+        bind:origenDireccion
+        bind:destinoLatitud
+        bind:destinoLongitud
+        bind:destinoDireccion
+      />
 
       <CampoPunto
         titulo="Origen"
@@ -185,6 +225,8 @@
         {erroresCampo}
       />
 
+      <ChoferesCerca filtros={filtrosCercanos} />
+
       <CampoPunto
         titulo="Destino"
         id="destino"
@@ -193,26 +235,6 @@
         bind:direccion={destinoDireccion}
         direcciones={direccionesUsables}
         {erroresCampo}
-      />
-    </CardContent>
-  </Card>
-
-  <Card>
-    <CardHeader>
-      <CardTitle class="text-lg">Elegir en el mapa</CardTitle>
-      <CardDescription>
-        Seleccioná si querés editar el origen o el destino y tocá el mapa. Los marcadores se
-        actualizan también cuando elegís una dirección guardada o cambiás las coordenadas.
-      </CardDescription>
-    </CardHeader>
-    <CardContent>
-      <MapaPuntos
-        bind:origenLatitud
-        bind:origenLongitud
-        bind:origenDireccion
-        bind:destinoLatitud
-        bind:destinoLongitud
-        bind:destinoDireccion
       />
     </CardContent>
   </Card>

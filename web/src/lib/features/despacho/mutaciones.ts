@@ -5,6 +5,7 @@ import {
   estimarRecorrido,
   responderOferta
 } from './api.js';
+import { CLAVE_VIAJE_ACTIVO } from '$lib/features/viajes/queries.js';
 import { CLAVE_OFERTAS_CONDUCTOR, CLAVE_SOLICITUD, CLAVE_SOLICITUDES } from './queries.js';
 import type {
   DatosCancelacionSolicitud,
@@ -55,8 +56,13 @@ export function usarMutacionResponderOferta() {
   return createMutation(() => ({
     mutationFn: ({ ofertaId, decision, claveIdempotencia }: VariablesRespuestaOferta) =>
       responderOferta(ofertaId, decision, claveIdempotencia),
-    onSuccess: () => {
+    onSuccess: (_resultado, variables) => {
       void cliente.invalidateQueries({ queryKey: CLAVE_OFERTAS_CONDUCTOR });
+      // Aceptar una oferta crea el viaje, que es otra consulta. Sin invalidarla, el chofer
+      // que ya estaba mirando «Viaje activo» seguía viendo que no tenía ninguno.
+      if (variables.decision === 'aceptada') {
+        void cliente.invalidateQueries({ queryKey: CLAVE_VIAJE_ACTIVO });
+      }
     }
   }));
 }

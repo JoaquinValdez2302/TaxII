@@ -2,6 +2,7 @@
   import { LoaderCircle, Save } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
+  import MapaPuntos from '$lib/mapa/MapaPuntos.svelte';
   import { Label } from '$lib/components/ui/label/index.js';
   import { Select } from '$lib/components/ui/select/index.js';
   import { ETIQUETAS_TIPO_DIRECCION, TIPOS_DIRECCION } from '../constantes.js';
@@ -118,44 +119,22 @@
     {/if}
   </div>
 
-  <div class="grid gap-4 sm:grid-cols-2">
-    <div class="space-y-2">
-      <Label for="direccion-latitud">Latitud (opcional)</Label>
-      <Input
-        id="direccion-latitud"
-        type="text"
-        inputmode="decimal"
-        placeholder="-34.6037"
-        bind:value={latitud}
-        disabled={guardando}
-        aria-invalid={Boolean(erroresCampo.latitud)}
-        aria-describedby={erroresCampo.latitud ? 'error-direccion-latitud' : undefined}
-      />
-      {#if erroresCampo.latitud}
-        <p id="error-direccion-latitud" class="text-sm text-destructive">
-          {erroresCampo.latitud}
-        </p>
-      {/if}
-    </div>
-
-    <div class="space-y-2">
-      <Label for="direccion-longitud">Longitud (opcional)</Label>
-      <Input
-        id="direccion-longitud"
-        type="text"
-        inputmode="decimal"
-        placeholder="-58.3816"
-        bind:value={longitud}
-        disabled={guardando}
-        aria-invalid={Boolean(erroresCampo.longitud)}
-        aria-describedby={erroresCampo.longitud ? 'error-direccion-longitud' : undefined}
-      />
-      {#if erroresCampo.longitud}
-        <p id="error-direccion-longitud" class="text-sm text-destructive">
-          {erroresCampo.longitud}
-        </p>
-      {/if}
-    </div>
+  <!--
+    El punto es opcional: una dirección guardada sirve como etiqueta aunque no tenga
+    coordenadas. Pero sin punto no se puede usar para pedir un viaje, así que marcarlo en el
+    mapa es parte del formulario y no un par de campos numéricos aparte.
+  -->
+  <div class="space-y-2">
+    <span class="text-sm font-medium">Punto en el mapa (opcional)</span>
+    <MapaPuntos
+      modo="origen"
+      etiquetaOrigen="Punto"
+      bind:origenLatitud={latitud}
+      bind:origenLongitud={longitud}
+    />
+    {#if erroresCampo.latitud || erroresCampo.longitud}
+      <p class="text-sm text-destructive">{erroresCampo.latitud ?? erroresCampo.longitud}</p>
+    {/if}
   </div>
 
   <label class="flex items-center gap-2 text-sm">

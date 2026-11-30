@@ -31,6 +31,13 @@ const CANDIDATOS_POR_OMISION = 20;
  */
 const FACTOR_DE_EXPLORACION = 25;
 
+/**
+ * Tope de conteo de `contarCercanos`. Ocho alcanza para lo que el cartel tiene que decir —si
+ * hay uno, si hay varios, si no hay ninguno— y acota el costo: cada candidato evaluado son
+ * varias consultas, y esto se consulta cada vez que el pasajero mueve el pin del origen.
+ */
+const TOPE_DE_CONTEO = 8;
+
 export function crearCasosUbicacion({
   repositorio,
   servicioConductores,
@@ -73,7 +80,7 @@ export function crearCasosUbicacion({
     return { registradaEn, recibidaEn };
   }
 
-  return {
+  const casos = {
     async registrarPosicion({ actor, datos }) {
       exigirConductor(actor);
       await exigirConectado(actor);
@@ -225,6 +232,32 @@ export function crearCasosUbicacion({
       };
     },
 
+    /**
+     * Cuántos conductores elegibles hay cerca de un punto. Lo usa el pasajero al marcar el
+     * origen, antes de pedir nada, y es lo único de la búsqueda que se le expone: devuelve un
+     * número y no la lista, porque para decidir si pedir un viaje alcanza con saber que hay
+     * alguien, y cualquier dato por conductor —vehículo, distancia, patente— sería contar de
+     * más sobre gente que no eligió ser consultada.
+     *
+     * Cuenta hasta `tope` y avisa si lo alcanzó, en lugar de recorrer todos los conductores
+     * del radio: evaluar la elegibilidad de cada candidato cuesta varias consultas, y para un
+     * cartel que dice «hay choferes cerca» no hace falta saber si son nueve o noventa.
+     */
+    async contarCercanos({
+      origen, radio, tipoVehiculo, plazas = 1, accesible = false, tope = TOPE_DE_CONTEO,
+    }) {
+      const { origen: normalizado, radio: radioMetros, candidatos } = await casos.buscarCercanos({
+        origen, radio, tipoVehiculo, plazas, accesible, limite: Math.max(1, tope),
+      });
+
+      return {
+        origen: normalizado,
+        radio: radioMetros,
+        cantidad: candidatos.length,
+        topeAlcanzado: candidatos.length >= Math.max(1, tope),
+      };
+    },
+
     async estimarEta({ origen, destino }) {
       const origenNormalizado = normalizarCoordenadas(
         origen.latitud, origen.longitud, 'ORIGEN_INVALIDO',
@@ -252,4 +285,6 @@ export function crearCasosUbicacion({
       return resultado;
     },
   };
+
+  return casos;
 }

@@ -459,7 +459,7 @@ export function crearRepositorioConductoresPg(pool) {
     },
     async liberar({ usuarioId, ahora }) {
       const { rowCount } = await pool.query(
-        `UPDATE conductores.perfiles SET estado_operativo='no_disponible', actualizado_en=$2
+        `UPDATE conductores.perfiles SET estado_operativo='disponible', actualizado_en=$2
          WHERE usuario_id=$1 AND estado_operativo IN ('reservado','ocupado')`,
         [usuarioId, ahora],
       );

@@ -112,9 +112,11 @@ completo, las rutas y las limitaciones vigentes están al final, en
 
 ### F1-D1 · Pedido de viaje
 
-`/pasajero/pedir` permite elegir direcciones guardadas, marcar puntos en el mapa o ingresar
-coordenadas manuales, estimar distancia y duración, y crear una solicitud de despacho. La espera de
-asignación consulta el estado cada 2,5 s y se detiene en estados terminales.
+`/pasajero/pedir` permite marcar origen y destino en el mapa o elegir una dirección guardada,
+estimar distancia y duración, y crear una solicitud de despacho. Mientras hay un origen marcado
+muestra cuántos choferes disponibles hay cerca, con los filtros de tipo de vehículo, plazas y
+accesibilidad aplicados. La espera de asignación consulta el estado cada 2,5 s y se detiene en
+estados terminales.
 
 ### F1-E · Mapa de origen y destino
 
@@ -123,10 +125,27 @@ de forma dinámica dentro de `onMount` (`import('leaflet')`), por lo que Leaflet
 aparte y no forma parte del bundle inicial. Los puntos se dibujan con `circleMarker`, evitando los
 assets de iconos por defecto de Leaflet.
 
-El selector permite editar origen o destino, tocando el mapa, usar direcciones guardadas o completar
-latitud/longitud a mano. “Usar mi ubicación” sólo consulta `navigator.geolocation` cuando el usuario
-lo pide y muestra un mensaje claro si el permiso se rechaza. Si la carga del mapa falla, el formulario
-mantiene intactos los campos manuales y muestra un aviso de fallback.
+El selector permite editar origen o destino tocando el mapa, usar direcciones guardadas o tomar la
+ubicación actual. “Usar mi ubicación” sólo consulta `navigator.geolocation` cuando el usuario lo
+pide y muestra un mensaje claro si el permiso se rechaza.
+
+El mismo componente se usa con un solo punto (`modo="origen"`) en el reporte de ubicación del
+chofer y en el alta de una dirección guardada. Vive en `src/lib/mapa/` y no dentro de una feature,
+porque lo comparten cuatro pantallas de tres features distintas.
+
+**Cargar coordenadas a mano es el camino degradado, no el habitual.** Los campos de latitud y
+longitud aparecen únicamente cuando el mapa no pudo cargar —sin red, servidor de tiles bloqueado,
+un navegador que no lo soporta—, para que la pantalla no quede sin ninguna forma de fijar un
+punto.
+
+**Brecha declarada: la interacción con el mapa no tiene cobertura automatizada.** Leaflet funciona
+en jsdom, así que en los tests de unidad el mapa se monta de verdad; pero un clic sobre él es un
+evento de Leaflet y no del DOM, y su traducción a coordenadas depende del tamaño del contenedor,
+que en jsdom es cero. Por eso `solicitud-page.test.ts` y `compartidos-page.test.ts` mockean
+Leaflet (`vi.mock('leaflet', () => ({ default: {} }))`) para ejercer el camino degradado y fijar
+los puntos por los campos de coordenadas. Lo que queda sin probar es marcar un punto tocando el
+mapa: no lo cubre Vitest ni ninguno de los ocho spec de Playwright. Cerrarlo pide un e2e que
+interactúe con el mapa en un navegador real.
 
 ## Estado del cliente (F0–F4)
 
@@ -140,7 +159,8 @@ autorización real la valida el servidor en cada pedido.
   de sesión y restauración de sesión.
 - **Pasajero**: `/pasajero`, `/pasajero/pedir`, `/pasajero/viaje/[id]`, `/pasajero/historial`,
   `/pasajero/perfil`, `/pasajero/pagos` y `/pasajero/compartidos`. Inicio y viaje activo; pedido con
-  direcciones, mapa o coordenadas; seguimiento SSE, código de inicio y cancelación; historial con
+  direcciones o mapa, con conteo de choferes cerca; seguimiento SSE, código de inicio y
+  cancelación; historial con
   calificaciones; perfil; métodos de pago simulados e historial de cobros; cotización e
   incorporación a un viaje compartido.
 - **Chofer**: `/chofer`, `/chofer/ofertas`, `/chofer/viaje/[id]`, `/chofer/ubicacion`,

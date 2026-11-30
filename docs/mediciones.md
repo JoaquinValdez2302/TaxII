@@ -83,7 +83,7 @@ para que no haya transcripción manual entre los datos y el informe.
 
 ### Versión ingenua
 
-500 choferes y 500 pasajeros, ventana de 180 s, 3 repeticiones. Geometría `pareada`. Datos crudos: [`ingenua.json`](datos/ingenua.json).
+500 choferes y 500 pasajeros, ventana de 180 s, 3 repeticiones. Geometría `pareada`. Datos crudos: [`ingenua.json`](mediciones/datos/ingenua.json).
 
 | Métrica | Repetición 1 | Repetición 2 | Repetición 3 | Promedio |
 | --- | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ Cadencia de ubicaciones: 20.603 reportes por repetición frente a 45.000 teóric
 
 ### Versión final (lotes)
 
-500 choferes y 500 pasajeros, ventana de 180 s, 3 repeticiones. Geometría `pareada`. Datos crudos: [`lotes.json`](datos/lotes.json).
+500 choferes y 500 pasajeros, ventana de 180 s, 3 repeticiones. Geometría `pareada`. Datos crudos: [`lotes.json`](mediciones/datos/lotes.json).
 
 | Métrica | Repetición 1 | Repetición 2 | Repetición 3 | Promedio |
 | --- | --- | --- | --- | --- |

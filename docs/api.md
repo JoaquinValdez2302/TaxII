@@ -767,7 +767,8 @@ Estados operativos: `desconectado`, `no_disponible`, `disponible`, `reservado`,
 `ocupado`. Sólo se permite `disponible` si identidad, perfil, vehículo y
 documentación son aptos. Una reserva o viaje impide al chofer desconectarse
 manualmente. M5 reclama la disponibilidad usando el puerto interno atómico;
-M6 lo libera a `no_disponible` para evitar disponibilidades obsoletas.
+M6 lo libera a `disponible` al cerrar el viaje: terminar un viaje no es decidir dejar de
+trabajar. Salir de servicio es una acción explícita del chofer sobre este mismo endpoint.
 
 M4 debe verificar además que la posición esté vigente (TTL), requisito que
 no pertenece a M3. El puerto se documenta en `src/dominio/conductores/puertos.js`.
@@ -923,6 +924,31 @@ asignado mediante un puerto interno.
 | `400` | `ORIGEN_INVALIDO`, `DATOS_INVALIDOS` |
 | `401` / `403` | Sin autenticación o sin rol permitido |
 
+### Cuántos conductores hay cerca
+
+`GET /ubicaciones/cercanos/conteo?latitud=-34.6037&longitud=-58.3816&tipoVehiculo=auto&plazas=1&accesible=false`
+
+Lo consulta el **pasajero** mientras elige el origen, antes de pedir el viaje. Es el único tramo
+de la búsqueda que no exige ser personal de la plataforma, y por eso devuelve un número y nada
+más: `{ "origen", "radio", "cantidad", "topeAlcanzado" }`. Ningún dato por conductor, ni lista, ni
+identificadores, ni posiciones.
+
+- Aplica los mismos filtros de elegibilidad que `/cercanos` (habilitación, disponibilidad, TTL de
+  la posición, tipo de vehículo, plazas y accesibilidad): el número responde a lo que el pasajero
+  va a pedir, no al total de la flota.
+- **El radio no se acepta por la consulta**, a diferencia de `/cercanos`: lo fija
+  `UBICACION_RADIO_BUSQUEDA_M`. Con un radio libre, cualquier pasajero podría barrer la ciudad
+  contando flota.
+- Cuenta hasta un tope y lo informa en `topeAlcanzado`. Evaluar la elegibilidad de cada candidato
+  cuesta varias consultas, y este endpoint se dispara cada vez que el pasajero mueve el marcador
+  del origen; para un cartel que dice si hay uno, varios o ninguno, el tope alcanza.
+
+| Código | Descripción |
+|---|---|
+| `200` | `{ origen, radio, cantidad, topeAlcanzado }` |
+| `400` | `ORIGEN_INVALIDO`, `DATOS_INVALIDOS` (incluye mandar `radio`) |
+| `401` / `403` | Sin autenticación, o rol de chofer: un conductor no tiene por qué saber cuántos competidores tiene cerca |
+
 ### ETA y distancia
 
 `GET /ubicaciones/eta?origenLatitud=-34.6037&origenLongitud=-58.3816&destinoLatitud=-34.6137&destinoLongitud=-58.3816`
@@ -952,6 +978,7 @@ devuelve `400`; un proveedor real se sustituirá detrás del mismo puerto en TP2
 | `PUT/GET /ubicaciones/conductores/me` | ❌ | ✅ | ❌ | ❌ |
 | `GET /ubicaciones/conductores/{usuarioId}` | ❌ | ❌ | ✅ | ✅ |
 | `GET /ubicaciones/cercanos` (HTTP) | ❌ | ❌ | ✅ | ✅ |
+| `GET /ubicaciones/cercanos/conteo` | ✅ | ❌ | ✅ | ✅ |
 | `GET /ubicaciones/eta`, `POST /ubicaciones/geocodificar` | ✅ | ✅ | ✅ | ✅ |
 
 ## Módulo M5: Solicitud y despacho
@@ -1056,8 +1083,8 @@ admite `Idempotency-Key`:
 ```
 
 Responde `200 { "solicitud" }` con la solicitud en `cancelada`. Si ya había un conductor
-asignado, se lo libera y queda `no_disponible` hasta que vuelva a anunciarse, igual que al
-terminar un viaje. Una solicitud ya cerrada responde `409 SOLICITUD_NO_CANCELABLE`, y una
+asignado, se lo libera y vuelve a `disponible`, igual que al terminar un viaje: puede recibir
+la siguiente oferta sin volver a anunciarse. Una solicitud ya cerrada responde `409 SOLICITUD_NO_CANCELABLE`, y una
 ajena, `403 SOLICITUD_AJENA`.
 
 ### Consulta y bitácora
@@ -1282,9 +1309,9 @@ fallo queda registrado como `intento_fallido` en el historial.
 ```
 
 `duracionSegundos` es opcional: si se omite, se calcula desde el inicio del viaje. Al finalizar,
-el conductor queda `no_disponible` hasta volver a anunciarse, igual que al cancelar. La solicitud
-de M5 pasa a `completada`, que es terminal y queda fuera de los índices parciales: el conductor
-puede recibir otra solicitud apenas vuelva a anunciarse, sin cerrar la anterior a mano.
+el conductor vuelve a `disponible`, igual que al cancelar. La solicitud de M5 pasa a
+`completada`, que es terminal y queda fuera de los índices parciales: el conductor puede
+recibir la siguiente solicitud enseguida, sin anunciarse otra vez ni cerrar nada a mano.
 
 ### Cancelaciones
 

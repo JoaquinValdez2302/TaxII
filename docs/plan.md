@@ -1,7 +1,8 @@
 # Plan del proyecto TaxII
 
 > Estado: borrador de planificación.
-> Última actualización: 22 de noviembre de 2026.
+> Última actualización: 30 de noviembre de 2026 (revisión de consistencia: se corrigieron
+> referencias a endpoints, tests y documentos que el proyecto nunca produjo con esos nombres).
 > Avance: M1–M7 implementados, con SSE, recuperación por `Last-Event-ID`, variante C de viajes
 > compartidos, tarifas, medios de pago simulados, órdenes de pago, cargos por cancelación,
 > reintegros, historial administrativo y liquidaciones de conductores. ADR 4 (carrera de
@@ -230,8 +231,14 @@ Se usa un identificador por requisito y se mantiene `docs/trazabilidad.md` con e
 
 | Requisito | Operación OpenAPI | Regla / caso de uso | Test | Evidencia |
 |---|---|---|---|---|
-| RF-5.6 | `POST /viajes/{id}/aceptaciones` | `AceptarOferta` | `tests/concurrencia/aceptaciones.test.js` | Reporte de test + log |
-| VC-3 | `POST /viajes/{id}/pasajeros` | `IncorporarPasajero` | `tests/concurrencia/ultimo-lugar.test.js` | Reporte de test |
+| RF-5.6 | `POST /despacho/ofertas/{ofertaId}/respuesta` | `responderOferta` | `tests/concurrencia/asignacion.test.js` (Q-1) | Reporte de test + log |
+| VC-3 | `POST /viajes/{viajeId}/pasajeros` | `incorporarPasajero` | `tests/concurrencia/asignacion.test.js` (Q-4) | Reporte de test |
+
+> Los nombres de esta tabla se corrigieron el 30/11/2026. La aceptación de una oferta nunca se
+> implementó como `POST /viajes/{id}/aceptaciones`: vive en M5, sobre la oferta, porque lo que se
+> acepta es la oferta y no el viaje, que en ese momento todavía no existe. Las dos carreras están
+> en un único archivo de concurrencia y no en uno por escenario. La matriz vigente y completa es
+> `docs/trazabilidad.md`; esta tabla es la del plan original.
 
 Familias de identificadores:
 
@@ -250,10 +257,11 @@ Tareas:
 
 1. Commitear el reemplazo de enunciados y corregir el enlace roto del README.
 2. Crear `docs/adr/` y convertir los ADR 1–3 de PDF a Markdown, conservando contexto, opciones,
-   decisión, consecuencias y criterio de revisión.
+   decisión, consecuencias y criterio de revisión. *(Hecho el 30/11/2026: los tres están en
+   `docs/adr/*.md` y los PDF quedan como copia histórica.)*
 3. Escribir ADR 4 (carrera de asignación), ADR 5 (tarea pesada) y ADR 6 (monolito modular).
-4. Agregar `.gitignore`, `.env.example`, esqueleto de `openapi.yaml`, `docs/trazabilidad.md`,
-   `docs/eventos.md` y `docs/modelo.md`.
+4. Agregar `.gitignore`, `.env.example`, esqueleto de `openapi.yaml`, `docs/trazabilidad.md` y
+   `docs/modelo.md`.
 5. Actualizar `README.md`: alcance unificado, mapeo M1–M9, estado de la variante C, enlaces
    correctos, comandos reales.
 
@@ -400,12 +408,18 @@ test; los tests de concurrencia verifican el dato final, no sólo que no hubo er
 | `docs/modelo.md` | Entidades, invariantes, estados, diagrama | 1 |
 | `openapi.yaml` | Contrato completo | 1 |
 | `docs/api.md` | Endpoints, códigos y errores | 1 |
-| `docs/eventos.md` | Catálogo de eventos | 2 |
-| `docs/integraciones.md` | Dependencias, versiones, contratos | 2 |
 | `docs/trazabilidad.md` | Requisito → operación → regla → test | 1–3 |
 | `docs/mediciones.md` | Hipótesis, entorno, comandos, tablas, conclusión | 2 |
 | `docs/ataque.md` | Bitácora de ataque y respuestas | 3 |
-| `docs/operacion.md` | Composición, datos, recuperación | 3 |
+
+Tres documentos de este plan no se escribieron con el nombre previsto, y su contenido quedó en
+otro lado en lugar de faltar:
+
+| Previsto | Dónde está |
+|---|---|
+| `docs/eventos.md` | El flujo SSE, el `snapshot`, el `Last-Event-ID` y por qué `conductor_posicion` no lleva `id` están en `docs/api.md`; los tipos de transición y el historial de sólo inserción, en `docs/modelo.md`. |
+| `docs/integraciones.md` | Dependencias, versiones y contratos quedaron en `README.md` y en `docs/implementacion-adr-6.md`. |
+| `docs/operacion.md` | Composición y arranque en `README.md` y `src/composicion.js`; el guion de operación y la evidencia en base, en `docs/demostracion.md`. |
 
 ## 11. Riesgos y preguntas abiertas
 

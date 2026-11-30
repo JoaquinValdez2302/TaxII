@@ -123,13 +123,35 @@ con `UBICACION_INGESTA=lotes`. Agrupa posiciones por conductor, persiste el lote
 transacción con upsert multi-fila e historial, y hace flush antes de leer y al cerrar la
 aplicación. La versión ingenua sigue siendo el valor por defecto.
 
-La comparación se ejecutó con 500 choferes y 500 pasajeros, tres repeticiones de 30 segundos por
-escenario, contra PostgreSQL 17 en Docker. Los datos están en `docs/mediciones.md`. La hipótesis
-de reducir al menos 30% el p99 de solicitudes y el lag, y 20% el CPU, **no se cumplió**: el p99
-cambió -0,04%, el lag p99 empeoró 65,6% y el CPU mejoró 0,25%. En los dos escenarios las 500
-solicitudes agotaron la ventana sin asignarse, así que el cuello observado fue el despacho y la
-saturación de conexiones, no los `COMMIT` de M4.
+La comparación se ejecutó con 500 choferes y 500 pasajeros, tres repeticiones de 180 segundos por
+escenario, contra PostgreSQL 17 en Docker. Los datos están en `docs/mediciones.md`, que es la
+fuente de estos números. La hipótesis de reducir al menos 30% el p99 de solicitudes y el lag, y
+20% el CPU, **se refutó en los tres puntos**: el p99 de la solicitud quedó 8,1% **peor**, el lag
+p99 del event loop 89,4% **peor** y el CPU prácticamente igual (+1,1%). La única métrica que
+mejoró fue la memoria residente, por un margen despreciable (-1,9%).
+
+En las dos corridas se formaron las 500 asignaciones, sin ninguna solicitud sin resolver, así que
+lo medido es cuánto tarda el sistema en formar 500 viajes y no cuántos llegó a formar. El cuello
+no está en persistir ubicaciones: durante la ráfaga el proceso espera en lugar de calcular —CPU
+en torno al 109% de un hilo con el lag mediano en 13 ms— y `GET /health`, que no toca la base,
+responde en 16 ms mientras el POST tarda 22 segundos. El tiempo se va en la cadena de idas y
+vueltas secuenciales del despacho contra un pool de 10 conexiones compartido por 500 solicitudes.
+
+La comparación tiene un confundidor declarado: el escenario ingenuo absorbió 20.603 reportes de
+posición por repetición y el de lotes 24.192, un 17% más. La versión ingenua se autolimita, porque
+cada vuelta del bucle del chofer espera al servidor. Leído así, el lote hace lo que se le pidió
+—absorbe un 17% más de ingesta por el mismo CPU— pero eso no era la hipótesis, y la hipótesis no
+se reescribe después de medir.
 
 Se conserva la versión ingenua como configuración por defecto. El modo lotes queda como una
-alternativa instrumentada para nuevas mediciones; no se adopta como optimización hasta que un
-cambio en el despacho permita medir el efecto de la ingesta sin que la ráfaga entera expire.
+alternativa instrumentada para nuevas mediciones; no se adopta como optimización porque ninguna
+medición lo justifica.
+
+> **Nota de versión.** Esta adenda se corrigió el 30 de noviembre de 2026. Antes citaba
+> repeticiones de 30 segundos, un p99 de -0,04%, un lag de +65,6% y la afirmación de que «las 500
+> solicitudes agotaron la ventana sin asignarse». Esos valores venían de corridas invalidadas por
+> dos defectos del instrumento: el tiempo de espera por petición era igual a la ventana, de modo
+> que los abortos entraban en los percentiles como latencia, y todos los actores se generaban
+> dentro de un disco de 1 km, con lo que las 500 solicitudes competían por los mismos conductores
+> y sólo se formaba la mitad de los viajes. La conclusión —que el cuello es el despacho y no los
+> `COMMIT` de M4— no cambió; la evidencia sí.

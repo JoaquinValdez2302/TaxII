@@ -217,6 +217,64 @@ test('cercanos devuelve conductores por radio y tipo, sin exponer coordenadas', 
   assert.equal(tipoIncompatible.cuerpo.candidatos.length, 0);
 });
 
+test('el conteo de cercanos lo ve el pasajero y no expone ningún conductor', async (t) => {
+  const app = await crearAppDePrueba();
+  t.after(() => app.cerrar());
+  const admin = await crearUsuarioDirecto(app.repositorios, app.hasher, {
+    email: `admin-${randomUUID()}@test.local`, rol: 'administrador',
+  });
+  const loginAdmin = await peticion(app.baseUrl, '/auth/login', {
+    method: 'POST', body: { email: admin.email, contrasena: 'Password123!' },
+  });
+  const sesionAdmin = { token: loginAdmin.cuerpo.tokens.acceso };
+  const pasajero = await registrarYEntrar(app, {
+    email: `pasajero-${randomUUID()}@test.local`, rol: 'pasajero',
+  });
+
+  const ruta = `/ubicaciones/cercanos/conteo?latitud=${BASE.latitud}&longitud=${BASE.longitud}`;
+
+  // Sin nadie conectado el pasajero ve cero, que es justamente el caso en que conviene
+  // decírselo antes de que pida el viaje y espere.
+  const vacio = await peticion(app.baseUrl, ruta, { token: pasajero.token });
+  assert.equal(vacio.estado, 200);
+  assert.equal(vacio.cuerpo.cantidad, 0);
+  assert.equal(vacio.cuerpo.topeAlcanzado, false);
+
+  const chofer = await registrarYEntrar(app, {
+    email: `chofer-${randomUUID()}@test.local`, rol: 'chofer',
+  });
+  const vehiculoId = await crearBase(app, chofer);
+  await conectar(app, chofer, vehiculoId, sesionAdmin.token);
+  await peticion(app.baseUrl, '/ubicaciones/conductores/me', {
+    method: 'PUT', token: chofer.token, body: cuerpoPosicion(),
+  });
+
+  const conUno = await peticion(app.baseUrl, ruta, { token: pasajero.token });
+  assert.equal(conUno.estado, 200);
+  assert.equal(conUno.cuerpo.cantidad, 1);
+
+  // Lo que el pasajero no obtiene es ningún dato del conductor: ni la lista, ni una posición,
+  // ni un identificador. El conteo es el único tramo de la búsqueda que no exige ser personal.
+  assert.deepEqual(
+    Object.keys(conUno.cuerpo).sort(),
+    ['cantidad', 'origen', 'radio', 'topeAlcanzado'],
+  );
+
+  // El filtro de tipo sigue valiendo: el auto del chofer no cuenta para quien pide una moto.
+  const comoMoto = await peticion(app.baseUrl, `${ruta}&tipoVehiculo=moto`, {
+    token: pasajero.token,
+  });
+  assert.equal(comoMoto.cuerpo.cantidad, 0);
+
+  // El radio no se puede pasar por la consulta: lo decide la configuración del sistema.
+  const conRadio = await peticion(app.baseUrl, `${ruta}&radio=50000`, { token: pasajero.token });
+  assert.equal(conRadio.estado, 400);
+
+  // Un chofer no tiene por qué saber cuántos competidores tiene cerca.
+  const comoChofer = await peticion(app.baseUrl, ruta, { token: chofer.token });
+  assert.equal(comoChofer.estado, 403);
+});
+
 test('ETA y geocodificación responden de forma determinista', async (t) => {
   const app = await crearAppDePrueba();
   t.after(() => app.cerrar());

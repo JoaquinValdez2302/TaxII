@@ -1150,6 +1150,28 @@ components:
         candidatos:
           type: array
           items: {$ref: '#/components/schemas/ConductorCercano'}
+    RespuestaConteoCercanos:
+      type: object
+      required: [origen, radio, cantidad, topeAlcanzado]
+      description: >-
+        Cuántos conductores elegibles hay cerca del origen. No incluye ningún dato por
+        conductor: es lo único de la búsqueda que puede consultar un pasajero.
+      properties:
+        origen:
+          type: object
+          required: [latitud, longitud]
+          properties:
+            latitud: {type: number}
+            longitud: {type: number}
+        radio: {type: integer}
+        cantidad:
+          type: integer
+          description: Conductores contados, hasta el tope del sistema.
+        topeAlcanzado:
+          type: boolean
+          description: >-
+            Verdadero cuando se llegó al tope de conteo y puede haber más: el conteo se corta
+            a propósito porque evaluar cada candidato cuesta varias consultas.
     RespuestaEta:
       type: object
       required: [origen, destino, distanciaMetros, duracionSegundos]
@@ -2259,6 +2281,11 @@ components:
     Cercanos200:
       description: Conductores cercanos al origen, sin coordenadas
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaCercanos'}}}
+    ConteoCercanos200:
+      description: Cantidad de conductores cercanos, sin ningún dato por conductor
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RespuestaConteoCercanos'}
     Eta200:
       description: Distancia y duración estimada de la ruta
       content: {application/json: {schema: {$ref: '#/components/schemas/RespuestaEta'}}}
@@ -3781,6 +3808,47 @@ paths:
           $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
+  /ubicaciones/cercanos/conteo:
+    get:
+      operationId: contarConductoresCercanos
+      tags: [Ubicación]
+      summary: >-
+        Cuántos conductores hay cerca de un punto. La consulta el pasajero mientras elige el
+        origen, antes de pedir el viaje; devuelve un número y ningún dato por conductor. El
+        radio lo decide la configuración del sistema y no se puede pasar por la consulta.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: latitud
+          in: query
+          required: true
+          schema: {type: number, minimum: -90, maximum: 90, example: -34.6037}
+        - name: longitud
+          in: query
+          required: true
+          schema: {type: number, minimum: -180, maximum: 180, example: -58.3816}
+        - name: tipoVehiculo
+          in: query
+          required: false
+          schema: {type: string, enum: [auto, moto]}
+        - name: plazas
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 6, default: 1}
+        - name: accesible
+          in: query
+          required: false
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          $ref: '#/components/responses/ConteoCercanos200'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+
   /ubicaciones/eta:
     get:
       operationId: estimarEta

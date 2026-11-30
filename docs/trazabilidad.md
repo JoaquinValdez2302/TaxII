@@ -1,7 +1,14 @@
 # Matriz de trazabilidad — Incrementos M3, M4, M5, M6 y M7
 
-M1/M2 ya contaban con casos de uso y pruebas. La matriz se extiende en cada incremento;
-los demás módulos se incorporarán durante las siguientes fases.
+M1 y M2 quedaron fuera de esta matriz: ya contaban con casos de uso y pruebas cuando se empezó a
+llevarla, y nunca se incorporaron. Sus requisitos se rastrean por `docs/api.md` (identidad y
+clientes) y por `tests/integracion/identidad.test.js` y `tests/integracion/clientes.test.js`.
+M8 y M9 están fuera del alcance del trabajo.
+
+Lo que esta matriz cubre es el backend: requisito, operación de la API, regla de dominio y prueba.
+Que un requisito esté cumplido acá no implica que tenga pantalla en el cliente web; la cobertura
+del frontend se lista en `web/README.md`. Hay al menos un caso donde difieren, anotado en
+RF-3.7.
 
 ## M3 — Conductores y vehículos
 
@@ -13,7 +20,7 @@ los demás módulos se incorporarán durante las siguientes fases.
 | RF-3.4 | `PATCH /conductores/{usuarioId}/habilitacion`, `PATCH /conductores/vehiculos/{vehiculoId}/habilitacion` | Sólo administrador, motivo y auditoría | Integración M3 (aprobación anticipada, roles, revisiones) |
 | RF-3.5 | `PUT /conductores/me/disponibilidad`; puertos `evaluarCandidato`, `reservar`, `ocupar` | No participar sin identidad, vehículo y documentos aprobados/vigentes | Integración M3 (flujo y suspensión) |
 | RF-3.6 | `PUT /conductores/me/disponibilidad` | Estados operativos, exclusión de reservado/ocupado, liberación segura | Integración M3 (50 reservas, ocupado, liberación) |
-| RF-3.7 | `POST/GET /conductores/me/calificaciones` | M6 confirma viaje finalizado y participantes; unicidad por pasajero | Integración M3 (viaje compartido, duplicados, 503) |
+| RF-3.7 | `POST/GET /conductores/me/calificaciones` | M6 confirma viaje finalizado y participantes; unicidad por pasajero | Integración M3 (viaje compartido, duplicados, 503) · **sin pantalla en el cliente web: el `POST` sólo se puede ejercer por API o por el cliente de consola** |
 
 ## M4 — Ubicación y disponibilidad
 

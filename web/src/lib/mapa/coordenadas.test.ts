@@ -6,7 +6,6 @@ import {
   puntoDesdeCoordenadas,
   textoCoordenadas
 } from './coordenadas.js';
-import { esquemaRecorrido } from './esquemas.js';
 
 describe('coordenadas del mapa', () => {
   it('normaliza números y textos, y descarta valores inválidos', () => {
@@ -54,15 +53,5 @@ describe('coordenadas del mapa', () => {
     expect(textoCoordenadas('-34.6037', '-58.3816')).toBe('-34.60370, -58.38160');
     expect(textoCoordenadas('', '-58.3816')).toBe('Sin definir');
     expect(textoCoordenadas('999', '-58.3816')).toBe('Sin definir');
-  });
-
-  it('el esquema rechaza origen y destino en el mismo punto', () => {
-    const punto = { latitud: '-34.6037', longitud: '-58.3816', direccion: '' };
-    const resultado = esquemaRecorrido.safeParse({ origen: punto, destino: punto });
-
-    expect(resultado.success).toBe(false);
-    if (!resultado.success) {
-      expect(resultado.error.issues[0]?.message).toBe('El destino debe ser distinto del origen.');
-    }
   });
 });

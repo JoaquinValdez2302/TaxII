@@ -55,6 +55,7 @@ import { crearTokenizadorSimulado } from './infra/tarifas/tokenizadorSimulado.js
 import { crearPasarelaPagosSimulada } from './infra/tarifas/pasarelaPagosSimulada.js';
 import { relojSistema } from './infra/relojSistema.js';
 import { sembrarUsuariosEnRepositorio } from './infra/semilla/usuariosDePrueba.js';
+import { sembrarDatosDePrueba } from './infra/semilla/datosDePrueba.js';
 import { crearHasherBcrypt } from './infra/seguridad/hasherBcrypt.js';
 import { crearServicioTokens } from './infra/seguridad/tokensJose.js';
 import { crearServicioIdempotencia } from './dominio/idempotencia/servicio.js';
@@ -522,6 +523,24 @@ export async function crearAplicacion({
     ejecutarIdempotente,
     verificarListo,
   });
+
+  /**
+   * Segunda etapa de la siembra, la que necesita los casos de uso ya construidos: perfiles,
+   * vehículo, documentación, habilitación, disponibilidad y método de pago. Va acá y no junto
+   * a la siembra de cuentas porque arriba todavía no existe ningún caso de uso.
+   */
+  if (entorno.SEMILLA_AL_ARRANCAR) {
+    const datos = await sembrarDatosDePrueba({
+      casosConductores,
+      casosClientes,
+      casosTarifas,
+      casosUbicacion,
+      repositorioUsuarios: repositorios.usuarios,
+      reloj: relojSistema,
+      registrar: (mensaje) => logger.warn(mensaje),
+    });
+    logger.info('datos de prueba sembrados al arrancar', datos);
+  }
 
   return {
     app,

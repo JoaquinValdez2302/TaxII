@@ -225,7 +225,7 @@ export function crearRepositorioConductoresMemoria() {
       const perfil = perfiles.get(usuarioId);
       if (!perfil || !['reservado', 'ocupado'].includes(perfil.estadoOperativo)) return false;
       perfiles.set(usuarioId, new Conductor({
-        ...perfil, estadoOperativo: 'no_disponible', actualizadoEn: ahora,
+        ...perfil, estadoOperativo: 'disponible', actualizadoEn: ahora,
       }));
       return true;
     },

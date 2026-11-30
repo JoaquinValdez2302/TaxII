@@ -69,13 +69,21 @@ describe('ubicación del chofer', () => {
     await vi.advanceTimersByTimeAsync(50);
 
     expect(screen.getByText(/No estás conectado/)).toBeInTheDocument();
-    expect(screen.queryByLabelText('Latitud')).not.toBeInTheDocument();
+    // Desconectado no hay formulario de reporte: ni mapa ni botón de envío.
+    expect(screen.queryByRole('button', { name: 'Enviar ubicación' })).not.toBeInTheDocument();
 
     await vi.advanceTimersByTimeAsync(20_000);
     expect(puts).toBe(0);
   });
 
-  it('envía la posición manual, repite cada 5 s y limpia el intervalo al desmontar', async () => {
+  /**
+   * El punto se elige en el mapa. Este suite no mockea Leaflet, así que el mapa se monta de
+   * verdad —funciona en jsdom— y no hay campos de coordenadas que completar. Para fijar la
+   * posición se usa el botón de ubicación simulada, que es un camino de usuario real y pasa por
+   * el mismo envío. Lo que este test cuida no es cómo se eligió el punto, sino que el reporte se
+   * repita y se detenga al salir.
+   */
+  it('repite el reporte cada 5 s y limpia el intervalo al desmontar', async () => {
     vi.useFakeTimers();
     const cuerpos: unknown[] = [];
     servidor.use(
@@ -92,17 +100,17 @@ describe('ubicación del chofer', () => {
     });
     await vi.advanceTimersByTimeAsync(50);
 
-    await fireEvent.input(screen.getByLabelText('Latitud'), {
-      target: { value: '-34.6037' }
-    });
-    await fireEvent.input(screen.getByLabelText('Longitud'), {
-      target: { value: '-58.3816' }
-    });
-    await fireEvent.click(screen.getByRole('button', { name: 'Enviar ubicación' }));
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Usar ubicación simulada (CABA)' })
+    );
 
     await vi.advanceTimersByTimeAsync(50);
     expect(cuerpos).toHaveLength(1);
-    expect(cuerpos[0]).toEqual({ latitud: -34.6037, longitud: -58.3816 });
+    expect(cuerpos[0]).toEqual({
+      latitud: -34.6037,
+      longitud: -58.3816,
+      exactitudMetros: 25
+    });
 
     await vi.advanceTimersByTimeAsync(5000);
     expect(cuerpos).toHaveLength(2);

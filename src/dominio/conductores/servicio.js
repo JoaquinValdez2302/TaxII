@@ -431,6 +431,22 @@ export function crearCasosConductores({ repositorio, servicioIdentidad, servicio
       return vehiculo.capacidadPasajeros;
     },
 
+    /**
+     * Cierra el ciclo de un viaje —finalizado o cancelado— y devuelve al conductor a
+     * `disponible`.
+     *
+     * Antes lo dejaba en `no_disponible`, con el argumento de que anunciarse es una decisión
+     * del chofer. En la práctica el chofer no había decidido nada: terminaba un viaje y el
+     * sistema lo sacaba de servicio, de modo que para tomar el siguiente tenía que volver a
+     * la pantalla de disponibilidad y anunciarse otra vez. Salir de servicio sigue siendo una
+     * decisión suya, y para eso está `PUT /conductores/me/disponibilidad`.
+     *
+     * El costo es que un chofer que cierra la aplicación justo al terminar queda `disponible`
+     * y puede recibir una oferta que nadie va a contestar. Eso ya está acotado por dos
+     * caminos que no dependen de él: la oferta vence por `DESPACHO_OFERTA_TTL_MS` y pasa al
+     * siguiente candidato, y su posición caduca por el TTL de ubicación, con lo que deja de
+     * aparecer entre los cercanos.
+     */
     async liberar({ usuarioId }) {
       return repositorio.liberar({ usuarioId, ahora: ahora() });
     },
@@ -438,8 +454,8 @@ export function crearCasosConductores({ repositorio, servicioIdentidad, servicio
     /**
      * Deshace una reserva que no llegó a convertirse en viaje y devuelve al conductor a
      * `disponible`. Es la compensación del paso 1 del ADR 4: perder una carrera de
-     * asignación no debe sacar de servicio al conductor, a diferencia de `liberar`, que
-     * cierra un viaje y lo deja `no_disponible` hasta que vuelva a anunciarse.
+     * asignación no debe sacar de servicio al conductor. Hace lo mismo que `liberar`, pero
+     * sólo desde `reservado`, para no tocar a un conductor que ya está en viaje.
      */
     async liberarReserva({ usuarioId }) {
       return repositorio.liberarReserva({ usuarioId, ahora: ahora() });

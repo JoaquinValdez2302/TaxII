@@ -20,6 +20,22 @@ export const esquemaCercanos = z.strictObject({
     .transform((valor) => valor === 'true'),
 });
 
+/**
+ * Mismos filtros que `esquemaCercanos` menos `radio`: el conteo que ve el pasajero usa el
+ * radio configurado del sistema y no uno que venga en la consulta, para que no se pueda
+ * barrer la ciudad entera con un parámetro.
+ */
+export const esquemaConteoCercanos = z.strictObject({
+  latitud: z.coerce.number().min(-90).max(90),
+  longitud: z.coerce.number().min(-180).max(180),
+  tipoVehiculo: z.enum(['auto', 'moto']).optional(),
+  plazas: z.coerce.number().int().min(1).max(6).default(1),
+  accesible: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((valor) => valor === 'true'),
+});
+
 export const esquemaEta = z.strictObject({
   origenLatitud: z.coerce.number().min(-90).max(90),
   origenLongitud: z.coerce.number().min(-180).max(180),

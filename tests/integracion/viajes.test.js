@@ -50,9 +50,9 @@ test('flujo M6 completo: apertura, arribo, inicio verificado y finalización', a
   assert.equal(fin.cuerpo.viaje.estado, 'finalizado');
   assert.equal(fin.cuerpo.viaje.recorrido.distanciaMetros, 2_450);
 
-  // Al finalizar, el conductor queda fuera de servicio hasta volver a anunciarse.
+  // Al finalizar, el conductor vuelve a estar disponible para la siguiente oferta.
   const perfil = await peticion(app.baseUrl, '/conductores/me', { token: conductor.token });
-  assert.equal(perfil.cuerpo.perfil.estadoOperativo, 'no_disponible');
+  assert.equal(perfil.cuerpo.perfil.estadoOperativo, 'disponible');
 
   // M6 cierra la solicitud de M5 como completada, fuera del índice de solicitudes activas.
   const solicitud = await peticion(app.baseUrl, `/despacho/solicitudes/${solicitudId}`, {
@@ -243,16 +243,11 @@ test('M5/M6: tras finalizar, el mismo conductor toma otro viaje sin cerrar la so
     });
     assert.equal(fin.estado, 200, JSON.stringify(fin.cuerpo));
 
-    // Vuelve a anunciarse: finalizar lo deja `no_disponible`, igual que en la operación real.
-    const disponibilidad = await peticion(app.baseUrl, '/conductores/me/disponibilidad', {
-      method: 'PUT', token: primero.conductor.token,
-      body: {
-        conectado: true,
-        disponible: true,
-        vehiculoId: primero.conductor.vehiculoId,
-      },
-    });
-    assert.equal(disponibilidad.estado, 200, JSON.stringify(disponibilidad.cuerpo));
+    // Finalizar devuelve al conductor a `disponible` sin que tenga que anunciarse de nuevo,
+    // así que toma el siguiente viaje sin pasar por la pantalla de disponibilidad.
+    assert.equal((await peticion(app.baseUrl, '/conductores/me', {
+      token: primero.conductor.token,
+    })).cuerpo.perfil.estadoOperativo, 'disponible');
 
     const segundoPasajero = await sesionPasajero(app);
     const segundo = await viajeAsignado(app, {

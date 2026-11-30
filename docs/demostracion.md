@@ -211,7 +211,10 @@ Se demuestra:
 npm test
 ```
 
-Esperado en el corte actual: **236 pruebas aprobadas, 0 fallidas**.
+Esperado: **0 fallidas y 0 omitidas**. El número total crece en cada incremento, así que no se
+escribe acá: lo que se muestra es la última línea del resumen, `# fail 0`. Las pruebas contra
+PostgreSQL se saltean solas si la base no está levantada, y una siembra de omitidas en esa
+corrida significa que falta `docker compose up -d`, no que falte código.
 
 ## 3. Evidencia en la base de datos
 

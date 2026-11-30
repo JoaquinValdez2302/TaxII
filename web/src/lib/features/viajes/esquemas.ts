@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { mismoPunto } from '$lib/features/despacho/coordenadas.js';
+import { mismoPunto } from '$lib/mapa/coordenadas.js';
 import { esquemaPunto } from '$lib/features/despacho/esquemas.js';
 import type { CotizacionIncorporacion } from './tipos.js';
 

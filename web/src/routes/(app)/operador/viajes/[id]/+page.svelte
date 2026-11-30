@@ -43,7 +43,11 @@
     type EntradaTimelineViaje
   } from '$lib/features/viajes/eventos.js';
   import { usarMutacionCancelarViajeOperador } from '$lib/features/viajes/mutaciones.js';
-  import { CLAVE_VIAJE, opcionesViaje } from '$lib/features/viajes/queries.js';
+  import {
+    CLAVE_PASAJEROS_VIAJE,
+    CLAVE_VIAJE,
+    opcionesViaje
+  } from '$lib/features/viajes/queries.js';
   import type { Posicion } from '$lib/features/ubicacion/tipos.js';
   import type { Viaje } from '$lib/features/viajes/tipos.js';
 
@@ -191,6 +195,13 @@
 
     if (!timeline.some((item) => item.secuencia === entrada.secuencia)) {
       timeline = [...timeline, entrada];
+    }
+
+    // Un acompañante que se suma cambia el reparto del precio y la lista de participantes,
+    // que son dos consultas distintas de la del viaje. Sin esto, la pantalla seguía mostrando
+    // al viaje con un solo pasajero hasta que alguien recargaba.
+    if (entrada.tipo === 'pasajero_incorporado') {
+      void consultas.invalidateQueries({ queryKey: CLAVE_PASAJEROS_VIAJE(viajeId) });
     }
 
     if (esEstadoTerminal(actualizado.estado)) {

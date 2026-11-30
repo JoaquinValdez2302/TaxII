@@ -15,11 +15,19 @@ function reintentarSoloRed(intentos: number, error: unknown): boolean {
   return intentos < 1;
 }
 
+/**
+ * Viaje activo del usuario. Se refresca cada cinco segundos mientras la pantalla está
+ * visible: es la consulta que decide si hay viaje en curso, y lo que la cambia pasa del otro
+ * lado del mostrador —el chofer acepta, el operador cancela—, así que esperar a que el
+ * usuario recargue era la diferencia entre una pantalla viva y una foto.
+ */
 export function opcionesViajeActivo() {
   return queryOptions({
     queryKey: CLAVE_VIAJE_ACTIVO,
     queryFn: obtenerViajeActivo,
     staleTime: 0,
+    refetchInterval: 5000,
+    refetchIntervalInBackground: false,
     retry: reintentarSoloRed
   });
 }

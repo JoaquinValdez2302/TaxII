@@ -37,7 +37,7 @@ El repositorio se construye por incrementos. Estado actual:
 | M4 — Ubicación y disponibilidad | **Implementado** | Ingesta de posiciones (geohash + TTL), conductores cercanos como puerto interno de M5, ETA y geocodificación simulada, privacidad de coordenadas y retención del historial. Decisión en el ADR 5. |
 | M5 — Solicitud y despacho | **Implementado** | Estimación, solicitud inmediata y desde reserva, candidatos, ofertas con vencimiento, asignación única, cancelación, cierre por falta de conductores y bitácora. Estrategia de la carrera en el ADR 4. |
 | M6 — Viajes y ciclo de vida | **Implementado, con variante C** | Máquina de estados, arribo, inicio verificado por código de un solo uso, finalización, tres cancelaciones con política de cargo, historial no destructivo y eventos en tiempo real por SSE. Incluye acompañantes, capacidad congelada, compatibilidad de ruta, cotización y reparto calculados por M7. Implementa el puerto `ServicioViajes`, con lo que M2 y M3 dejan de responder `503`. Decisiones en los ADR 8 y 9. |
-| M7 — Tarifas y pagos | **Implementado por completo (cortes 1a–5b)** | Parámetros versionados en PostgreSQL y memoria, cotizaciones con vencimiento expuestas por HTTP (`POST`/`GET /tarifas/cotizaciones`), administración de parámetros (`GET`/`PUT /admin/tarifas/parametros` con `Idempotency-Key`), tarifa final con reparto exacto en centavos y reemplazo de cancelación/estimación compartida que consume M6. Medios de pago **simulados** por pasajero (`GET`/`POST /tarifas/me/metodos-pago`, `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}`), sin exponer token, PAN ni CVV. **Órdenes de cobro con autorización y captura simuladas**: una orden por pagador al finalizar el viaje, consulta de la tarifa y del detalle (`GET /tarifas/viajes/{viajeId}`, `GET /tarifas/ordenes/{ordenId}`), historial del pasajero (`GET /tarifas/me/pagos`) y pago o reintento (`POST /tarifas/me/ordenes/{ordenId}/pago` con `Idempotency-Key`). Cargo de cancelación como orden `cancelacion` sin conductor, **reintegros totales o parciales** (`POST /admin/tarifas/ordenes/{ordenId}/reintegros`) e **historial financiero administrativo** (`GET /admin/tarifas/ordenes`). El corte 5b completa **RF-7.8 con liquidaciones al conductor**: alta (`POST /admin/tarifas/liquidaciones`, `201` al crear y `200` si la clave de negocio ya existía, con `Idempotency-Key`), historial administrativo (`GET /admin/tarifas/liquidaciones`), consulta del conductor (`GET /tarifas/me/liquidaciones`, `GET /tarifas/liquidaciones/{liquidacionId}`) y pago **simulado** (`POST /admin/tarifas/liquidaciones/{liquidacionId}/pago`, referencia `sim-liq-<id>`, con `Idempotency-Key`). El cobro, el reintegro y el pago de liquidaciones son simulados: no hay pasarela real, red ni transferencia. Decisiones en el ADR 11. |
+| M7 — Tarifas y pagos | **Implementado por completo (cortes 1a–5b)** | Parámetros versionados en PostgreSQL y memoria, cotizaciones con vencimiento expuestas por HTTP (`POST /tarifas/cotizaciones`, `GET /tarifas/cotizaciones/{cotizacionId}`), administración de parámetros (`GET`/`PUT /admin/tarifas/parametros` con `Idempotency-Key`), tarifa final con reparto exacto en centavos y reemplazo de cancelación/estimación compartida que consume M6. Medios de pago **simulados** por pasajero (`GET`/`POST /tarifas/me/metodos-pago`, `PATCH`/`DELETE /tarifas/me/metodos-pago/{metodoId}`), sin exponer token, PAN ni CVV. **Órdenes de cobro con autorización y captura simuladas**: una orden por pagador al finalizar el viaje, consulta de la tarifa y del detalle (`GET /tarifas/viajes/{viajeId}`, `GET /tarifas/ordenes/{ordenId}`), historial del pasajero (`GET /tarifas/me/pagos`) y pago o reintento (`POST /tarifas/me/ordenes/{ordenId}/pago` con `Idempotency-Key`). Cargo de cancelación como orden `cancelacion` sin conductor, **reintegros totales o parciales** (`POST /admin/tarifas/ordenes/{ordenId}/reintegros`) e **historial financiero administrativo** (`GET /admin/tarifas/ordenes`). El corte 5b completa **RF-7.8 con liquidaciones al conductor**: alta (`POST /admin/tarifas/liquidaciones`, `201` al crear y `200` si la clave de negocio ya existía, con `Idempotency-Key`), historial administrativo (`GET /admin/tarifas/liquidaciones`), consulta del conductor (`GET /tarifas/me/liquidaciones`, `GET /tarifas/liquidaciones/{liquidacionId}`) y pago **simulado** (`POST /admin/tarifas/liquidaciones/{liquidacionId}/pago`, referencia `sim-liq-<id>`, con `Idempotency-Key`). El cobro, el reintegro y el pago de liquidaciones son simulados: no hay pasarela real, red ni transferencia. Decisiones en el ADR 11. |
 | M8 — Notificaciones y soporte | Fuera de alcance | — |
 | M9 — Reservas | Fuera de alcance | — |
 
@@ -239,8 +239,11 @@ Limitaciones conocidas:
 | `npm run dev` | Arranca el servidor en desarrollo. |
 | `npm run dev:memoria` | Arranca en memoria: sin Docker, sin PostgreSQL y sin `.env`. |
 | `npm run start` | Arranca el servidor para ejecución normal/producción. |
-| `npm run setup` | Crea el esquema y carga los datos de prueba. |
-| `npm run seed` | Recarga los datos de prueba sin reinstalar dependencias. |
+| `npm run setup` | Crea el esquema y carga los datos de prueba: las seis cuentas, los dos choferes habilitados con auto de 5 plazas y documentación vigente, y los dos pasajeros con método de pago. Quedan listos para operar sin pasar por ningún formulario de alta. |
+| `npm run seed` | Recarga las cuentas de prueba sin reinstalar dependencias. |
+| `npm run migrate` | Aplica las migraciones pendientes, sin sembrar nada. |
+| `npm run cli` | Cliente de consola: 76 comandos que cubren todo lo que hace el frontend, sin navegador. Para pasarle banderas hay que invocarlo como `node scripts/taxii.mjs`: en PowerShell, `npm run cli -- --bandera` pierde los argumentos. |
+| `npm run informe` | Regenera las tablas de `docs/mediciones.md` desde los JSON crudos de las corridas. |
 | `npm run crear-usuario` | Crea una cuenta con cualquier rol desde la terminal. Resuelve el arranque en frío. |
 | `npm run demo` | Recorre el flujo completo contra un servidor en ejecución y narra cada paso. |
 | `npm run carga` | Mide latencias p50/p95/p99 con 500 choferes reportando posición. |
@@ -476,7 +479,7 @@ office, y alcanza bastante más que ver viajes:
 |---|---|
 | `GET /operador/viajes` | Panel de viajes, con filtros por estado, chofer y cliente. |
 | `GET /operador/solicitudes` | Panel de solicitudes en despacho. |
-| `GET /ubicacion/conductores/:usuarioId`, `GET /ubicacion/cercanos` | Dónde está cualquier chofer. |
+| `GET /ubicaciones/conductores/:usuarioId`, `GET /ubicaciones/cercanos` | Dónde está cualquier chofer. |
 | `GET /conductores/:usuarioId` y sus vehículos, documentos y revisiones | Legajo del chofer. |
 | `GET /clientes/:usuarioId`, `GET /clientes/:usuarioId/estado-cuenta` | Ficha del pasajero. |
 | `GET /despacho/clientes/:usuarioId/solicitudes` | Historial de pedidos de un cliente. |
@@ -642,9 +645,9 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 
 ### Decisiones existentes
 
-- [ADR 1 — Adopción de ESM](<docs/adr/ADR 1_ Adopción de ECMAScript Modules (ESM) como sistema de módulos.pdf>).
-- [ADR 2 — PostgreSQL y SQL directo](<docs/adr/ADR 2_ Estrategia de persistencia y acceso a datos con SQL puro sobre PostgreSQL.pdf>).
-- [ADR 3 — JWT y autorización por recurso](<docs/adr/ADR 3_ Estrategia de autenticación con JWT y verificación de autorización por recurso.pdf>).
+- [ADR 1 — Adopción de ESM](<docs/adr/ADR 1_ Adopción de ECMAScript Modules (ESM) como sistema de módulos.md>).
+- [ADR 2 — PostgreSQL y SQL directo](<docs/adr/ADR 2_ Estrategia de persistencia y acceso a datos con SQL puro sobre PostgreSQL.md>).
+- [ADR 3 — JWT y autorización por recurso](<docs/adr/ADR 3_ Estrategia de autenticación con JWT y verificación de autorización por recurso.md>).
 - [ADR 4 — Resolución de la carrera de asignación](<docs/adr/ADR 4_ Resolución de la carrera de asignación.md>).
 - [ADR 5 — Búsqueda geográfica, retención y tarea pesada](<docs/adr/ADR 5_ Búsqueda geográfica, retención y tarea pesada.md>).
 - [ADR 6 — Arquitectura distribuida y operación](<docs/adr/ADR 6_ Arquitectura distribuida del sistema.md>).
@@ -652,6 +655,7 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 - [ADR 8 — Ciclo de vida del viaje y verificación de inicio](<docs/adr/ADR 8_ Ciclo de vida del viaje y verificación de inicio.md>).
 - [ADR 9 — Viajes compartidos](<docs/adr/ADR 9_ Viajes compartidos, capacidad y reparto.md>).
 - [ADR 10 — Observabilidad con OpenTelemetry y Grafana Cloud](<docs/adr/ADR 10_ Observabilidad con OpenTelemetry y Grafana Cloud.md>).
+- [ADR 11 — Tarifas, cobros y liquidaciones](<docs/adr/ADR 11_ Tarifas, cobros y liquidaciones.md>).
 - [Implementación y evidencia del ADR 6](docs/implementacion-adr-6.md) — qué decisiones están implementadas, cuáles son objetivo de TP2/TP3 y qué brechas quedan.
 - [`docs/adr/`](docs/adr/) — índice y estado de los ADR.
 
@@ -662,10 +666,11 @@ La estructura esperada separa `src/dominio`, `src/infra/http`, `src/infra/db`,
 - [`docs/trazabilidad.md`](docs/trazabilidad.md) — requisito → operación → regla → prueba.
 - [`docs/adr/`](docs/adr/) — índice de decisiones, con alternativas descartadas.
 - [`docs/mediciones.md`](docs/mediciones.md) — informe de medición de la carrera y la tarea pesada.
-- [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado y respuestas a hallazgos.
+- [`docs/ataque.md`](docs/ataque.md) — bitácora de ataque cruzado: sin registros, la fase no se realizó.
 - [`docs/modelo.md`](docs/modelo.md) — entidades, invariantes, estados y diagrama del dominio.
 - [`docs/demostracion.md`](docs/demostracion.md) — guion de demostración, pruebas y evidencia.
 - [`docs/observabilidad.md`](docs/observabilidad.md) — activación, Grafana Cloud, dashboards, troubleshooting y rollback.
+- [`docs/guia-operacion.md`](docs/guia-operacion.md) — diagnóstico por síntoma, verificaciones rápidas y checklist de demostración y defensa.
 
 ### Planificación y enunciados
 

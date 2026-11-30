@@ -2,14 +2,15 @@ import { Router } from 'express';
 import { autorizar } from '../middlewares/autorizar.js';
 import { validar } from '../middlewares/validar.js';
 import {
-  esquemaCercanos, esquemaEta, esquemaGeocodificacion, esquemaRegistroPosicion,
-  parametroConductor,
+  esquemaCercanos, esquemaConteoCercanos, esquemaEta, esquemaGeocodificacion,
+  esquemaRegistroPosicion, parametroConductor,
 } from './esquemasUbicacion.js';
 
 export function crearRutasUbicacion({ casos, autenticar }) {
   const router = Router();
   const chofer = [autenticar, autorizar('chofer')];
   const personal = [autenticar, autorizar('operador', 'administrador')];
+  const pasajeroOPersonal = [autenticar, autorizar('pasajero', 'operador', 'administrador')];
 
   router.put('/conductores/me', ...chofer, validar({ body: esquemaRegistroPosicion }),
     async (req, res) => {
@@ -39,6 +40,23 @@ export function crearRutasUbicacion({ casos, autenticar }) {
       res.json(await casos.buscarCercanos({
         origen: { latitud: req.validado.query.latitud, longitud: req.validado.query.longitud },
         radio: req.validado.query.radio,
+        tipoVehiculo: req.validado.query.tipoVehiculo,
+        plazas: req.validado.query.plazas,
+        accesible: req.validado.query.accesible,
+      }));
+    });
+
+  /**
+   * Cuántos conductores hay cerca de un punto, para mostrárselo al pasajero mientras elige el
+   * origen. Es la única parte de la búsqueda que no exige ser personal, y por eso devuelve un
+   * número y nada más: `/cercanos` sigue siendo de operación porque expone una fila por
+   * conductor, y `/conductores/{usuarioId}` sigue siendo de operación porque expone una
+   * posición concreta.
+   */
+  router.get('/cercanos/conteo', ...pasajeroOPersonal, validar({ query: esquemaConteoCercanos }),
+    async (req, res) => {
+      res.json(await casos.contarCercanos({
+        origen: { latitud: req.validado.query.latitud, longitud: req.validado.query.longitud },
         tipoVehiculo: req.validado.query.tipoVehiculo,
         plazas: req.validado.query.plazas,
         accesible: req.validado.query.accesible,

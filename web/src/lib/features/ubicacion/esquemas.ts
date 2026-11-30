@@ -4,7 +4,7 @@ function coordenada(minimo: number, maximo: number, etiqueta: string) {
   return z
     .string()
     .trim()
-    .min(1, `Ingresá la ${etiqueta}.`)
+    .min(1, 'Marcá el punto en el mapa.')
     .refine((valor) => {
       const numero = Number(valor.replace(',', '.'));
       return Number.isFinite(numero) && numero >= minimo && numero <= maximo;
@@ -12,7 +12,7 @@ function coordenada(minimo: number, maximo: number, etiqueta: string) {
     .transform((valor) => Number(valor.replace(',', '.')));
 }
 
-export const esquemaCoordenadasManuales = z.object({
+export const esquemaPuntoElegido = z.object({
   latitud: coordenada(-90, 90, 'latitud'),
   longitud: coordenada(-180, 180, 'longitud')
 });

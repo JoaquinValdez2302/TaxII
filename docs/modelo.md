@@ -249,7 +249,8 @@ documentales. El índice de orden y filtro vive en la migración
   de M3 y no modifica directamente sus tablas.
 - M5 llama `reservar` (actualización atómica `disponible → reservado`) y luego
   `ocupar` (`reservado → ocupado`) al consolidar la asignación.
-- M6 llama `liberar` (`ocupado/reservado → no_disponible`) al terminar o cancelar.
+- M6 llama `liberar` (`ocupado/reservado → disponible`) al terminar o cancelar: el chofer
+  vuelve a estar en condiciones de recibir ofertas sin anunciarse de nuevo.
 - M5 debe implementar la asignación atómica de su solicitud junto con una estrategia
   de compensación/reconciliación de la reserva de M3; la reserva de M3 por sí sola no
   hace transaccionales dos módulos diferentes.

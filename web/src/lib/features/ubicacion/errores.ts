@@ -26,7 +26,7 @@ export function detalleDeUbicacion(error: unknown): string | undefined {
 export function mensajeDeGeolocalizacion(error: GeolocationPositionError): string {
   switch (error.code) {
     case error.PERMISSION_DENIED:
-      return 'El navegador rechazó el permiso de ubicación. Podés habilitarlo o usar las coordenadas manuales o la ubicación simulada.';
+      return 'El navegador rechazó el permiso de ubicación. Podés habilitarlo, marcar tu posición en el mapa o usar la simulada.';
     case error.POSITION_UNAVAILABLE:
       return 'El navegador no pudo obtener tu ubicación en este momento. Probá de nuevo o usá la ubicación simulada.';
     case error.TIMEOUT:

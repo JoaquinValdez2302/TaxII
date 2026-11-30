@@ -340,8 +340,10 @@ eventos para flujos asíncronos; gRPC sólo como opción futura medida.
 
 Evidencia:
 
-- `openapi.yaml` declara OpenAPI `3.1.0`, versión `0.4.0`, 66 rutas y esquema de seguridad
-  Bearer.
+- `openapi.yaml` declara OpenAPI `3.1.0` y esquema de seguridad Bearer. La versión del contrato
+  y la cantidad de rutas crecen en cada incremento, así que no se fijan acá: se leen del propio
+  archivo (`version` en la cabecera, y las claves de `paths`). Al cierre de este corte eran
+  `0.4.0` y 66 rutas.
 - `docs/api.md` documenta endpoints, roles, errores e idempotencia.
 - Las rutas usan Zod con `z.strictObject` a través de `src/infra/http/rutas/esquemas*.js`.
 - El middleware central produce el contrato `{ error: { codigo, mensaje, detalles?, requestId } }`
@@ -561,7 +563,9 @@ Las prioridades son relativas a la implementación actual, no una evaluación de
 La evidencia de ejecución registrada para este corte es:
 
 - `npm run lint` sin errores.
-- Suite local: **249 pruebas, 249 aprobadas y 0 omitidas**, con PostgreSQL 18 en WSL.
+- Suite local al cierre de este corte: **249 pruebas, 249 aprobadas y 0 omitidas**, con
+  PostgreSQL 17 en Docker. Es el registro de ese momento, no el estado actual: la suite siguió
+  creciendo en los incrementos posteriores.
 - `npm audit --audit-level=high` sin vulnerabilidades altas.
 - `openapi.yaml` parsea como OpenAPI 3.1.0.
 - La instrumentación OTel se verificó contra un receptor OTLP local: se recibieron `/v1/traces`,
@@ -569,7 +573,8 @@ La evidencia de ejecución registrada para este corte es:
 - `npm ci && npm run dev:memoria` con `OTEL_HABILITADO=false` sigue funcionando sin red.
 
 Los tests PostgreSQL se omiten automáticamente si `DATABASE_URL` no está disponible, pero en esta
-verificación corrieron contra PostgreSQL 18 en WSL; la evidencia de concurrencia real se apoya en
+verificación corrieron contra PostgreSQL 17 en Docker, la misma versión que fija
+`docker-compose.yml`; la evidencia de concurrencia real se apoya en
 `tests/integracion/*-pg.test.js` y no sólo en los adaptadores en memoria.
 
 ## 7. Veredicto

@@ -113,7 +113,7 @@ test('M3 PostgreSQL: documentos, habilitaciones y cincuenta reservas atómicas',
   const { rows } = await pool.query(
     'SELECT estado_operativo FROM conductores.perfiles WHERE usuario_id = $1', [chofer.usuarioId],
   );
-  assert.equal(rows[0].estado_operativo, 'no_disponible');
+  assert.equal(rows[0].estado_operativo, 'disponible');
 
   const revision = await solicitar(`/conductores/vehiculos/${vehiculoId}/habilitacion`, admin.token,
     { estado: 'suspendido', motivo: 'Revisión pendiente' }, 'PATCH');

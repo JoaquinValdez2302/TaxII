@@ -6,6 +6,21 @@ import { http, HttpResponse } from 'msw';
  */
 export const handlers = [
   http.get('*/api/viajes/me/activo', () => HttpResponse.json({ viaje: null })),
+  // Conteo de choferes cerca: por omisión ninguno. La pantalla de pedido lo consulta sola en
+  // cuanto hay un origen, así que sin este handler cualquier suite que la monte ensucia la
+  // salida con avisos de petición sin interceptar.
+  http.get('*/api/ubicaciones/cercanos/conteo', ({ request }) => {
+    const parametros = new URL(request.url).searchParams;
+    return HttpResponse.json({
+      origen: {
+        latitud: Number(parametros.get('latitud')),
+        longitud: Number(parametros.get('longitud'))
+      },
+      radio: 3000,
+      cantidad: 0,
+      topeAlcanzado: false
+    });
+  }),
   // Detalle de viaje: por defecto el viaje no existe. Las suites que prueban la pantalla de
   // detalle instalan su propio handler con `servidor.use(...)`.
   http.get('*/api/viajes/:viajeId', ({ params }) =>

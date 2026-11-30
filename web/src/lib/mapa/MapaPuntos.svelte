@@ -4,7 +4,9 @@
   import type * as Leaflet from 'leaflet';
   import { LoaderCircle, LocateFixed, MapPin, Trash2 } from '@lucide/svelte';
   import { Button } from '$lib/components/ui/button/index.js';
-  import { normalizarCoordenada, puntoDesdeCoordenadas, textoCoordenadas } from '../coordenadas.js';
+  import { Input } from '$lib/components/ui/input/index.js';
+  import { Label } from '$lib/components/ui/label/index.js';
+  import { normalizarCoordenada, puntoDesdeCoordenadas, textoCoordenadas } from './coordenadas.js';
 
   type PuntoEditable = 'origen' | 'destino';
 
@@ -15,6 +17,21 @@
     destinoLatitud?: string;
     destinoLongitud?: string;
     destinoDireccion?: string;
+    /**
+     * `origen` deja un solo punto editable y esconde todo lo del destino. Lo usan las
+     * pantallas que eligen una única posición: la ubicación del chofer y una dirección
+     * guardada.
+     */
+    modo?: 'origen-destino' | 'origen';
+    etiquetaOrigen?: string;
+    etiquetaDestino?: string;
+    /**
+     * `false` esconde el botón de geolocalización del mapa. Lo usa la pantalla que ya tiene su
+     * propio botón de «usar mi ubicación»: dos botones con el mismo nombre y distinto efecto
+     * —uno mueve el marcador, el otro además reporta la posición al servidor— no es una
+     * duplicación cosmética, es una pantalla que miente sobre lo que va a hacer.
+     */
+    mostrarMiUbicacion?: boolean;
   };
 
   let {
@@ -23,8 +40,14 @@
     origenDireccion = $bindable(''),
     destinoLatitud = $bindable(''),
     destinoLongitud = $bindable(''),
-    destinoDireccion = $bindable('')
+    destinoDireccion = $bindable(''),
+    modo = 'origen-destino',
+    etiquetaOrigen = 'Origen',
+    etiquetaDestino = 'Destino',
+    mostrarMiUbicacion = true
   }: Props = $props();
+
+  const dosPuntos = $derived(modo === 'origen-destino');
 
   const CENTRO: Leaflet.LatLngExpression = [-34.6037, -58.3816];
   const ESTILO_ORIGEN: Leaflet.CircleMarkerOptions = {
@@ -44,6 +67,12 @@
 
   let contenedorMapa: HTMLDivElement | null = $state(null);
   let objetivo = $state<PuntoEditable>('origen');
+  // Con un solo punto no hay nada que alternar: cualquier estado previo vuelve a `origen`.
+  $effect(() => {
+    if (!dosPuntos && objetivo !== 'origen') {
+      objetivo = 'origen';
+    }
+  });
   let cargando = $state(true);
   let errorCarga = $state('');
   let mensajeGeo = $state('');
@@ -91,8 +120,12 @@
           maxZoom: 19
         }).addTo(mapa);
 
-        marcadorOrigen = L.circleMarker(CENTRO, ESTILO_ORIGEN).bindTooltip('Origen').addTo(mapa);
-        marcadorDestino = L.circleMarker(CENTRO, ESTILO_DESTINO).bindTooltip('Destino').addTo(mapa);
+        marcadorOrigen = L.circleMarker(CENTRO, ESTILO_ORIGEN)
+          .bindTooltip(etiquetaOrigen)
+          .addTo(mapa);
+        marcadorDestino = L.circleMarker(CENTRO, ESTILO_DESTINO)
+          .bindTooltip(etiquetaDestino)
+          .addTo(mapa);
 
         mapa.on('click', alHacerClicEnMapa);
 
@@ -106,8 +139,7 @@
         requestAnimationFrame(() => mapa?.invalidateSize());
       } catch {
         if (vivo) {
-          errorCarga =
-            'No pudimos cargar el mapa. Podés usar direcciones guardadas o coordenadas manuales.';
+          errorCarga = 'No pudimos cargar el mapa.';
         }
         limpiarMapa();
       } finally {
@@ -207,8 +239,7 @@
   function usarMiUbicacion(): void {
     mensajeGeo = '';
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      mensajeGeo =
-        'Este dispositivo no ofrece geolocalización. Podés ingresar las coordenadas manualmente.';
+      mensajeGeo = 'Este dispositivo no ofrece geolocalización. Tocá el mapa para fijar el punto.';
       return;
     }
 
@@ -241,7 +272,8 @@
         }
         geolocalizando = false;
         mensajeGeo =
-          'No pudimos acceder a tu ubicación. Revisá los permisos del navegador o ingresá las coordenadas manualmente.';
+          'No pudimos acceder a tu ubicación. Revisá los permisos del navegador o tocá el mapa '
+          + 'para fijar el punto.';
       },
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 30_000 }
     );
@@ -256,41 +288,52 @@
       variant={objetivo === 'origen' ? 'default' : 'outline'}
       aria-pressed={objetivo === 'origen'}
       onclick={() => (objetivo = 'origen')}
+      class={dosPuntos ? '' : 'hidden'}
     >
       <MapPin class="size-4" aria-hidden="true" />
-      Editar origen
+      Editar {etiquetaOrigen.toLocaleLowerCase('es')}
     </Button>
-    <Button
-      type="button"
-      size="sm"
-      variant={objetivo === 'destino' ? 'default' : 'outline'}
-      aria-pressed={objetivo === 'destino'}
-      onclick={() => (objetivo = 'destino')}
-    >
-      <MapPin class="size-4" aria-hidden="true" />
-      Editar destino
-    </Button>
-    <Button
-      type="button"
-      size="sm"
-      variant="outline"
-      onclick={usarMiUbicacion}
-      disabled={geolocalizando}
-      aria-busy={geolocalizando}
-    >
-      {#if geolocalizando}
-        <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
-        Buscando ubicación…
-      {:else}
-        <LocateFixed class="size-4" aria-hidden="true" />
-        Usar mi ubicación
-      {/if}
-    </Button>
+    {#if dosPuntos}
+      <Button
+        type="button"
+        size="sm"
+        variant={objetivo === 'destino' ? 'default' : 'outline'}
+        aria-pressed={objetivo === 'destino'}
+        onclick={() => (objetivo = 'destino')}
+      >
+        <MapPin class="size-4" aria-hidden="true" />
+        Editar {etiquetaDestino.toLocaleLowerCase('es')}
+      </Button>
+    {/if}
+    {#if mostrarMiUbicacion}
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onclick={usarMiUbicacion}
+        disabled={geolocalizando}
+        aria-busy={geolocalizando}
+      >
+        {#if geolocalizando}
+          <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
+          Buscando ubicación…
+        {:else}
+          <LocateFixed class="size-4" aria-hidden="true" />
+          Usar mi ubicación
+        {/if}
+      </Button>
+    {/if}
   </div>
 
   <p id="mapa-instrucciones" class="text-xs text-muted-foreground">
-    Tocá el mapa para fijar el {objetivo === 'origen' ? 'origen' : 'destino'}. También podés usar
-    una dirección guardada o editar las coordenadas manualmente. Datos del mapa: ©
+    Tocá el mapa para fijar el {(objetivo === 'origen'
+      ? etiquetaOrigen
+      : etiquetaDestino
+    ).toLocaleLowerCase('es')}{dosPuntos
+      ? ', o usá una dirección guardada'
+      : mostrarMiUbicacion
+        ? ', o usá tu ubicación actual'
+        : ''}. Datos del mapa: ©
     <a
       href="https://www.openstreetmap.org/copyright"
       target="_blank"
@@ -302,11 +345,58 @@
   </p>
 
   {#if errorCarga}
+    <!--
+      Si el mapa no carga —sin red, servidor de tiles bloqueado, un navegador que no lo
+      soporta— la pantalla no puede quedar sin ninguna forma de fijar un punto. Entonces y
+      sólo entonces aparecen los campos de coordenadas: son el camino degradado, no el
+      habitual.
+    -->
     <div
       role="alert"
-      class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+      class="space-y-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
     >
-      {errorCarga}
+      <p>{errorCarga}</p>
+      <p>Mientras tanto podés cargar las coordenadas a mano:</p>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="space-y-1">
+          <Label for="mapa-origen-latitud">{etiquetaOrigen}: latitud</Label>
+          <Input
+            id="mapa-origen-latitud"
+            inputmode="decimal"
+            placeholder="-34.6037"
+            bind:value={origenLatitud}
+          />
+        </div>
+        <div class="space-y-1">
+          <Label for="mapa-origen-longitud">{etiquetaOrigen}: longitud</Label>
+          <Input
+            id="mapa-origen-longitud"
+            inputmode="decimal"
+            placeholder="-58.3816"
+            bind:value={origenLongitud}
+          />
+        </div>
+        {#if dosPuntos}
+          <div class="space-y-1">
+            <Label for="mapa-destino-latitud">{etiquetaDestino}: latitud</Label>
+            <Input
+              id="mapa-destino-latitud"
+              inputmode="decimal"
+              placeholder="-34.6158"
+              bind:value={destinoLatitud}
+            />
+          </div>
+          <div class="space-y-1">
+            <Label for="mapa-destino-longitud">{etiquetaDestino}: longitud</Label>
+            <Input
+              id="mapa-destino-longitud"
+              inputmode="decimal"
+              placeholder="-58.4333"
+              bind:value={destinoLongitud}
+            />
+          </div>
+        {/if}
+      </div>
     </div>
   {:else}
     <div class="relative">
@@ -314,7 +404,9 @@
         bind:this={contenedorMapa}
         class="h-72 w-full rounded-lg border bg-muted/30 sm:h-80"
         role="application"
-        aria-label="Mapa para seleccionar origen y destino"
+        aria-label={dosPuntos
+          ? `Mapa para seleccionar ${etiquetaOrigen.toLocaleLowerCase('es')} y ${etiquetaDestino.toLocaleLowerCase('es')}`
+          : `Mapa para seleccionar ${etiquetaOrigen.toLocaleLowerCase('es')}`}
         aria-describedby="mapa-instrucciones"
       ></div>
       {#if cargando}
@@ -340,30 +432,32 @@
     </p>
   {/if}
 
-  <dl class="grid gap-3 text-sm sm:grid-cols-2">
+  <dl class="grid gap-3 text-sm {dosPuntos ? 'sm:grid-cols-2' : ''}">
     <div class="rounded-lg border bg-muted/20 p-3">
-      <dt class="text-muted-foreground">Origen seleccionado</dt>
+      <dt class="text-muted-foreground">{etiquetaOrigen} seleccionado</dt>
       <dd class="flex flex-wrap items-center gap-2">
         <span class="font-mono text-xs">{origenTexto}</span>
         {#if origenTexto !== 'Sin definir'}
           <Button type="button" size="sm" variant="ghost" onclick={() => limpiarPunto('origen')}>
             <Trash2 class="size-3.5" aria-hidden="true" />
-            Limpiar origen
+            Limpiar
           </Button>
         {/if}
       </dd>
     </div>
-    <div class="rounded-lg border bg-muted/20 p-3">
-      <dt class="text-muted-foreground">Destino seleccionado</dt>
-      <dd class="flex flex-wrap items-center gap-2">
-        <span class="font-mono text-xs">{destinoTexto}</span>
-        {#if destinoTexto !== 'Sin definir'}
-          <Button type="button" size="sm" variant="ghost" onclick={() => limpiarPunto('destino')}>
-            <Trash2 class="size-3.5" aria-hidden="true" />
-            Limpiar destino
-          </Button>
-        {/if}
-      </dd>
-    </div>
+    {#if dosPuntos}
+      <div class="rounded-lg border bg-muted/20 p-3">
+        <dt class="text-muted-foreground">{etiquetaDestino} seleccionado</dt>
+        <dd class="flex flex-wrap items-center gap-2">
+          <span class="font-mono text-xs">{destinoTexto}</span>
+          {#if destinoTexto !== 'Sin definir'}
+            <Button type="button" size="sm" variant="ghost" onclick={() => limpiarPunto('destino')}>
+              <Trash2 class="size-3.5" aria-hidden="true" />
+              Limpiar
+            </Button>
+          {/if}
+        </dd>
+      </div>
+    {/if}
   </dl>
 </div>

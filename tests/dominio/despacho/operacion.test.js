@@ -36,7 +36,7 @@ function servicioConductoresFalso(disponibles = []) {
     },
     async liberar({ usuarioId }) {
       if (!['reservado', 'ocupado'].includes(estados.get(usuarioId))) return false;
-      estados.set(usuarioId, 'no_disponible');
+      estados.set(usuarioId, 'disponible');
       return true;
     },
     async liberarReserva({ usuarioId }) {

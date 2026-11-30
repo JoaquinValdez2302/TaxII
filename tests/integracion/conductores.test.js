@@ -110,7 +110,7 @@ test('flujo M3 completo: perfil, vehículos, documentos, habilitación y disponi
   assert.equal(documentos.cuerpo.documentos.length, 3);
 });
 
-test('50 reclamos simultáneos al mismo conductor admiten sólo uno y liberar no vuelve a poner disponible', async (t) => {
+test('50 reclamos simultáneos al mismo conductor admiten sólo uno y liberar lo devuelve a disponible', async (t) => {
   const app = await crearAppDePrueba();
   t.after(() => app.cerrar());
   const sesiones = await preparar(app);
@@ -133,8 +133,11 @@ test('50 reclamos simultáneos al mismo conductor admiten sólo uno y liberar no
   });
   assert.equal(mientrasOcupado.estado, 409);
   assert.equal(await app.casosConductores.liberar({ usuarioId }), true);
+  // Idempotente: ya liberado, no hay transición que hacer.
   assert.equal(await app.casosConductores.liberar({ usuarioId }), false);
-  assert.equal((await app.casosConductores.evaluarCandidato({ usuarioId })).elegible, false);
+  // Y queda elegible otra vez, sin pasar por la pantalla de disponibilidad: cerrar un viaje
+  // no es dejar de trabajar.
+  assert.equal((await app.casosConductores.evaluarCandidato({ usuarioId })).elegible, true);
 });
 
 test('suspensión y actualización documental revocan disponibilidad hasta una nueva aprobación', async (t) => {

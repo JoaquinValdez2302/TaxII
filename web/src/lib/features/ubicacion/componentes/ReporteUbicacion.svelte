@@ -16,8 +16,6 @@
     CardHeader,
     CardTitle
   } from '$lib/components/ui/card/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { Label } from '$lib/components/ui/label/index.js';
   import EmptyState from '$lib/components/layout/EmptyState.svelte';
   import ErrorState from '$lib/components/layout/ErrorState.svelte';
   import {
@@ -27,9 +25,10 @@
   } from '$lib/features/conductores/errores.js';
   import { opcionesPerfilConductor } from '$lib/features/conductores/queries.js';
   import { detalleDeUbicacion, mensajeDeGeolocalizacion, mensajeDeUbicacion } from '../errores.js';
-  import { erroresDeZod, esquemaCoordenadasManuales } from '../esquemas.js';
+  import { erroresDeZod, esquemaPuntoElegido } from '../esquemas.js';
   import { usarMutacionRegistrarPosicion } from '../mutaciones.js';
   import { opcionesPosicionActual } from '../queries.js';
+  import MapaPuntos from '$lib/mapa/MapaPuntos.svelte';
   import { crearReportePeriodico } from '../reportador.js';
   import type { DatosPosicion } from '../tipos.js';
 
@@ -188,7 +187,7 @@
         'Estás desconectado. Conectate desde el panel del chofer para reportar tu ubicación.';
       return;
     }
-    const validacion = esquemaCoordenadasManuales.safeParse({ latitud, longitud });
+    const validacion = esquemaPuntoElegido.safeParse({ latitud, longitud });
     if (!validacion.success) {
       errorValidacion = erroresDeZod(validacion.error);
       return;
@@ -206,7 +205,7 @@
     }
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       errorLocal =
-        'Tu navegador no ofrece geolocalización. Usá las coordenadas manuales o la ubicación simulada.';
+        'Tu navegador no ofrece geolocalización. Marcá tu posición en el mapa o usá la simulada.';
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -245,10 +244,24 @@
     enviarDatos({ ...POSICION_SIMULADA, exactitudMetros: 25 }, 'simulada');
   }
 
-  function alEditarCoordenadas(): void {
+  /**
+   * Un punto marcado en el mapa no trae exactitud —no es una lectura del GPS— y descarta el
+   * error de validación anterior. Antes esto lo disparaba el `oninput` de los campos de
+   * coordenadas; ahora que el punto se elige en el mapa, se observa el cambio del valor.
+   */
+  let puntoObservado = $state('');
+  $effect(() => {
+    const punto = `${latitud}|${longitud}`;
+    if (punto === puntoObservado) {
+      return;
+    }
+    puntoObservado = punto;
+    // La exactitud se limpia siempre: un punto nuevo no hereda la precisión del anterior. Los
+    // caminos de GPS y de posición simulada no se ven afectados porque pasan su propia
+    // exactitud en el cuerpo del envío, no a través de este estado.
     exactitudMetros = null;
     errorValidacion = {};
-  }
+  });
 </script>
 
 <Card>
@@ -320,52 +333,30 @@
               posición cada 5 segundos. Al desconectarte o salir de la pantalla, el envío se
               detiene.
             {:else}
-              Ingresá tus coordenadas o usá tu ubicación para iniciar el reporte automático cada 5
-              segundos mientras esta pantalla esté abierta.
+              Marcá tu posición en el mapa o usá tu ubicación real para iniciar el reporte
+              automático cada 5 segundos mientras esta pantalla esté abierta.
             {/if}
           </p>
         </div>
 
         <form class="space-y-4" onsubmit={enviarManual} novalidate aria-label="Reportar ubicación">
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div class="space-y-2">
-              <Label for="ubicacion-latitud">Latitud</Label>
-              <Input
-                id="ubicacion-latitud"
-                inputmode="decimal"
-                placeholder="-34.6037"
-                bind:value={latitud}
-                oninput={alEditarCoordenadas}
-                disabled={enviandoManual}
-                aria-invalid={Boolean(errorValidacion.latitud)}
-                aria-describedby={errorValidacion.latitud ? 'error-ubicacion-latitud' : undefined}
-              />
-              {#if errorValidacion.latitud}
-                <p id="error-ubicacion-latitud" class="text-sm text-destructive">
-                  {errorValidacion.latitud}
-                </p>
-              {/if}
-            </div>
+          <!--
+            Sin el botón de geolocalización del mapa: esta pantalla ya tiene el suyo, y el del
+            mapa sólo movería el marcador sin reportar nada al servidor.
+          -->
+          <MapaPuntos
+            modo="origen"
+            etiquetaOrigen="Mi posición"
+            mostrarMiUbicacion={false}
+            bind:origenLatitud={latitud}
+            bind:origenLongitud={longitud}
+          />
 
-            <div class="space-y-2">
-              <Label for="ubicacion-longitud">Longitud</Label>
-              <Input
-                id="ubicacion-longitud"
-                inputmode="decimal"
-                placeholder="-58.3816"
-                bind:value={longitud}
-                oninput={alEditarCoordenadas}
-                disabled={enviandoManual}
-                aria-invalid={Boolean(errorValidacion.longitud)}
-                aria-describedby={errorValidacion.longitud ? 'error-ubicacion-longitud' : undefined}
-              />
-              {#if errorValidacion.longitud}
-                <p id="error-ubicacion-longitud" class="text-sm text-destructive">
-                  {errorValidacion.longitud}
-                </p>
-              {/if}
-            </div>
-          </div>
+          {#if errorValidacion.latitud || errorValidacion.longitud}
+            <p class="text-sm text-destructive">
+              {errorValidacion.latitud ?? errorValidacion.longitud}
+            </p>
+          {/if}
 
           <div class="flex flex-wrap items-center gap-2">
             <Button

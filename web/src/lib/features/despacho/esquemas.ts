@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { mismoPunto } from './coordenadas.js';
+import { mismoPunto } from '$lib/mapa/coordenadas.js';
 
 const LIMITE_TEXTO_DIRECCION = 200;
 
@@ -10,7 +10,7 @@ function coordenada(campo: 'latitud' | 'longitud') {
   return z
     .string()
     .trim()
-    .min(1, `Ingresá la ${campo}.`)
+    .min(1, 'Falta marcar el punto en el mapa.')
     .refine((valor) => Number.isFinite(Number(valor)), `La ${campo} debe ser un número.`)
     .transform((valor) => Number(valor))
     .refine(

@@ -80,10 +80,21 @@ function renderPagina(): void {
   render(CompartidosPageHarness, { props: { cliente: crearCliente() } });
 }
 
+/**
+ * Los puntos se eligen en el mapa. Con el mock de Leaflet de arriba, el `import()` dinámico
+ * resuelve a un objeto vacío, `L.map` no existe, el componente cae en su camino degradado y
+ * aparecen los campos de coordenadas. Ese fallo ocurre después de un tick, así que hay que
+ * esperarlo: con `getByLabelText` la consulta corría antes.
+ */
+async function camposDegradados(): Promise<void> {
+  await screen.findByLabelText('Origen: latitud');
+}
+
 async function completarFormulario(usuario: UserEvent, viajeId = VIAJE_ID): Promise<void> {
   const campoViaje = screen.getByLabelText('Identificador del viaje');
   await usuario.clear(campoViaje);
   await usuario.type(campoViaje, viajeId);
+  await camposDegradados();
   await usuario.type(screen.getByLabelText('Origen: latitud'), String(ORIGEN.latitud));
   await usuario.type(screen.getByLabelText('Origen: longitud'), String(ORIGEN.longitud));
   await usuario.type(screen.getByLabelText('Destino: latitud'), String(DESTINO.latitud));
@@ -113,10 +124,11 @@ describe('página de viajes compartidos', () => {
 
     await usuario.click(screen.getByRole('button', { name: 'Cotizar' }));
     expect(await screen.findByText('Ingresá el identificador del viaje.')).toBeInTheDocument();
-    expect(screen.getAllByText('Ingresá la latitud.')).toHaveLength(2);
+    expect(screen.getAllByText('Falta marcar el punto en el mapa.')).toHaveLength(2);
     expect(cotizaciones).toBe(0);
 
     await usuario.type(screen.getByLabelText('Identificador del viaje'), 'no-es-un-uuid');
+    await camposDegradados();
     await usuario.type(screen.getByLabelText('Origen: latitud'), String(ORIGEN.latitud));
     await usuario.type(screen.getByLabelText('Origen: longitud'), String(ORIGEN.longitud));
     await usuario.type(screen.getByLabelText('Destino: latitud'), String(DESTINO.latitud));
@@ -134,7 +146,7 @@ describe('página de viajes compartidos', () => {
     await usuario.clear(screen.getByLabelText('Origen: latitud'));
     await usuario.click(screen.getByRole('button', { name: 'Cotizar' }));
 
-    expect(await screen.findByText('Ingresá la latitud.')).toBeInTheDocument();
+    expect(await screen.findByText('Falta marcar el punto en el mapa.')).toBeInTheDocument();
     expect(cotizaciones).toBe(0);
   });
 
@@ -296,6 +308,7 @@ describe('página de viajes compartidos', () => {
       screen.getByText('Cargamos el identificador desde el enlace que compartieron.')
     ).toBeInTheDocument();
 
+    await camposDegradados();
     await usuario.type(screen.getByLabelText('Origen: latitud'), String(ORIGEN.latitud));
     await usuario.type(screen.getByLabelText('Origen: longitud'), String(ORIGEN.longitud));
     await usuario.type(screen.getByLabelText('Destino: latitud'), String(DESTINO.latitud));

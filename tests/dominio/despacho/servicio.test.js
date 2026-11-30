@@ -34,7 +34,7 @@ function servicioConductoresFalso(disponibles = []) {
     },
     async liberar({ usuarioId }) {
       if (!['reservado', 'ocupado'].includes(estados.get(usuarioId))) return false;
-      estados.set(usuarioId, 'no_disponible');
+      estados.set(usuarioId, 'disponible');
       return true;
     },
     async liberarReserva({ usuarioId }) {
@@ -320,7 +320,9 @@ test('RF-5.7: la cancelación posterior a la asignación libera al conductor', a
     actor: cliente, solicitudId: solicitud.id, datos: { motivo: 'Surgió un imprevisto' },
   });
 
-  assert.equal(servicioConductores.estados.get(chofer), 'no_disponible');
+  // Cerrar el viaje devuelve al conductor a `disponible`, no lo saca de servicio: él no
+  // decidió dejar de trabajar porque el pasajero canceló.
+  assert.equal(servicioConductores.estados.get(chofer), 'disponible');
 });
 
 test('RF-5.7: una solicitud ya cerrada no admite otra cancelación', async () => {

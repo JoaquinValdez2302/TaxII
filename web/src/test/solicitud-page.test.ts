@@ -9,10 +9,6 @@ import type { RespuestaEstimacion, SolicitudDespacho } from '$lib/features/despa
 import { servidor } from './servidor.js';
 import SolicitudPageHarness from './SolicitudPageHarness.svelte';
 
-// El mapa real no se renderiza en jsdom. El componente debe degradar al
-// formulario manual cuando la carga dinámica de Leaflet no está disponible.
-vi.mock('leaflet', () => ({ default: {} }));
-
 const CLIENTE_ID = '00000000-0000-4000-8000-000000000001';
 const SOLICITUD_ID = '00000000-0000-4000-8000-000000000401';
 const VIAJE_ID = '00000000-0000-4000-8000-000000000501';
@@ -230,6 +226,8 @@ describe('pedido de viaje del pasajero', () => {
     expect(await screen.findByText('El destino debe ser distinto del origen.')).toBeInTheDocument();
     expect(peticionesEstimacion).toBe(0);
 
+    // Con Leaflet mockeado la pantalla cae en su camino degradado y expone los campos de
+    // coordenadas. Son los que permiten probar el rango acá.
     const latitudOrigen = screen.getByLabelText('Origen: latitud');
     await usuario.clear(latitudOrigen);
     await usuario.type(latitudOrigen, '999');
@@ -239,25 +237,20 @@ describe('pedido de viaje del pasajero', () => {
     expect(peticionesEstimacion).toBe(0);
   });
 
-  it('permite usar coordenadas manuales cuando no hay direcciones guardadas', async () => {
+  it('cuando el mapa no carga, deja cargar las coordenadas a mano', async () => {
     instalarBase({ direcciones: [] });
     servidor.use(http.post('*/api/despacho/estimaciones', () => HttpResponse.json(ESTIMACION)));
 
     const usuario = userEvent.setup();
     renderPagina();
 
+    // Con el mock de Leaflet de la cabecera, la pantalla cae en su camino degradado. Es el
+    // único lugar donde siguen apareciendo campos de coordenadas.
+    expect(await screen.findByText(/No pudimos cargar el mapa/)).toBeInTheDocument();
     expect(
-      (
-        await screen.findAllByText(
-          'No tenés direcciones guardadas con coordenadas. Ingresá latitud y longitud manualmente.'
-        )
-      ).length
+      (await screen.findAllByText(/Tocá el mapa de abajo para fijar/)).length
     ).toBeGreaterThan(0);
-    expect(
-      await screen.findByText(
-        'No pudimos cargar el mapa. Podés usar direcciones guardadas o coordenadas manuales.'
-      )
-    ).toBeInTheDocument();
+
     await usuario.type(screen.getByLabelText('Origen: latitud'), '-34.6037');
     await usuario.type(screen.getByLabelText('Origen: longitud'), '-58.3816');
     await usuario.type(screen.getByLabelText('Destino: latitud'), '-34.6158');
