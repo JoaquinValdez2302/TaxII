@@ -38,24 +38,23 @@ export default defineConfig({
      * contra 52 % de compilación— así que lo que hay que ajustar es el reloj y no el código.
      */
     testTimeout: 20_000,
-    hookTimeout: 20_000,
+    hookTimeout: 20_000
     /**
-     * Sin aislamiento por archivo.
+     * El aislamiento por archivo queda encendido, que es lo que Vitest hace por omisión. No
+     * agregar `isolate: false` acá: se probó y rompe seis archivos de test.
      *
-     * Con el aislamiento encendido, Vitest reconstruye el grafo de módulos para cada archivo:
-     * una corrida medida evaluó 5506 módulos **111.946 veces**, casi 2.900 segundos de trabajo,
-     * y los workers que competían por el disco se agotaban esperando respuesta. Con
-     * `isolate: false` los módulos se evalúan una vez por worker.
+     * Con el aislamiento apagado los archivos comparten un único registro de módulos, y
+     * `$lib/auth/sesion.svelte.js` y `$lib/api/sse.js` están mockeados por cuatro y cinco
+     * archivos respectivamente. Esos `vi.mock` pasan entonces a competir entre sí: el módulo se
+     * evalúa una vez y la versión que queda —la real o la falsa— la decide el orden de
+     * ejecución. Se midió: 11 tests en 4 archivos leyendo una instancia distinta de la que su
+     * propio archivo preparó, y `identidad/queries.test.ts` viendo dos objetos `sesion` a la
+     * vez. `clearMocks` y `restoreMocks` no alcanzan, porque restablecen espías y no el
+     * registro de módulos.
      *
-     * No se usa `fileParallelism: false`: se probó y fue peor. Vitest le asigna entonces los 42
-     * archivos a un único worker de una sola vez, y ese worker tiene que cargarlos todos antes
-     * de contestar; se agota a los 60 segundos y no corre ningún test.
-     *
-     * Apagar el aislamiento significa que los archivos comparten el registro de módulos, así
-     * que todo el estado compartido se restablece a mano en `src/test/setup.ts`: handlers de
-     * MSW, caché de consultas, `sessionStorage` y el estado de `$app/state`, más el mock de
-     * Leaflet, que es global para que no dependa del orden de ejecución.
+     * Si en alguna máquina la corrida con aislamiento resulta lenta, el problema está en esa
+     * máquina —en la nuestra, la carpeta sincronizada y el antivirus— y se arregla ahí. En CI,
+     * con aislamiento, la suite entera tarda menos de un minuto.
      */
-    isolate: false
   }
 });
