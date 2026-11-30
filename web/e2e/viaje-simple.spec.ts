@@ -1,7 +1,5 @@
 import { expect, test } from '@playwright/test';
 import {
-  DESTINO,
-  ORIGEN,
   PASSWORD,
   actualizarUbicacionConductor,
   iniciarSesion,
@@ -9,6 +7,7 @@ import {
   prepararConductor,
   prepararPasajero
 } from './helpers/api';
+import { fijarOrigenYDestinoEnElMapa } from './helpers/mapa';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:5173';
 
@@ -28,10 +27,7 @@ test('pasajero y conductor completan un viaje desde la interfaz', async ({ brows
 
     await paginaPasajero.goto('/pasajero/pedir');
     await expect(paginaPasajero.getByRole('form', { name: 'Solicitar viaje' })).toBeVisible();
-    await paginaPasajero.getByLabel('Origen: latitud').fill(String(ORIGEN.latitud));
-    await paginaPasajero.getByLabel('Origen: longitud').fill(String(ORIGEN.longitud));
-    await paginaPasajero.getByLabel('Destino: latitud').fill(String(DESTINO.latitud));
-    await paginaPasajero.getByLabel('Destino: longitud').fill(String(DESTINO.longitud));
+    await fijarOrigenYDestinoEnElMapa(paginaPasajero);
     await paginaPasajero.getByLabel('Tipo de vehículo').selectOption('auto');
     await paginaPasajero.getByLabel('Plazas').selectOption('1');
     await paginaPasajero.getByRole('button', { name: 'Pedir viaje' }).click();

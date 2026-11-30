@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { DESTINO, ORIGEN, PASAJERO_EMAIL, PASAJERO_PASSWORD, iniciarSesion } from './helpers/api';
+import { PASAJERO_EMAIL, PASAJERO_PASSWORD, iniciarSesion } from './helpers/api';
+import { fijarOrigenYDestinoEnElMapa } from './helpers/mapa';
 
 const VIAJE_INEXISTENTE = '00000000-0000-4000-8000-000000000000';
 
@@ -31,10 +32,7 @@ test('un pasajero cotiza sumarse a un viaje inexistente y valida el identificado
   const campoViaje = page.getByLabel('Identificador del viaje');
   await expect(campoViaje).toHaveValue(VIAJE_INEXISTENTE);
 
-  await page.getByLabel('Origen: latitud').fill(String(ORIGEN.latitud));
-  await page.getByLabel('Origen: longitud').fill(String(ORIGEN.longitud));
-  await page.getByLabel('Destino: latitud').fill(String(DESTINO.latitud));
-  await page.getByLabel('Destino: longitud').fill(String(DESTINO.longitud));
+  await fijarOrigenYDestinoEnElMapa(page);
 
   // El UUID tiene formato válido pero no existe: el error lo devuelve el backend.
   await page.getByRole('button', { name: 'Cotizar' }).click();

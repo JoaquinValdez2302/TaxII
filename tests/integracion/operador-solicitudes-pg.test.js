@@ -81,6 +81,14 @@ before(async () => {
       BCRYPT_COSTO: '4',
       RATE_LIMIT_LOGIN_MAX: '200',
       VIAJES_GRACIA_CANCELACION_MS: '0',
+      /**
+       * Finalizar o cancelar un viaje devuelve al conductor a `disponible`, así que los
+       * conductores de los casos anteriores siguen en el radio. Todos se reportan en el mismo
+       * punto y una ronda de ofertas está acotada a `DESPACHO_OFERTAS_SIMULTANEAS` —tres por
+       * omisión—, con lo cual el conductor recién creado quedaba afuera y no recibía la oferta
+       * que el caso espera. Lo que se prueba acá es el viaje, no el tamaño de la ronda.
+       */
+      DESPACHO_OFERTAS_SIMULTANEAS: '50',
     });
     pool = crearPool(entorno);
     await aplicarMigraciones(pool, { registrar: () => {} });

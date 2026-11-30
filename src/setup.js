@@ -38,23 +38,33 @@ try {
    *
    * La siembra de datos no se saltea cuando los usuarios ya existían: es idempotente y
    * refresca la posición de los choferes, que caduca por TTL.
+   *
+   * Con `NODE_ENV=test` no se siembra. La suite de integración contra PostgreSQL corre sobre
+   * esta misma base, y cada caso da por sentado que los únicos conductores disponibles en el
+   * radio son los que crea él. Dos choferes sembrados en el centro alcanzan para desplazar al
+   * conductor del caso fuera de la ronda de ofertas —acotada por
+   * `DESPACHO_OFERTAS_SIMULTANEAS`— y entonces nunca recibe la oferta que el caso espera.
    */
-  aplicacion = await crearAplicacion({ entorno, dependencias: { pool, hasher } });
-  const datos = await sembrarDatosDePrueba({
-    casosConductores: aplicacion.casosConductores,
-    casosClientes: aplicacion.casosClientes,
-    casosTarifas: aplicacion.casosTarifas,
-    casosUbicacion: aplicacion.casosUbicacion,
-    repositorioUsuarios: aplicacion.repositorios.usuarios,
-    reloj: { ahora: () => new Date() },
-    registrar: (mensaje) => console.warn(mensaje),
-  });
-  console.info(
-    `Datos de prueba: ${datos.choferes} choferes listos para operar, `
-    + `${datos.pasajeros} pasajeros con método de pago`
-    + (datos.omitidos > 0 ? `, ${datos.omitidos} omitidos` : '')
-    + '.',
-  );
+  if (entorno.NODE_ENV === 'test') {
+    console.info('Datos de prueba: no se siembran con NODE_ENV=test.');
+  } else {
+    aplicacion = await crearAplicacion({ entorno, dependencias: { pool, hasher } });
+    const datos = await sembrarDatosDePrueba({
+      casosConductores: aplicacion.casosConductores,
+      casosClientes: aplicacion.casosClientes,
+      casosTarifas: aplicacion.casosTarifas,
+      casosUbicacion: aplicacion.casosUbicacion,
+      repositorioUsuarios: aplicacion.repositorios.usuarios,
+      reloj: { ahora: () => new Date() },
+      registrar: (mensaje) => console.warn(mensaje),
+    });
+    console.info(
+      `Datos de prueba: ${datos.choferes} choferes listos para operar, `
+      + `${datos.pasajeros} pasajeros con método de pago`
+      + (datos.omitidos > 0 ? `, ${datos.omitidos} omitidos` : '')
+      + '.',
+    );
+  }
 } catch (error) {
   console.error(`Error durante la preparación: ${detallarError(error)}`);
   process.exitCode = 1;
